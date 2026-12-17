@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "sf.v1",
+  "title": "sf --json 출력 봉투 (7-cli-spec.md §6)",
+  "type": "object",
+  "required": ["schema", "command", "project", "run_id", "verdict", "exit_code", "summary", "items", "next", "data", "started_at", "ended_at"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "sf.v1"},
+    "command": {"type": "string", "minLength": 1},
+    "project": {"type": "string"},
+    "run_id": {"type": "string", "pattern": "^RUN-[0-9]{8}-[0-9]+$"},
+    "verdict": {"$ref": "#/$defs/verdict"},
+    "exit_code": {"type": "integer", "minimum": 0, "maximum": 3},
+    "summary": {"type": "string"},
+    "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+    "next": {"type": ["string", "null"]},
+    "data": {"type": "object"},
+    "started_at": {"type": "string", "format": "date-time"},
+    "ended_at": {"type": "string", "format": "date-time"}
+  },
+  "$defs": {
+    "verdict": {"enum": ["pass", "fail", "warn", "waiting"]},
+    "item": {
+      "type": "object",
+      "required": ["verdict", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "verdict": {"$ref": "#/$defs/verdict"},
+        "message": {"type": "string"},
+        "location": {
+          "type": "object",
+          "required": ["file"],
+          "additionalProperties": false,
+          "properties": {
+            "file": {"type": "string"},
+            "line": {"type": "integer", "minimum": 1}
+          }
+        },
+        "rule": {"type": "string"},
+        "ref": {"type": "string"},
+        "output_path": {"type": "string"}
+      }
+    }
+  }
+}

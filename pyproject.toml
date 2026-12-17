@@ -1,0 +1,81 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "specfactory"
+version = "0.0.0"
+description = "로컬 AI 시스템 생성 체계(공장)"
+# 목표는 Python 3.15이지만 현재 검증 환경이 3.13이라 하한을 3.13으로 둔다.
+requires-python = ">=3.13"
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "import-linter>=2.0",
+    "bandit>=1.7",
+    "pip-audit>=2.7",
+]
+
+[tool.setuptools.packages.find]
+include = ["sf*"]
+
+[tool.setuptools.package-data]
+"sf.adapters" = ["schema.sql"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+# 명세 문서(docs/)의 코드 예시는 데이터이므로 검사 대상에서 뺀다. bench/는 에이전트 접근 금지.
+extend-exclude = ["docs", "bench"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM", "C901", "PLR0913", "PLR0915"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-statements = 50
+
+[tool.mypy]
+strict = true
+files = ["sf", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]
+pythonpath = ["."]
+
+[tool.coverage.run]
+source = ["sf"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+
+[tool.importlinter]
+root_packages = ["sf"]
+
+[[tool.importlinter.contracts]]
+id = "factory-layers"
+name = "공장 레이어"
+type = "layers"
+layers = [
+    "sf.cli",
+    "sf.adapters",
+    "sf.spec | sf.production | sf.gate | sf.approval | sf.release",
+]
+
+[[tool.importlinter.contracts]]
+id = "context-layers"
+name = "컨텍스트 내부 레이어"
+type = "layers"
+containers = ["sf.spec", "sf.production", "sf.gate", "sf.approval", "sf.release"]
+layers = ["services", "(ports)", "domain"]
