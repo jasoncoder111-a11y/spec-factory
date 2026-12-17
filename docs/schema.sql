@@ -148,7 +148,7 @@ CREATE TABLE approval_finding (
   finding_text TEXT NOT NULL,
   decision TEXT NOT NULL CHECK (decision IN ('applied','not_applied')),
   reason TEXT,
-  CHECK (decision = 'applied' OR length(trim(reason)) > 0)
+  CHECK (decision = 'applied' OR coalesce(length(trim(reason)), 0) > 0)
 ) STRICT;
 
 CREATE TABLE approval_check_item (
@@ -159,7 +159,7 @@ CREATE TABLE approval_check_item (
   comment TEXT,
   created_issue_id TEXT REFERENCES issue(id) ON DELETE RESTRICT,
   UNIQUE (approval_id, item_no),
-  CHECK (result <> 'skipped' OR length(trim(comment)) > 0)
+  CHECK (result <> 'skipped' OR coalesce(length(trim(comment)), 0) > 0)
 ) STRICT;
 
 -- 릴리스

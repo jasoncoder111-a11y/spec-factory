@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
 from sf.adapters.store import SCHEMA_VERSION, SchemaVersionError, open_store
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -396,3 +397,69 @@ def test_main_version_mismatch_exits_3_with_guidance(
     assert str(SCHEMA_VERSION) in out
     lines = [ln for ln in out.splitlines() if ln.strip()]
     assert lines[-1].startswith("다음:")
+
+
+@pytest.mark.parametrize("reason", [None, "", "   "])
+def test_approval_finding_not_applied_without_reason_is_refused(
+    conn: sqlite3.Connection, reason: str | None
+) -> None:
+    """T-03, AC-09.5, ERD §4.1: 반영 안 한 지적은 사유가 필수다(NULL 포함)."""
+    ap = _approval(conn)
+    with pytest.raises(sqlite3.IntegrityError):
+        _ins(
+            conn,
+            "approval_finding",
+            id="f1",
+            approval_id=ap,
+            finding_text="지적",
+            decision="not_applied",
+            reason=reason,
+        )
+
+
+def test_approval_finding_not_applied_with_reason_is_accepted(conn: sqlite3.Connection) -> None:
+    """T-03, AC-09.5: 사유가 있으면 저장된다(대조군)."""
+    ap = _approval(conn)
+    _ins(
+        conn,
+        "approval_finding",
+        id="f1",
+        approval_id=ap,
+        finding_text="지적",
+        decision="not_applied",
+        reason="범위 밖",
+    )
+
+
+@pytest.mark.parametrize("comment", [None, "", "   "])
+def test_check_item_skipped_without_comment_is_refused(
+    conn: sqlite3.Connection, comment: str | None
+) -> None:
+    """T-03, BR-16, ERD §4.1: 건너뛴 수동 확인 항목은 의견이 필수다(NULL 포함)."""
+    ap = _approval(conn)
+    with pytest.raises(sqlite3.IntegrityError):
+        _ins(
+            conn,
+            "approval_check_item",
+            id="c1",
+            approval_id=ap,
+            item_no=1,
+            item_text="항목",
+            result="skipped",
+            comment=comment,
+        )
+
+
+def test_check_item_skipped_with_comment_is_accepted(conn: sqlite3.Connection) -> None:
+    """T-03, BR-16: 의견이 있으면 저장된다(대조군)."""
+    ap = _approval(conn)
+    _ins(
+        conn,
+        "approval_check_item",
+        id="c1",
+        approval_id=ap,
+        item_no=1,
+        item_text="항목",
+        result="skipped",
+        comment="다음 릴리스에서 확인",
+    )
