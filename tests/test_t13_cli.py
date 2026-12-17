@@ -292,6 +292,22 @@ def test_sync_conflict_exits_1_and_lists_task(
     assert _lines(out)[-1].startswith("다음:")
 
 
+def test_sync_github_unavailable_exits_3(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """T-13, NFR-15, 7-cli-spec §1.1: GitHub 연결이 끊기면 조건을 갖추고 다시 실행 → 종료 3."""
+    monkeypatch.setattr(sf.cli, "make_issue_tracker", lambda: FakeTracker(down=True))
+    assert main(["plan", "--no-github", "--project", str(project)]) == 0
+    capsys.readouterr()
+    code = main(["sync", "--project", str(project)])
+    out = capsys.readouterr().out
+    assert code == 3
+    assert "[실패]" in out
+    assert _lines(out)[-1].startswith("다음:")
+
+
 def test_status_without_github_shows_documents_and_issue_table(
     project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

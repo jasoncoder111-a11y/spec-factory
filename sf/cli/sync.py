@@ -13,6 +13,7 @@ from sf.production.ports import IssueTracker, TrackerUnavailable
 from sf.production.services import SyncResult, sync_issues
 
 EXIT_FAIL = 1
+EXIT_USAGE = 3
 
 
 def run_sync(
@@ -30,7 +31,7 @@ def run_sync(
     except TrackerUnavailable as exc:
         report.items.append(Item("fail", f"GitHub 연결 실패 — {exc}"))
         report.next = "GitHub 연결을 확인한 뒤 sf sync"
-        report.exit_code = EXIT_FAIL
+        report.exit_code = EXIT_USAGE
         return
     _report(report, result)
 
