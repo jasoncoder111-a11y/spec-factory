@@ -1,13 +1,15 @@
 """명세 컨텍스트 포트: 외부 경계 Protocol (아키텍처 §3.2).
 
 T-08: 명세 반입이 쓰는 저장소 경계 (ERD spec_package·spec_document·spec_item·trace_link).
+T-07: 프로젝트 생성이 쓰는 파일·git·GitHub 경계 (F-01, AC-01.3, AC-01.4).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 
@@ -73,4 +75,36 @@ class SpecRepository(Protocol):
 
     def replace_links(self, from_item_ids: Sequence[str], links: Sequence[LinkRecord]) -> int:
         """주어진 항목에서 나가는 문서·x_req 링크를 links 로 맞추고 새로 넣은 수를 돌려준다."""
+        ...
+
+
+class GitHubUnavailable(Exception):
+    """GitHub에 연결할 수 없다(gh 없음·인증 없음·네트워크 오류). 로컬만 남기고 경고 (AC-01.4)."""
+
+
+class ProjectFiles(Protocol):
+    """프로젝트 템플릿 파일 (아키텍처 §7.2)."""
+
+    def is_empty(self, target: Path) -> bool:
+        """폴더가 없거나 비어 있으면 True."""
+        ...
+
+    def create(self, target: Path, project: str) -> Mapping[str, str]:
+        """템플릿을 target 에 펼치고 {상대 경로(posix): 내용}을 돌려준다."""
+        ...
+
+
+class VersionControl(Protocol):
+    """로컬 git 저장소."""
+
+    def init(self, target: Path) -> None: ...
+
+    def commit_all(self, target: Path, message: str) -> None: ...
+
+
+class GitHubRepos(Protocol):
+    """GitHub 저장소 만들기. 프로젝트 생성이 쓰는 메서드만 둔다 (아키텍처 §2.1 I)."""
+
+    def create_private(self, name: str, target: Path) -> str:
+        """비공개 저장소를 만들어 target 과 연결하고 주소를 돌려준다. 실패는 GitHubUnavailable."""
         ...

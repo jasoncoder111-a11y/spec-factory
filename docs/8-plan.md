@@ -107,11 +107,11 @@ gantt
 
 1단계 앞부분은 명세를 읽고 이슈를 만들어 에이전트에게 돌리는 루프입니다. AI가 없어도 도는 부분(T-08, T-09, T-12)을 먼저 끝내고, 그 위에 모델을 쓰는 부분을 얹습니다.
 
-- [ ] T-07 프로젝트 생성 (sf new)
+- [x] T-07 프로젝트 생성 (sf new)
   관련: F-01, AC-01.1~01.4 · 의존: T-02, T-03 · 영역: be · 복잡도: 중
-  - [ ] 문서 8종 템플릿, 루트·backend·frontend AGENTS.md, `.importlinter`, 빌드 스크립트 자리가 생긴다 (아키텍처 §7.2)
-  - [ ] GitHub 저장소는 비공개로 만들어지고 로컬과 연결된다 (gh CLI 어댑터 계약 테스트 포함)
-  - [ ] 생성된 AGENTS.md에 PRD §7.3 문구가 모두 있다
+  - [x] 문서 8종 템플릿, 루트·backend·frontend AGENTS.md, `.importlinter`, 빌드 스크립트 자리가 생긴다 (아키텍처 §7.2)
+  - [x] GitHub 저장소는 비공개로 만들어지고 로컬과 연결된다 (gh CLI 어댑터 계약 테스트 포함)
+  - [x] 생성된 AGENTS.md에 PRD §7.3 문구가 모두 있다
 - [x] T-08 명세 파서와 ID 추출
   관련: F-04, PRD §1.1, 문서 안내 §2, ERD `spec_item`·`trace_link`, BR-22 · 의존: T-03 · 영역: be · 복잡도: 중
   - [x] 문서 8종에서 BR·FR·US·SC·WF·ENT·API·T ID와 상호 참조를 뽑아 `spec_item`, `trace_link`에 넣는다

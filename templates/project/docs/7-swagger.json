@@ -1,0 +1,37 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "{{project}} API",
+    "version": "v0",
+    "description": "체인 7단계 스웨거. 모든 엔드포인트에 operationId(API-xx), 요청·응답 스키마, 공통 오류 형식, x-req(관련 FR·US)를 둔다."
+  },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "description": "공통 오류 형식 (모든 4xx·5xx). 업무 규칙 위반은 422와 br_id.",
+        "required": ["code", "message"],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "validation_error",
+              "business_rule_violation",
+              "form_version_mismatch",
+              "conflict",
+              "not_found",
+              "server_error"
+            ]
+          },
+          "message": {"type": "string"},
+          "br_id": {"type": "string", "nullable": true},
+          "fields": {
+            "type": "object",
+            "additionalProperties": {"type": "array", "items": {"type": "string"}}
+          }
+        }
+      }
+    }
+  }
+}
