@@ -76,11 +76,11 @@ gantt
   - [ ] Python 3.15, gh CLI, OpenCode, llama.cpp(또는 Ollama·MLX) 설치 버전을 `docs/env.md`에 기록
   - [ ] 주 모델(Qwen3.6-35B-A3B UD-IQ3_S)이 localhost에서 응답하고, 최대 메모리를 기록
   - [ ] 리뷰 모델(gpt-oss-20b)이 같은 방식으로 응답. 두 모델을 동시에 올릴 수 없으면 교대 실행 절차를 기록
-- [ ] T-02 공장 저장소 뼈대
+- [x] T-02 공장 저장소 뼈대
   관련: 아키텍처 §2·§3·§7.1, PRD §7.3, NFR-14, NFR-16 · 의존: T-01 · 영역: be · 복잡도: 하
-  - [ ] 아키텍처 §7.1의 디렉터리 구조와 AGENTS.md(아키텍처 §2의 원칙 1~3)가 GitHub 비공개 저장소에 있다
-  - [ ] `pyproject.toml`에 Ruff(C901·PLR0913·PLR0915 포함)·mypy·pytest·coverage·import-linter 설정, 빈 테스트로 모두 통과
-  - [ ] import-linter 공장 계약 2개(아키텍처 §3.3 `factory-layers`, `context-layers`)를 일부러 어긴 코드로 실패하는 것을 확인
+  - [x] 아키텍처 §7.1의 디렉터리 구조와 AGENTS.md(아키텍처 §2의 원칙 1~3)가 GitHub 비공개 저장소에 있다 (2026-12-17 사용자 결정: 공개 저장소로 진행)
+  - [x] `pyproject.toml`에 Ruff(C901·PLR0913·PLR0915 포함)·mypy·pytest·coverage·import-linter 설정, 빈 테스트로 모두 통과
+  - [x] import-linter 공장 계약 2개(아키텍처 §3.3 `factory-layers`, `context-layers`)를 일부러 어긴 코드로 실패하는 것을 확인
 - [ ] T-03 공장 SQLite 스키마와 저장소 어댑터
   관련: ERD·DDL §4, BR-15, BR-17, BR-20 · 의존: T-02 · 영역: db · 복잡도: 중
   - [ ] `schema.sql` 적용 후 `PRAGMA user_version = 1`, `foreign_keys` 켜짐
