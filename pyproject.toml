@@ -10,6 +10,9 @@ description = "로컬 AI 시스템 생성 체계(공장)"
 requires-python = ">=3.13"
 dependencies = []
 
+[project.scripts]
+sf = "sf.cli:main"
+
 [project.optional-dependencies]
 dev = [
     "ruff>=0.6",

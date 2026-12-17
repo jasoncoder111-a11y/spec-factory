@@ -1,6 +1,7 @@
 """명세 컨텍스트 유스케이스 (아키텍처 §3.2).
 
 T-08: 명세 패키지 반입 (F-04, BR-22, ERD spec_package·spec_document·spec_item·trace_link).
+T-07: 프로젝트 생성 sf new (F-01, AC-01.1~01.4, WF-F01).
 """
 
 from __future__ import annotations
@@ -9,9 +10,27 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
 
-from sf.spec.domain import ParsedDocument, SpecVersionConflict, document_kind, parse_document
-from sf.spec.ports import DocumentRecord, ItemRecord, LinkRecord, SpecRepository
+from sf.spec.domain import (
+    GitHubLink,
+    ParsedDocument,
+    ProjectFolderNotEmpty,
+    ProjectNameTaken,
+    SpecVersionConflict,
+    document_kind,
+    parse_document,
+)
+from sf.spec.ports import (
+    DocumentRecord,
+    GitHubRepos,
+    GitHubUnavailable,
+    ItemRecord,
+    LinkRecord,
+    ProjectFiles,
+    SpecRepository,
+    VersionControl,
+)
 
 # 같은 입력이면 같은 id가 나오도록 결정적 UUID(uuid5)를 쓴다 (BR-22).
 _ID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "specfactory/spec")
@@ -27,6 +46,27 @@ class IngestResult:
     items: int
     links: int
     skipped: int
+
+
+@dataclass(frozen=True)
+class ProjectPorts:
+    """프로젝트 생성이 쓰는 바깥 경계. github 이 None 이면 GitHub 단계를 건너뛴다(--no-github)."""
+
+    repo: SpecRepository
+    files: ProjectFiles
+    vcs: VersionControl
+    github: GitHubRepos | None
+
+
+@dataclass(frozen=True)
+class ProjectResult:
+    """프로젝트 생성 결과: 폴더, 기록한 문서 수, GitHub 연결 결과와 주소."""
+
+    name: str
+    root: Path
+    documents: int
+    github: GitHubLink
+    github_url: str | None
 
 
 def _utc_now() -> datetime:
@@ -125,3 +165,60 @@ def _store_links(repo: SpecRepository, package_id: str, parsed: Parsed, now: str
         ]
         count += repo.replace_links(from_ids, links)
     return count
+
+
+def create_project(
+    ports: ProjectPorts,
+    name: str,
+    target: Path,
+    clock: Callable[[], datetime] = _utc_now,
+) -> ProjectResult:
+    """템플릿을 펼치고 명세 패키지·문서 8종(draft)을 기록한 뒤 git 커밋, GitHub 비공개 저장소 순.
+
+    폴더가 비어 있지 않거나 이름이 이미 있으면 아무것도 쓰기 전에 거부한다.
+    GitHub 에 연결할 수 없어도 로컬 저장소는 남긴다 (AC-01.4).
+    """
+    with ports.repo.transaction():
+        if not ports.files.is_empty(target):
+            raise ProjectFolderNotEmpty(str(target))
+        if ports.repo.find_package_id(name) is not None:
+            raise ProjectNameTaken(name)
+        written = ports.files.create(target, name)
+        documents = _record_project(ports.repo, name, target, written, clock().isoformat())
+    ports.vcs.init(target)
+    ports.vcs.commit_all(target, f"{name} 프로젝트 생성 (sf new)")
+    github, url = _link_github(ports.github, name, target)
+    return ProjectResult(name, target, documents, github, url)
+
+
+def _record_project(
+    repo: SpecRepository, name: str, target: Path, written: Mapping[str, str], now: str
+) -> int:
+    """spec_package 1행과 docs/ 의 문서마다 spec_document 1행(draft)을 넣는다."""
+    package_id = _id("package", name)
+    repo.add_package(package_id, now, name, str(target))
+    count = 0
+    for rel in sorted(written):
+        path = PurePosixPath(rel)
+        if path.parent != PurePosixPath("docs") or document_kind(path.name) is None:
+            continue
+        doc = parse_document(path.name, written[rel])
+        doc_id = _id("document", package_id, doc.kind, doc.version)
+        repo.add_document(
+            DocumentRecord(
+                doc_id, now, package_id, doc.kind, doc.version, path.name, doc.content_hash, None
+            )
+        )
+        count += 1
+    return count
+
+
+def _link_github(
+    github: GitHubRepos | None, name: str, target: Path
+) -> tuple[GitHubLink, str | None]:
+    if github is None:
+        return "skipped", None
+    try:
+        return "linked", github.create_private(name, target)
+    except GitHubUnavailable:
+        return "unavailable", None

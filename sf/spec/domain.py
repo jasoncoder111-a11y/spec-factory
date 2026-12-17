@@ -1,6 +1,7 @@
 """명세 컨텍스트 도메인: 엔터티·값 객체·업무 규칙 (아키텍처 §3.2).
 
 T-08: 명세 문서 파서와 ID 추출 (F-04, PRD §1.1·§6.1·§6.2, BR-22).
+T-07: 프로젝트 생성 거부 규칙 (F-01, WF-F01, 7-cli-spec `sf new`).
 순수 함수만 둔다. 표준 라이브러리 외 의존 없음.
 """
 
@@ -11,7 +12,7 @@ import json
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 DOCUMENT_KINDS: dict[str, str] = {
     "1-domain-definition.md": "domain",
@@ -40,6 +41,25 @@ class SpecVersionConflict(Exception):
         self.kind = kind
         self.version = version
         super().__init__(f"{kind} 문서 {version}: 같은 버전인데 내용이 다르다. 버전을 올려야 한다")
+
+
+GitHubLink = Literal["linked", "unavailable", "skipped"]
+
+
+class ProjectFolderNotEmpty(Exception):
+    """만들 폴더가 이미 있고 비어 있지 않다 (WF-F01)."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        super().__init__(f"이미 있는 폴더입니다: {path}")
+
+
+class ProjectNameTaken(Exception):
+    """같은 이름의 명세 패키지가 이미 있다 (7-cli-spec `sf new`, ERD spec_package.name 유일)."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(f"이미 등록된 프로젝트 이름입니다: {name}")
 
 
 @dataclass(frozen=True)

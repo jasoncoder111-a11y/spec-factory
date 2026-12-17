@@ -1,0 +1,24 @@
+# {{project}} 백엔드 지시
+
+루트 `AGENTS.md`를 먼저 따른다. 오버엔지니어링 금지. 이슈와 지침에 있는 기능만 정확하게 구현한다.
+
+## 레이어 (아키텍처 설계서, Django 앱 하나당)
+
+| 레이어 (바깥 → 안쪽) | 모듈 | 하는 일 | import해도 되는 것 |
+| --- | --- | --- | --- |
+| 어댑터 | `views.py`, `api/`, `excel/`, `admin.py` | 화면, DRF API, 엑셀 가져오기·내보내기 | services, selectors, domain |
+| 유스케이스 | `services.py`(쓰기), `selectors.py`(읽기) | 업무 규칙(BR) 적용, 트랜잭션 경계 | domain, models |
+| 도메인 규칙 | `domain.py` | 값 객체, 순수 규칙 함수, 도메인 예외 | models, 표준 라이브러리 |
+| 도메인 저장 | `models.py` | 엔티티, 제약조건, 저장 | Django ORM, 표준 라이브러리 |
+
+- 앱끼리는 상대 앱의 `services`·`selectors`만 부른다.
+- 예외는 도메인 예외(`BusinessRuleViolation(br_id)`)로 올리고, 어댑터가 화면 문구·HTTP 상태로 바꾼다.
+- ORM만 쓴다(원시 SQL 금지). 기본키는 UUID, 공통 열은 `created_at`·`updated_at`·`updated_source`.
+- `.importlinter`는 공장이 만든 계약이다. 고치지 않는다.
+
+## 테스트 우선
+
+- 테스트를 먼저 쓰고 구현한다. 기존 테스트를 지우거나 skip하거나 단언을 약하게 바꾸지 않는다.
+- 위치는 `apps/<앱>/tests/`의 `unit/`, `api/`, `excel/`. 테스트 데이터는 지어낸 값만 쓴다.
+- 시간·UUID·파일 경로는 고정값을 주입한다.
+- 모든 대화와 보고는 한국어로 한다.
