@@ -2,6 +2,7 @@
 
 T-08: 명세 문서 파서와 ID 추출 (F-04, PRD §1.1·§6.1·§6.2, BR-22).
 T-07: 프로젝트 생성 거부 규칙 (F-01, WF-F01, 7-cli-spec `sf new`).
+T-33: 추적 링크를 따라 하류로 닿는 항목 찾기 (F-18, AC-18.1, WF-F10).
 순수 함수만 둔다. 표준 라이브러리 외 의존 없음.
 """
 
@@ -10,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -41,6 +42,18 @@ class SpecVersionConflict(Exception):
         self.kind = kind
         self.version = version
         super().__init__(f"{kind} 문서 {version}: 같은 버전인데 내용이 다르다. 버전을 올려야 한다")
+
+
+# PRD §1.1 명세 ID 순서. 영향 범위는 이 순서, 같은 종류는 번호 순으로 보인다 (WF-F10).
+KIND_ORDER = ("BR", "FR", "US", "SC", "WF", "ENT", "API", "T")
+
+
+class UnknownSpecItem(Exception):
+    """명세 패키지에 없는 ID다 (7-cli-spec `sf impact` 종료 3)."""
+
+    def __init__(self, key: str) -> None:
+        self.key = key
+        super().__init__(f"명세 항목이 없습니다: {key}")
 
 
 GitHubLink = Literal["linked", "unavailable", "skipped"]
@@ -225,3 +238,30 @@ def _parse_swagger(
     version = info.get("version") if isinstance(info, dict) else None
     version = str(version) if version else DEFAULT_VERSION
     return tuple(items), _unique_refs(pairs, "realizes", "x_req"), version
+
+
+def item_order(key: str) -> tuple[int, int, str]:
+    """ID 종류 순서(PRD §1.1), 같은 종류는 번호 순."""
+    kind, _, number = key.rpartition("-")
+    rank = KIND_ORDER.index(kind) if kind in KIND_ORDER else len(KIND_ORDER)
+    return rank, int(number) if number.isdigit() else 0, key
+
+
+def downstream(start: str, referrers: Mapping[str, Sequence[str]], depth: int | None) -> list[str]:
+    """start 를 참조하는 항목을 거꾸로 따라가 닿는 항목들. 시작 항목은 빼고 순환에도 끝난다.
+
+    referrers 는 "to → 그것을 참조하는 from 목록"이다. depth 가 None 이면 끝까지 따라간다.
+    """
+    seen = {start}
+    frontier = [start]
+    level = 0
+    while frontier and (depth is None or level < depth):
+        level += 1
+        reached: list[str] = []
+        for key in frontier:
+            new = [ref for ref in referrers.get(key, ()) if ref not in seen]
+            seen.update(new)
+            reached.extend(new)
+        frontier = reached
+    seen.discard(start)
+    return sorted(seen, key=item_order)

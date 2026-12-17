@@ -1,6 +1,7 @@
 """생산 컨텍스트 도메인: 엔터티·값 객체·업무 규칙 (아키텍처 §3.2).
 
 T-13: 실행계획 작업(T-xx) 읽기, 이슈 제목·본문·라벨, 이슈 생성 조건(BR-05), 동기화 판정(AC-05.5).
+T-33: 영향 범위 후보 작업은 다시 대기로 시작한다 (F-18, AC-18.3).
 """
 
 from __future__ import annotations
@@ -17,6 +18,9 @@ _META_RE = re.compile(r"^\s+관련:")
 _CONDITION_RE = re.compile(r"^\s+- \[[ xX]\] (.+)$")
 _FIELD_SEP = " · "
 _NONE = "없음"
+
+# 영향 범위로 다시 할 작업은 완료 여부와 상관없이 대기로 시작한다 (AC-18.3).
+REWORK_STATE = "waiting"
 
 SyncAction = Literal["close", "conflict", "none"]
 
