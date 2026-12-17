@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./bench/**)",
+      "Edit(./bench/**)",
+      "Edit(./templates/project/backend/.importlinter)",
+      "Bash(pip install:*)",
+      "Bash(uv add:*)",
+      "Bash(uv pip install:*)",
+      "Bash(gh pr merge:*)",
+      "Bash(git push --force:*)"
+    ]
+  }
+}

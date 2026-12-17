@@ -1,0 +1,277 @@
+# 로컬 AI 시스템 생성 체계 명령 인터페이스·API 명세
+
+| 항목 | 내용 |
+| --- | --- |
+| 문서 ID | SF-09 · 체인 7단계 `7-cli-spec.md` + `7-cli-schema.json` (공장에서 스웨거에 해당) |
+| 버전·상태 | v0.2 · 초안 (2026-12-17) |
+| 작성·승인 | @jason · 미승인 |
+| 기준 문서 | PRD v0.4(F-01~F-18, NFR-15), 와이어프레임 v0.2(WF-F01~F10, WF-S01~S06), 아키텍처 v0.2, ERD·DDL v0.2 |
+| 다음 문서 | 실행계획 (`8-plan.md`, SF-08). 체인 순서는 스웨거 → 실행계획(기획서 D-11) |
+| 역할 | PRD NFR-15의 상세 규격. 공장 `sf` 명령의 인자·동작·종료 코드·기록·`--json` 형식과, 모든 생성 시스템에 공통인 API(§7)의 기준 |
+| 구현 위치 | `sf/cli/`. 명령 해석·출력·조립만 맡고 업무 규칙은 각 컨텍스트의 services에 둔다(아키텍처 §3.2, §8) |
+
+공장은 웹 서버가 아니라 명령줄 도구이므로, 교안 05의 스웨거 단계(7단계)를 `sf` 명령 명세로 바꿉니다. 생성 시스템의 API는 프로젝트마다 `docs/7-swagger.json`으로 따로 쓰고, 이 문서는 모든 프로젝트에 공통인 API만 견본으로 둡니다(§7).
+
+## 1. 명령 공통 규칙
+
+### 1.1 종료 코드
+
+| 코드 | 뜻 | 예 |
+| --- | --- | --- |
+| 0 | 통과 | 관문 통과, 승인 기록됨 |
+| 1 | 실패 | 규칙 위반, 관문 실패 |
+| 2 | 사람 판단 필요 | 재시도 상한 초과, 라이선스 불명 |
+| 3 | 사용 오류 (앞 단계 미완 포함) | 잘못된 인자, 저장소 밖에서 실행, DB 버전 불일치, 앞 단계 미승인, 모델 서버 없음 |
+
+종료 코드의 뜻은 PRD NFR-15, 와이어프레임 §3.1과 같습니다. 2는 사람이 내용을 보고 결정해야 하는 경우, 3은 조건을 갖추고 다시 실행하면 되는 경우입니다.
+
+### 1.2 화면 출력 규칙 (와이어프레임 §3.1)
+
+- 첫 줄은 명령 이름, 프로젝트 이름, 실행 ID(RUN-yyyymmdd-n)다.
+- 판정은 `[통과]` `[실패]` `[주의]` `[대기]` 네 가지만 쓴다. 색은 덧붙이는 표시이고, 색이 없어도 뜻이 통한다.
+- 실패 항목은 파일 경로와 줄 번호, 규칙 ID, 한 줄 설명으로 쓴다.
+- 실패 출력은 기본으로 첫 5개만 보이고, `--verbose`면 전부 보인다(AC-06.5). 전체는 항상 `.sf/runs/<RUN-ID>/`에 파일로 남는다(아키텍처 §6).
+- 마지막 줄은 항상 `다음: <실행할 명령>` 한 줄이다. 할 일이 없으면 `다음: 없음`.
+
+### 1.3 모든 명령에 공통인 옵션
+
+| 옵션 | 뜻 |
+| --- | --- |
+| `--json` | 화면 출력과 같은 내용을 §6 스키마의 JSON 한 개로 표준 출력에 낸다. 진행 표시는 내지 않는다 |
+| `--verbose` | 생략한 항목과 도구 원문 출력을 모두 보인다 |
+| `--project <경로>` | 대상 프로젝트. 없으면 현재 폴더에서 위로 올라가며 `sf.toml`을 찾는다 |
+| `--no-color` | 색 없이 출력. `NO_COLOR` 환경 변수도 같은 효과 |
+
+설정은 `sf.toml`, 환경 변수 `SF_*`, 명령 옵션 순으로 덮어씁니다. 비밀값은 어디에도 넣지 않습니다. GitHub 인증은 gh CLI가 맡습니다.
+
+## 2. 명령 목록
+
+명령은 15개이고, Windows 빌드 PC에서만 도는 `build.ps1`이 하나 더 있습니다. 실행 순서는 와이어프레임 §2의 명령 흐름을 따릅니다.
+
+| 명령 | 하는 일 | 모델 사용 | 기능 | 화면 | 릴리스 |
+| --- | --- | --- | --- | --- | --- |
+| `sf new <이름>` | 프로젝트·문서 템플릿·저장소 생성 | 아니오 | F-01 | WF-F01 | v0.1 |
+| `sf draft <문서>` | 문서 초안과 질문 목록 | 예 | F-02 | 공통 규칙 | v1.0 |
+| `sf check` | 명세 ID·참조 점검 | 아니오 | F-04 | WF-F02 | v0.1 |
+| `sf review <문서>` | 5개 기준 평가 | 예(리뷰 모델) | F-03 | WF-F03 | v0.1 |
+| `sf approve <단계>` | 문서 8종·backend·final 승인 | 아니오 | F-09 | WF-F07 | v0.1 / final은 v0.2 |
+| `sf plan` | 실행계획 → GitHub 이슈 | 아니오 | F-05 | 공통 규칙 | v0.1 |
+| `sf sync` | GitHub와 공장 DB 맞추기 | 아니오 | F-05 | 공통 규칙 | v0.1 |
+| `sf run [번호]` | 이슈 실행 루프 | 예 | F-06, F-07 | WF-F04 | v0.1 |
+| `sf gate backend` | 백엔드 마감 관문 | 검토 의견만 | F-07, F-08, F-13 | 공통 규칙 | v0.1 |
+| `sf status [번호]` | 진행 현황, 번호를 주면 이슈 상세 | 아니오 | F-14 | WF-F05, WF-F06 | v0.1 기본, 상세는 v1.0 |
+| `sf impact <ID>` | 변경 영향 범위 | 아니오 | F-18 | WF-F10 | v1.0 |
+| `sf build-kit` | USB 빌드 묶음과 SBOM | 아니오 | F-15 | 공통 규칙 | v0.2 |
+| `build.ps1` | Windows 오프라인 빌드·시험·반입 묶음 | 아니오 | F-15, F-17 | WF-F08 | v0.2 |
+| `sf evidence` | 증거 묶음과 요약 보고서 | 아니오 | F-10 | WF-F09 | v0.2 |
+| `sf replay <릴리스>` | 검증 관문 재현 | 아니오 | F-11 | 공통 규칙 | v1.0 |
+| `sf bench` | 모델·프롬프트 비교 | 예 | F-12 | 공통 규칙 | v0.1 |
+
+F-13(목 서버·통합 가이드)은 따로 명령을 두지 않습니다. `sf gate backend`가 통과하면 통합 가이드를 만들고, 목 서버는 `sf run`이 `fe` 이슈에서 띄웁니다.
+
+## 3. 명세 명령
+
+명세 명령은 문서 8종을 만들고 점검·평가·승인합니다. `sf check`는 AI 없이 돌고, 같은 입력이면 항상 같은 결과를 냅니다(AC-04.3).
+
+| 명령 | 인자·옵션 | 동작 | 종료 코드 | 남는 기록 |
+| --- | --- | --- | --- | --- |
+| `sf new <이름>` | `--dir <경로>`, `--no-github`(로컬만) | 문서 8종 템플릿, AGENTS.md 3개, `.importlinter`, 프로젝트 뼈대(아키텍처 §7.2), `sf.toml`, 비공개 GitHub 저장소를 만든다 | 0 생성, 3 이름 중복·폴더 비어 있지 않음 | `spec_package`, 문서별 `spec_document`(`draft`) |
+| `sf draft <문서>` | 문서 = domain·prd·scenario·wireframe·architecture·erd·swagger·plan, `--notes <파일>` | 앞 단계 문서와 메모로 초안을 쓰고 빠진 정보를 질문 목록으로 낸다. 앞 단계가 승인되지 않았으면 멈춘다 | 0 초안 작성, 3 앞 단계 미승인 | `spec_document` 새 버전, `docs/questions/<문서>.md` |
+| `sf check` | `--doc <문서>`(하나만) | 점검 규칙 R-01~R-09로 ID 누락·중복·끊긴 참조·문서 간 불일치를 찾아 파일과 줄 번호로 보고한다 | 0 위반 없음, 1 위반 있음 | `spec_check`, `spec_item`·`trace_link` 갱신 |
+| `sf review <문서>` | `--model <이름>`(기본: 리뷰 모델) | 작성 모델과 다른 모델이 5개 기준 점수와 지적(문서 위치, 고칠 방향)을 낸다. `sf check`가 실패한 문서는 평가하지 않는다 | 0 평가 완료, 1 check 실패, 3 모델 서버 없음 | `review`, `docs/reviews/<문서>-<버전>.md` |
+| `sf approve <문서>` | `--reject`, `--comment <문장>` | 최신 평가의 지적마다 반영함·반영 안 함·건너뜀을 대화형으로 묻고, 끝나면 승인을 기록한다. 사유 없는 반려·건너뜀은 받지 않는다(BR-15) | 0 승인·반려 기록, 3 평가 없음·사유 누락 | `approval`(stage=문서, target_kind=document, 문서 해시), `approval_finding` |
+
+**문서 순서 규칙.** 문서는 도메인정의서 → PRD → 사용자 시나리오 → 와이어프레임 → 아키텍처 → ERD → 스웨거(공장은 이 문서) → 실행계획 순서로 승인합니다(기획서 D-11). 앞 문서가 바뀌어 그 승인이 무효가 되면(BR-14), 뒤 문서의 승인은 바로 무효가 되지 않고 상태가 "재확인 필요"(`needs_recheck`)로 바뀌어 `[주의]`로 표시됩니다. 다시 볼지는 `sf impact`로 판단합니다.
+
+**출력 예 (sf check, 위반 있음)**
+
+```text
+sf check · edu-record · RUN-20270120-1
+[실패] 명세 점검 — 위반 3건 (문서 8종, 항목 142개)
+  docs/2-PRD.md:88  R-01 edu:FR-12가 참조하는 edu:BR-31이 도메인정의서에 없음
+  docs/6-erd.md:41  R-01 edu:ENT-06이 두 번 정의됨 (줄 41, 줄 97)
+  docs/8-plan.md:120  R-08 edu:T-19에 관련 ID 없음
+다음: 고친 뒤 sf check
+```
+
+## 4. 이슈·실행 명령
+
+이슈·실행 명령은 실행계획을 이슈로 바꾸고 에이전트를 돌린 뒤 관문으로 판정합니다. 판정은 도구 결과만으로 하고, 에이전트의 보고는 넣지 않습니다(AC-07.3, BR-11).
+
+| 명령 | 인자·옵션 | 동작 | 종료 코드 | 남는 기록 |
+| --- | --- | --- | --- | --- |
+| `sf plan` | `--dry-run`(만들 이슈만 보기), `--from-impact <ID>` | 승인된 `8-plan.md`의 T-xx를 GitHub 이슈로 만든다. 명세 점검을 통과한 패키지에서만 돈다(BR-05). 이미 있는 이슈는 건너뛴다. `--from-impact`는 영향 범위 후보만 이슈로 만든다(AC-18.3) | 0 완료, 3 실행계획 미승인·점검 미통과·GitHub 인증 없음 | `issue`, `issue_dependency` |
+| `sf sync` | 없음 | GitHub의 이슈·PR 상태와 공장 DB를 맞춘다. 여러 번 돌려도 결과가 같다(AC-05.5) | 0 완료, 1 충돌(양쪽 상태가 다름, 목록 표시) | `issue.synced_at` |
+| `sf run [번호]` | 번호 없으면 준비된 다음 이슈, `--human`(사람이 고친 커밋을 관문에, AC-06.6), `--max-retry <n>`(기본 3, BR-10) | `feature-<번호>` 브랜치 → 관련 문서 부분 추출 → 계획 → 테스트 작성 → 구현 → 이슈 관문(PRD §7.2 검사 1~15) → PR. 실패하면 실패 출력을 붙여 재시도한다. `fe` 이슈는 backend 승인이 유효해야 시작한다 | 0 PR 생성, 1 관문 실패(재시도 남음), 2 상한 초과(사람 필요), 3 backend 승인 없음 | `run`(kind=run), `attempt`, `gate_result`(gate=issue), `check_result`, `.sf/runs/<RUN-ID>/<이슈>/attempt-<n>/` |
+| `sf gate backend` | `--skip-review`(검토 모델 의견 생략) | 백엔드 마감 관문: PRD §7.2 검사 1(전체 API 테스트), 5(구조 규칙), 7·8(보안), 10(라이선스), 12(문서 동기화), 14(엑셀 왕복). 검토 모델의 SOLID·OWASP 의견은 판정에 넣지 않고 backend 수동 확인 목록에 넣는다(AC-09.7). 통과하면 통합 가이드를 만든다 | 0 통과, 1 실패, 2 라이선스 불명 | `run`(kind=gate), `gate_result`(gate=backend), `check_result`, `docs/frontend-integration.md` |
+| `sf status [번호]` | `--since <날짜>` | 번호 없으면 실행계획 체크박스·문서 승인·이슈 상태·최근 관문을 한 화면에. 번호가 있으면 시도별 프롬프트·응답·실패 출력 위치 | 0 항상(읽기 전용) | 없음(읽기만). 완료 이슈는 `8-plan.md` 체크박스에 반영(AC-14.1) |
+| `sf impact <ID>` | `--depth <n>` | 명세 항목 하나에서 추적 링크를 따라 닿는 항목·코드·테스트를 보여 주고 다시 할 작업을 후보로 낸다 | 0 완료, 3 없는 ID | 없음(후보는 `sf plan --from-impact`로 이슈화) |
+
+**재시도 횟수 규칙.** 모델 서버가 죽거나 장비가 꺼져 끊긴 시도는 `attempt.counted = 0`으로 남고 횟수에 들어가지 않습니다(BR-10, AC-07.1). `sf run`을 다시 실행하면 그 단계부터 이어서 합니다.
+
+**출력 예 (sf run, 상한 초과)**
+
+```text
+sf run 42 · edu-record · RUN-20270120-3
+[실패] #42 엑셀 오류 목록 내려받기 — 시도 3/3
+  관문: 1 테스트 [통과]  2 커버리지 [실패 76%]  4 타입 [통과]  5 구조 규칙 [통과]
+  실패 출력: .sf/runs/RUN-20270120-3/42/attempt-3/coverage.txt
+[대기] #42 상태를 '사람 필요'로 바꿈
+다음: sf status 42
+```
+
+## 5. 납품 명령
+
+납품 명령은 최종 승인 뒤에만 돕니다. 순서는 final 승인 → 빌드 묶음(맥북) → USB → 빌드·반입 묶음(Windows) → USB → 증거 묶음(맥북)입니다(PRD FS-1, F-15).
+
+| 명령 | 인자·옵션 | 동작 | 종료 코드 | 남는 기록 |
+| --- | --- | --- | --- | --- |
+| `sf approve backend` / `sf approve final` | `--reject`, `--comment` | 단계별 수동 확인 목록을 대화형으로 묻는다. final은 backend 승인과 E2E 통과가 있어야 한다. 건너뜀 항목은 의견이 필수이고(BR-16), 실패 항목은 새 이슈가 된다(AC-09.6) | 0 기록, 3 선행 조건 미충족 | `approval`(stage=backend·final, target_kind=commit, 커밋 해시), `approval_check_item` |
+| `sf build-kit` | `--out <경로>`(기본 `build-kit/<RUN-ID>`), `--version <x.y.z>` | final 승인이 유효한 커밋에서(BR-17) 소스, Windows wheel 모음, 해시 고정 requirements, Python 설치 파일, `build.ps1`, SHA256SUMS를 만든다. wheel·화면 자원·생성 코드의 라이선스를 판정한다(BR-28) | 0 생성, 1 금지 라이선스, 2 불명 라이선스, 3 final 승인 없음 | `release`(`kit_created`), `build_kit`, `sbom_component` |
+| `build.ps1` (Windows) | `-Kit <경로>` | SHA256SUMS 확인 → 오프라인 설치(`--no-index --require-hashes`, BR-18) → 관문 재실행(검사 1~15) → PyInstaller one-folder 빌드 → 패키지 실행 시험(검사 17, 네트워크 차단) → 반입 묶음(패키지, 설명서, 고지 파일, 해시 목록). 끝에 `build-result.json`을 남긴다 | 0 성공, 1 단계 실패(멈춘 단계 표시) | 빌드 PC의 `out/`. 맥북으로 가져와 `sf evidence --import`가 공장 DB에 넣는다 |
+| `sf evidence` | `--import <build-result.json>`, `--previous <릴리스>` | 빌드 결과를 받아 해시를 맞추고(BR-19), 추적표, 관문 결과, 승인 기록, SBOM, 패키지 해시를 한 폴더와 한국어 요약 보고서(HTML 한 파일)로 묶는다. 이전 릴리스가 있으면 차이를 넣는다 | 0 생성, 1 추적 끊김(테스트에 닿지 않는 FR)·해시 불일치 | `build_result`, `gate_result`(gate=build), `release`(`ready`), `release_bundle`, `evidence_pack` |
+| `sf replay <릴리스>` | `--gate <issue·backend·build>` | 납품 커밋을 깨끗한 작업 폴더에 꺼내 검증 관문을 다시 돌리고 납품 당시 판정과 비교한다 | 0 동일, 1 차이 있음(항목별 보고) | `run`(kind=replay) |
+| `sf bench` | `--models <a,b>`, `--prompts <폴더>`, `--suite <이름>` | 기준 명세 3종을 조합별로 돌려 통과율·재시도·소요 시간·최대 메모리를 표로 낸다. 정답 테스트는 에이전트에게 보이지 않는다(AC-12.2) | 0 완료, 3 모델 서버 없음 | `run`(kind=bench), `bench/results/<날짜>.md` |
+
+**build-result.json의 내용.** 빌드 묶음 해시, 빌드 시각, PyInstaller·Python 버전, 패키지 SHA-256, 검사별 판정(검사 번호 포함), 네트워크 차단 시험 결과, 빌드 PC 메모(사람이 입력). 빌드 묶음 해시가 공장 DB의 `build_kit`과 다르면 `sf evidence --import`가 거부합니다.
+
+## 6. --json 출력 스키마
+
+모든 명령의 `--json` 출력은 같은 봉투(envelope)를 쓰고, 명령별 내용은 `data`에만 다르게 들어갑니다. 스키마 원본은 `docs/7-cli-schema.json`(JSON Schema 2020-12)이고, 명령 테스트가 출력을 이 스키마로 검사합니다.
+
+| 필드 | 형식 | 뜻 |
+| --- | --- | --- |
+| `schema` | 문자열 | `"sf.v1"`. 봉투가 바뀌면 올린다 |
+| `command` | 문자열 | 실행한 명령 (예: `"run"`, `"gate backend"`) |
+| `project` | 문자열 | 프로젝트 이름 (화면 첫 줄) |
+| `run_id` | 문자열 | 실행 ID `RUN-yyyymmdd-n` (화면 첫 줄) |
+| `verdict` | `pass` · `fail` · `warn` · `waiting` | 화면의 `[통과]` `[실패]` `[주의]` `[대기]` |
+| `exit_code` | 0~3 | §1.1 종료 코드와 같은 값 |
+| `summary` | 문자열 | 화면 판정 줄과 같은 한 줄 |
+| `items` | 배열 | 판정 항목. 각 항목은 `verdict`, `message`, `location`(파일·줄, 선택), `rule`(규칙·검사 ID, 선택), `ref`(관련 ID, 선택), `output_path`(선택) |
+| `next` | 문자열 또는 null | 화면 마지막 줄 `다음:`의 명령 |
+| `data` | 객체 | 명령별 내용 (아래 표) |
+| `started_at`, `ended_at` | ISO 8601 UTC | 실행 시각 |
+
+**예: sf check (위반 1건)**
+
+```json
+{
+  "schema": "sf.v1",
+  "command": "check",
+  "project": "edu-record",
+  "run_id": "RUN-20270120-1",
+  "verdict": "fail",
+  "exit_code": 1,
+  "summary": "명세 점검 — 위반 1건 (문서 8종, 항목 142개)",
+  "items": [
+    {
+      "verdict": "fail",
+      "message": "edu:FR-12가 참조하는 edu:BR-31이 도메인정의서에 없음",
+      "location": {"file": "docs/2-PRD.md", "line": 88},
+      "rule": "R-01",
+      "ref": "edu:FR-12"
+    }
+  ],
+  "next": "sf check",
+  "data": {"documents": 8, "items": 142, "links": 311},
+  "started_at": "2027-01-20T01:12:03Z",
+  "ended_at": "2027-01-20T01:12:04Z"
+}
+```
+
+**명령별 data**
+
+| 명령 | data의 주요 필드 |
+| --- | --- |
+| `run` | `issue`(번호), `attempt`(회차), `counted`, `branch`, `pr`(번호 또는 null), `checks`(검사 번호 → 판정) |
+| `gate backend` | `checks`(검사별 check_no, tool, tool_version, verdict, metric), `guide_path` |
+| `status` | `plan`(완료/전체), `documents`(문서별 상태), `issues`(상태별 개수), `recent`(최근 이벤트 10개) |
+| `build-kit` | `version`, `kit_path`, `sha256`, `components`(라이선스 판정별 개수) |
+| `evidence` | `pack_path`, `sha256`, `trace`(FR 수, 테스트에 닿은 FR 수), `diff_from`(이전 릴리스) |
+| `bench` | `rows`(조합별 pass_rate, retries, seconds, peak_mem_gb) |
+
+## 7. 생성 시스템 공통 API
+
+모든 생성 시스템은 정보·백업·엑셀 교환 API 9개를 공통으로 갖습니다. 공장 템플릿(`apps/core`)이 만들고, 프로젝트 `7-swagger.json`에 그대로 들어갑니다. 화면(htmx)도 같은 services를 쓰므로 API와 화면의 규칙이 갈라지지 않습니다(아키텍처 §3.1). 공통 API의 ID는 `API-C01`~`API-C09`로 고정하고, 프로젝트의 `API-xx`와 겹치지 않게 합니다.
+
+| ID | 메서드·경로 | 하는 일 | 응답 | 관련 |
+| --- | --- | --- | --- | --- |
+| API-C01 | `GET /api/v1/core/info` | 앱 버전·커밋·반입 묶음 해시·스키마 버전·양식 버전 (`core_app_info`) | 200 AppInfo | AC-17.4, WF-S06 |
+| API-C02 | `GET /api/v1/core/notices` | 오픈소스 고지 목록 | 200 Notice[] | AC-17.4, WF-S06 |
+| API-C03 | `GET /api/v1/core/backups` | 백업 목록 (최근 10개, `core_backup`) | 200 Backup[] | AC-15.7, WF-S05 |
+| API-C04 | `POST /api/v1/core/backups` | 수동 백업 | 201 Backup | AC-15.7 |
+| API-C05 | `POST /api/v1/core/backups/{id}/restore` | 되돌리기. 현재 상태를 먼저 백업 | 200 Backup(되돌리기 전 백업) | AC-15.7 |
+| API-C06 | `POST /api/v1/core/imports` | xlsx 업로드 → 검증한 미리보기 (반영하지 않음) | 201 ImportPreview | AC-16.2~16.5, WF-S03 |
+| API-C07 | `POST /api/v1/core/imports/{id}/apply` | 충돌 선택을 받아 반영. 반영 전 자동 백업 (`core_import_log`) | 200 ImportLog | AC-16.4, AC-16.6, WF-S04 |
+| API-C08 | `GET /api/v1/core/imports/{id}/issues.xlsx` | 거부·충돌 행 오류 목록 내려받기 (`core_import_issue`) | 200 xlsx | AC-16.2 |
+| API-C09 | `GET /api/v1/{자원}/export.xlsx` | 업무 자원별 내보내기. 파일명 `화면명_v양식버전_날짜.xlsx` (ERD §5.2) | 200 xlsx | AC-16.1, AC-16.7 |
+
+**공통 규칙**
+
+- 인증은 없다. 서버가 127.0.0.1에만 열리고(BR-24) PC 한 대를 한 사람이 쓴다는 전제다. 상태를 바꾸는 요청은 CSRF 토큰이 필요하다.
+- 업로드는 xlsx만, 크기 상한 20MB(설정 가능). 매크로가 든 xlsm은 거부한다. 값만 읽고 수식은 실행하지 않는다(BR-27).
+- 목록은 `?page=&page_size=`(기본 50, 최대 500)를 쓴다.
+
+**오류 응답 형식** (모든 4xx·5xx)
+
+```json
+{
+  "code": "business_rule_violation",
+  "message": "종료일은 시작일보다 앞설 수 없습니다.",
+  "br_id": "edu:BR-02",
+  "fields": {"end_date": ["시작일 이후 날짜를 입력하세요."]}
+}
+```
+
+| code | HTTP | 뜻 |
+| --- | --- | --- |
+| `validation_error` | 400 | 형식·필수 값 오류 |
+| `business_rule_violation` | 422 | 업무 규칙 위반. `br_id` 포함 |
+| `form_version_mismatch` | 409 | 엑셀 양식 버전이 다름 (BR-26, AC-16.5) |
+| `conflict` | 409 | 다른 곳에서 이미 고친 행 (`row_version` 불일치, ERD §5.1) |
+| `not_found` | 404 | 없는 자원 |
+| `server_error` | 500 | 예상 못한 오류. 메시지에 내부 정보를 내지 않고 오류 로그 번호만 준다 |
+
+오류 메시지는 한국어 존댓말이고, 같은 문구를 화면에서도 씁니다. 예시의 edu:BR-02와 필드는 ERD §6의 edu-record 견본(`CheckConstraint end_date >= start_date`)에 맞춘 것입니다.
+
+## 8. 추적표
+
+PRD의 기능 18개는 모두 명령이나 API 하나 이상으로 구현되고, 실행계획의 작업에 닿습니다. 빈 칸은 없습니다.
+
+| 기능 | 명령·API | 화면 | 작업 |
+| --- | --- | --- | --- |
+| F-01 프로젝트 생성 | `sf new` | WF-F01 | T-07, T-16 |
+| F-02 문서 초안 | `sf draft` | 공통 규칙 | T-31 |
+| F-03 문서 평가 | `sf review` | WF-F03 | T-11 |
+| F-04 명세 점검 | `sf check` | WF-F02 | T-08, T-09 |
+| F-05 이슈 생성 | `sf plan`, `sf sync` | 공통 규칙 | T-13 |
+| F-06 이슈 실행 | `sf run` | WF-F04 | T-14, T-22 |
+| F-07 관문과 재시도 | `sf run`, `sf gate backend` | WF-F04 | T-15, T-19 |
+| F-08 문서-코드 동기화 | `sf gate backend` (이슈 관문 검사 12에도 포함) | - | T-18 |
+| F-09 사람 승인 | `sf approve` | WF-F07 | T-12, T-24 |
+| F-10 증거 묶음 | `sf evidence` | WF-F09 | T-29 |
+| F-11 재현 실행 | `sf replay` | 공통 규칙 | T-32 |
+| F-12 자체 평가 세트 | `sf bench` | 공통 규칙 | T-20 |
+| F-13 목 서버·통합 가이드 | `sf gate backend`, `sf run`(`fe` 이슈) | - | T-25 |
+| F-14 진행 현황 | `sf status` | WF-F05, WF-F06 | T-13, T-32 |
+| F-15 USB 빌드·실행 패키지 | `sf build-kit`, `build.ps1`, API-C03~C05 | WF-F08, WF-S05 | T-26, T-27 |
+| F-16 엑셀 교환 | API-C06~C09 | WF-S01, WF-S03, WF-S04 | T-17 |
+| F-17 반입 묶음 | `build.ps1`, API-C01~C02 | WF-F08, WF-S06 | T-28 |
+| F-18 영향 범위 | `sf impact`, `sf plan --from-impact` | WF-F10 | T-33 |
+
+이 문서는 교안 05 문서 체인의 7단계입니다. 체인은 다음 문서인 실행계획(8단계, SF-08)으로 끝나고, 그다음은 실행계획 0단계(T-01~T-06)를 시작하는 것입니다.
+
+## 9. 열린 질문
+
+| ID | 질문 | 권장안 |
+| --- | --- | --- |
+| CL-1 | `sf sync`의 충돌(GitHub와 공장 DB 상태가 다름)을 실패(1)로 볼지 사람 판단(2)으로 볼지 | 1. 어느 쪽이 맞는지 정하는 규칙(GitHub 우선)이 있으므로 사람 판단까지는 아니다. 규칙은 이 문서 v0.3에서 정한다 |
+| CL-2 | 공통 API에 인증을 두지 않는 전제(PC 한 대 한 사람)가 고객 내부망에서도 맞는지 | 유지. 고객 요구가 생기면 v1.0 뒤 별도 기능으로 |
+
+## 변경 이력
+
+| 버전 | 날짜 | 내용 |
+| --- | --- | --- |
+| v0.1 | 2026-12-17 | 최초 초안 |
+| v0.2 | 2026-12-17 | 정합성 수정: 문서 머리 표 통일(SF-09). **체인 위치를 7단계로**(기획서 D-11: 스웨거 → 실행계획). v0.1의 "8단계, `docs/9-cli.md`"와 "체인이 이 문서로 끝난다"를 바로잡고 파일명을 `7-cli-spec.md`·`7-cli-schema.json`, 생성 시스템 스웨거를 `7-swagger.json`으로. 문서 승인 순서를 스웨거 → 실행계획으로, 앞 문서 무효 시 뒤 문서를 "재확인 필요"(`needs_recheck`)로. **종료 코드를 PRD NFR-15·와이어프레임 §3.1과 맞춤:** 앞 단계 미승인·선행 조건 미충족·모델 서버 없음은 3, 사람 판단이 필요한 경우만 2. 출력 규칙에 첫 줄(명령·프로젝트·실행 ID)과 실패 항목 형식 추가, `--json` 봉투에 `project`·`run_id`·`rule` 추가. **ERD v0.2와 맞춤:** `spec_evaluation` → `review`, `spec_check` 기록, backend·final 승인은 `approval_check_item`, `run.kind`(run·gate·build·replay·bench)와 `gate_result.gate`, `release.status`, 기록 경로 `.sf/runs/<RUN-ID>/<이슈>/attempt-<n>/`, 빌드 묶음 경로 `build-kit/<RUN-ID>`, 엑셀 파일명 `화면명_v양식버전_날짜.xlsx`, 오류 예시를 edu-record 견본(edu:BR-02)으로. 백엔드 마감 관문 검사를 PRD §7.2 번호로, 검토 모델 의견은 판정이 아닌 수동 확인 목록(AC-09.7). 통합 가이드 경로 `docs/frontend-integration.md`. 공통 API에 ID API-C01~C09 부여. 예시 ID에 `edu:` 접두어. BR·AC 인용 보강(BR-05·10·11·14~19·24·26~28, AC-05.5·06.5·06.6·09.6·18.3). 열린 질문 CL-1·CL-2 추가 |
