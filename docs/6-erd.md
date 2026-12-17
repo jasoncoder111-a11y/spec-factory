@@ -292,7 +292,7 @@ CREATE TABLE approval (
   approver TEXT NOT NULL,
   decision TEXT NOT NULL CHECK (decision IN ('approved','rejected')),
   comment TEXT, decided_at TEXT NOT NULL, invalidated_at TEXT,
-  CHECK (decision <> 'rejected' OR length(trim(comment)) > 0)
+  CHECK (decision <> 'rejected' OR coalesce(length(trim(comment)), 0) > 0)
 ) STRICT;
 
 CREATE TABLE approval_finding (

@@ -81,12 +81,12 @@ gantt
   - [x] 아키텍처 §7.1의 디렉터리 구조와 AGENTS.md(아키텍처 §2의 원칙 1~3)가 GitHub 비공개 저장소에 있다 (2026-12-17 사용자 결정: 공개 저장소로 진행)
   - [x] `pyproject.toml`에 Ruff(C901·PLR0913·PLR0915 포함)·mypy·pytest·coverage·import-linter 설정, 빈 테스트로 모두 통과
   - [x] import-linter 공장 계약 2개(아키텍처 §3.3 `factory-layers`, `context-layers`)를 일부러 어긴 코드로 실패하는 것을 확인
-- [ ] T-03 공장 SQLite 스키마와 저장소 어댑터
+- [x] T-03 공장 SQLite 스키마와 저장소 어댑터
   관련: ERD·DDL §4, BR-15, BR-17, BR-20 · 의존: T-02 · 영역: db · 복잡도: 중
-  - [ ] `schema.sql` 적용 후 `PRAGMA user_version = 1`, `foreign_keys` 켜짐
-  - [ ] DB 제약 테스트: 사유 없는 반려(BR-15), 대상 둘인 추적 링크, final 승인 없는 릴리스(BR-17)가 모두 거부됨 (ERD §4.1)
-  - [ ] 보존 트리거 테스트: `attempt`·`gate_result`·`check_result`·`approval`·`domain_event`의 삭제·수정이 거부됨 (BR-20, `approval.invalidated_at` 기록만 허용)
-  - [ ] `user_version`이 다르면 종료 코드 3과 안내 (NFR-15, ERD §7)
+  - [x] `schema.sql` 적용 후 `PRAGMA user_version = 1`, `foreign_keys` 켜짐
+  - [x] DB 제약 테스트: 사유 없는 반려(BR-15), 대상 둘인 추적 링크, final 승인 없는 릴리스(BR-17)가 모두 거부됨 (ERD §4.1)
+  - [x] 보존 트리거 테스트: `attempt`·`gate_result`·`check_result`·`approval`·`domain_event`의 삭제·수정이 거부됨 (BR-20, `approval.invalidated_at` 기록만 허용)
+  - [x] `user_version`이 다르면 종료 코드 3과 안내 (NFR-15, ERD §7)
 - [ ] T-04 확인 필요: Windows 오프라인 빌드 시험
   관련: F-15, 아키텍처 §10, 기획서 D-07 · 의존: 없음 · 영역: pkg (사람 작업) · 복잡도: 중
   - [ ] Python 3.15를 지원하는 PyInstaller 버전을 확인하고 해시와 함께 고정
