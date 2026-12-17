@@ -112,10 +112,10 @@ gantt
   - [ ] 문서 8종 템플릿, 루트·backend·frontend AGENTS.md, `.importlinter`, 빌드 스크립트 자리가 생긴다 (아키텍처 §7.2)
   - [ ] GitHub 저장소는 비공개로 만들어지고 로컬과 연결된다 (gh CLI 어댑터 계약 테스트 포함)
   - [ ] 생성된 AGENTS.md에 PRD §7.3 문구가 모두 있다
-- [ ] T-08 명세 파서와 ID 추출
+- [x] T-08 명세 파서와 ID 추출
   관련: F-04, PRD §1.1, 문서 안내 §2, ERD `spec_item`·`trace_link`, BR-22 · 의존: T-03 · 영역: be · 복잡도: 중
-  - [ ] 문서 8종에서 BR·FR·US·SC·WF·ENT·API·T ID와 상호 참조를 뽑아 `spec_item`, `trace_link`에 넣는다
-  - [ ] 같은 문서를 두 번 읽어도 결과가 같다 (content_hash 기준)
+  - [x] 문서 8종에서 BR·FR·US·SC·WF·ENT·API·T ID와 상호 참조를 뽑아 `spec_item`, `trace_link`에 넣는다
+  - [x] 같은 문서를 두 번 읽어도 결과가 같다 (content_hash 기준)
 - [ ] T-09 명세 점검 (sf check)
   관련: F-04, AC-04.1~04.3, R-01~R-09, BR-05 · 의존: T-06, T-08 · 영역: be · 복잡도: 중
   - [ ] ID 누락·중복·끊긴 참조를 파일과 줄 번호로 보고하고, 결과를 `spec_check`에 남기며, 위반이 있으면 종료 코드 1
