@@ -2,10 +2,12 @@
 
 T-13: 이슈 저장소(ERD issue·issue_dependency, spec_document·spec_check 조회)와
 이슈 추적기(GitHub, gh CLI) 경계 (F-05, AC-05.1~05.5).
+T-10: 로컬 모델 서버 경계 (아키텍처 §2.1 L·I, §8, NFR-03).
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -15,6 +17,17 @@ from sf.production.domain import PlanTask
 
 class TrackerUnavailable(Exception):
     """이슈 추적기(GitHub)에 연결할 수 없다 (AC-05.4)."""
+
+
+class ModelServerDown(Exception):
+    """모델 서버가 죽었거나 응답하지 않는다(연결 거부·시간 초과·5xx).
+
+    재시도 횟수에 넣지 않는다 (BR-10, AC-07.1).
+    """
+
+
+class ModelRequestRejected(Exception):
+    """모델 서버가 요청을 거부했다(4xx: 잘못된 요청·없는 모델). 서버 중단이 아니다."""
 
 
 @dataclass(frozen=True)
@@ -61,3 +74,26 @@ class IssueRepository(Protocol):
         ...
 
     def set_synced_at(self, issue_id: str, synced_at: datetime) -> None: ...
+
+
+@dataclass(frozen=True)
+class ChatMessage:
+    """대화 메시지 하나 (OpenAI 호환 role·content)."""
+
+    role: str
+    content: str
+
+
+@dataclass(frozen=True)
+class ChatReply:
+    """모델의 답. reasoning 은 생각 과정(없으면 빈 문자열)."""
+
+    content: str
+    reasoning: str
+    model: str
+
+
+class ModelServer(Protocol):
+    """로컬 모델 서버. 서버가 죽으면 ModelServerDown, 요청이 거부되면 ModelRequestRejected."""
+
+    def chat(self, messages: Sequence[ChatMessage], max_tokens: int) -> ChatReply: ...
