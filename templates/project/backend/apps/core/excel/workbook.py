@@ -8,12 +8,12 @@ import uuid
 import zipfile
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from django.core.exceptions import FieldDoesNotExist, ValidationError
-from django.db.models import Field
+from django.db.models import Field, ForeignObjectRel
 from openpyxl import Workbook, load_workbook
-from openpyxl.cell.cell import Cell
+from openpyxl.cell.cell import Cell, MergedCell
 from openpyxl.styles import PatternFill
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -55,7 +55,7 @@ def write_export(
 ) -> bytes:
     """양식대로 내보내기 파일을 만든다 (T-17, API-C09, AC-16.1, AC-16.5, ERD §5.2)."""
     book = Workbook()
-    sheet: Worksheet = book.active
+    sheet = cast(Worksheet, book.active)
     sheet.title = form.title
     sheet.append([*SYSTEM_HEADERS, *(c.header for c in form.columns)])
     for record in records:
@@ -85,15 +85,17 @@ def _meta(book: Workbook, form: ExcelForm) -> dict[Any, Any]:
     return meta
 
 
-def _raw(cell: Cell) -> object:
+def _raw(cell: Cell | MergedCell) -> object:
     """셀 값을 계산 없이 읽는다. 수식 셀은 수식 문자열 그대로 (T-17, BR-27)."""
     if cell.data_type == "f":
         return str(cell.value)
     return unescape_formula(cell.value)
 
 
-def _convert(field: Field, value: object) -> object:
+def _convert(field: Field | ForeignObjectRel, value: object) -> object:
     """모델 필드 형식으로 바꾼다. 빈 칸은 문자열 필드면 "" (T-17, AC-16.1)."""
+    if not isinstance(field, Field):
+        raise FieldDoesNotExist(f"{field.name} 은 값을 적는 열이 아닙니다")
     if value is None and field.empty_strings_allowed and not field.null:
         return ""
     return field.to_python(value)
@@ -109,7 +111,9 @@ def _positions(sheet: Worksheet, form: ExcelForm) -> dict[str, int]:
     return {h: headers.index(h) for h in wanted}
 
 
-def _row(form: ExcelForm, number: int, cells: Sequence[Cell], at: dict[str, int]) -> SheetRow:
+def _row(
+    form: ExcelForm, number: int, cells: Sequence[Cell | MergedCell], at: dict[str, int]
+) -> SheetRow:
     """데이터 행 하나를 변환한다. 실패하면 values 에 __error__ (T-17, AC-16.2)."""
     raw_id, raw_version = cells[at["id"]].value, cells[at["row_version"]].value
     try:
@@ -128,10 +132,10 @@ def read_import(data: bytes, form: ExcelForm) -> SheetData:
     """가져올 파일을 읽는다. 수식은 계산하지 않는다 (T-17, API-C06, AC-16.5, BR-26, BR-27)."""
     book = load_workbook(io.BytesIO(data), data_only=False)
     meta = _meta(book, form)
-    sheet: Worksheet = book.worksheets[0]
+    sheet = cast(Worksheet, book.worksheets[0])
     at = _positions(sheet, form)
     rows = tuple(
-        _row(form, cells[0].row, cells, at)
+        _row(form, cells[0].row or 0, cells, at)
         for cells in sheet.iter_rows(min_row=2)
         if any(c.value not in (None, "") for c in cells)
     )
@@ -141,7 +145,7 @@ def read_import(data: bytes, form: ExcelForm) -> SheetData:
 def write_issues(log: ImportLog) -> bytes:
     """거부·충돌 행 오류 목록 엑셀 (T-17, API-C08, AC-16.2)."""
     book = Workbook()
-    sheet: Worksheet = book.active
+    sheet = cast(Worksheet, book.active)
     sheet.title = "오류 목록"
     sheet.append(list(ISSUE_HEADERS))
     for issue in log.issues.order_by("row_number"):

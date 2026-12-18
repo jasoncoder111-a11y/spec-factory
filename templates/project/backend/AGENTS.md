@@ -23,3 +23,9 @@
 - 위치는 `apps/<앱>/tests/`의 `unit/`, `api/`, `excel/`. 테스트 데이터는 지어낸 값만 쓴다.
 - 시간·UUID·파일 경로는 고정값을 주입한다.
 - 모든 대화와 보고는 한국어로 한다.
+
+## 개발 환경과 관문
+
+- 가상환경은 `backend/.venv`에 만든다: `python3 -m venv .venv && .venv/bin/python -m pip install -r requirements/dev.txt`. 이슈 관문(검사 1~15)이 이 가상환경의 도구를 쓴다.
+- 도구 설정은 `pyproject.toml`에 있다. 커버리지 설정은 고치지 않는다(테스트 보호 대상).
+- 의존성을 직접 추가하지 않는다. 필요하면 이슈에 적어 사람에게 묻는다.

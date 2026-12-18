@@ -1,3 +1,7 @@
 .data/
 __pycache__/
 .ruff_cache/
+.venv/
+.coverage
+.mypy_cache/
+.pytest_cache/

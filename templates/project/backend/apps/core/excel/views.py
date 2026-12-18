@@ -45,7 +45,8 @@ class ErrorSerializer(serializers.Serializer):
     code = serializers.CharField()
     message = serializers.CharField()
     br_id = serializers.CharField(allow_null=True, required=False)
-    fields = serializers.DictField(
+    # 오류 응답의 필드 이름이 fields 다 (7-cli-spec §7). Serializer.fields 와 이름이 겹친다.
+    fields = serializers.DictField(  # type: ignore[assignment]
         child=serializers.ListField(child=serializers.CharField()), required=False
     )
 
@@ -130,7 +131,8 @@ def _not_found() -> Response:
 def _csrf_denied(request: Request) -> Response | None:
     """상태를 바꾸는 요청의 CSRF 토큰 확인 (T-17, 7-cli-spec §7). 인증이 없어 직접 검사한다."""
     try:
-        SessionAuthentication().enforce_csrf(request._request)
+        # DRF 스텁은 Request 를 적지만 CSRF 검사는 원래 HttpRequest 로 한다.
+        SessionAuthentication().enforce_csrf(request._request)  # type: ignore[arg-type]
     except exceptions.PermissionDenied:
         return _error("validation_error", "보안 토큰(CSRF)이 없거나 맞지 않습니다.", 403)
     return None
@@ -181,7 +183,7 @@ class ImportCreateView(APIView):
             sheet = read_import(data, form)
         except FormVersionMismatch as error:
             return _error("form_version_mismatch", str(error), 409)
-        except (BadZipFile, InvalidFileException, KeyError):
+        except BadZipFile, InvalidFileException, KeyError:
             return _invalid({"file": ["xlsx 파일을 읽을 수 없습니다."]})
         log = preview_import(form, sheet, upload.name)
         path = _stored_file(log.id)
@@ -261,7 +263,8 @@ def export_view(form: ExcelForm) -> Callable[[HttpRequest], HttpResponse]:
 
     def view(request: HttpRequest) -> HttpResponse:
         """T-17, API-C09: 전체 행을 양식대로 내보낸다."""
-        data = write_export(form, form.model.objects.all(), platform.node(), timezone.now())
+        rows = form.model._default_manager.all()
+        data = write_export(form, rows, platform.node(), timezone.now())
         return _xlsx(data, export_filename(form, timezone.localdate()))
 
     return require_GET(view)

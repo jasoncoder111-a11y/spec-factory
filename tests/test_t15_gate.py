@@ -427,3 +427,52 @@ def test_complexity_limits_fail_check_5(backend_project: Path) -> None:
     out = Path(check.output_path).read_text(encoding="utf-8")
     assert check.verdict == "fail"
     assert "C901" in out and "PLR0913" in out and "rules_extra.py" in out
+
+
+# ---------------------------------------------------------------- 생성 프로젝트 개발 도구
+
+
+TEMPLATE_BACKEND = TEMPLATE_ROOT / "backend"
+
+
+def _pins(path: Path) -> dict[str, str]:
+    lines = [ln.strip() for ln in path.read_text(encoding="utf-8").splitlines()]
+    pairs = [ln.split("==", 1) for ln in lines if ln and not ln.startswith(("#", "-r"))]
+    return {name.lower().replace("_", "-"): version for name, version in pairs}
+
+
+def test_dev_requirements_pin_every_gate_tool() -> None:
+    """검사 1~10 도구가 생성 프로젝트 가상환경에 정확한 버전으로 깔린다."""
+    text = (TEMPLATE_BACKEND / "requirements" / "dev.txt").read_text(encoding="utf-8")
+    assert "-r base.txt" in text
+    pins = _pins(TEMPLATE_BACKEND / "requirements" / "dev.txt")
+    for tool in ("pytest", "pytest-django", "coverage", "ruff", "mypy", "django-stubs",
+                 "djangorestframework-stubs", "types-openpyxl", "import-linter", "bandit",
+                 "pip-audit", "pip-licenses"):  # fmt: skip
+        assert tool in pins, tool
+    lines = [ln for ln in text.splitlines() if ln and not ln.startswith(("#", "-r"))]
+    assert all("==" in ln for ln in lines)
+    assert not set(pins) & set(_pins(TEMPLATE_BACKEND / "requirements" / "base.txt"))
+
+
+def test_backend_pyproject_configures_gate_tools() -> None:
+    """pytest-django 설정, 구조 상한(10·5·50), mypy 플러그인, 커버리지 대상."""
+    import tomllib
+
+    data = tomllib.loads((TEMPLATE_BACKEND / "pyproject.toml").read_text(encoding="utf-8"))
+    tool = data["tool"]
+    assert tool["pytest"]["ini_options"]["DJANGO_SETTINGS_MODULE"] == "config.settings.dev"
+    assert tool["ruff"]["lint"]["mccabe"]["max-complexity"] == 10
+    assert tool["ruff"]["lint"]["pylint"] == {"max-args": 5, "max-statements": 50}
+    assert "mypy_django_plugin.main" in tool["mypy"]["plugins"]
+    assert tool["coverage"]["run"]["source"] == ["apps"]
+
+
+def test_template_copy_skips_tool_caches(tmp_path: Path) -> None:
+    """공장에서 도구를 돌려 생긴 캐시는 새 프로젝트로 복사하지 않는다."""
+    template = tmp_path / "tpl"
+    (template / "backend" / ".ruff_cache").mkdir(parents=True)
+    (template / "backend" / ".ruff_cache" / "x").write_bytes(b"\xff\xfe")
+    (template / "backend" / "a.py").write_text("{{project}}", encoding="utf-8")
+    written = TemplateProjectFiles(template).create(tmp_path / "out", "edu")
+    assert written == {"backend/a.py": "edu"}

@@ -47,7 +47,7 @@ def _classify(form: ExcelForm, row: SheetRow) -> tuple[RowKind, BaseRecord | Non
         return RowKind.REJECTED, None
     current = None
     if row.record_id is not None:
-        current = form.model.objects.filter(id=row.record_id).first()
+        current = form.model._default_manager.filter(id=row.record_id).first()
     if current is None:
         return RowKind.ADD, None
     if row.row_version is None or row.row_version > current.row_version:

@@ -2,6 +2,7 @@
 
 from dataclasses import FrozenInstanceError
 from datetime import date
+from typing import cast
 
 from django.test import SimpleTestCase
 
@@ -22,7 +23,7 @@ def _form() -> ExcelForm:
         name="records",
         title="수강기록",
         version=1,
-        model=BaseRecord,
+        model=cast("type[BaseRecord]", BaseRecord),  # 추상 모델이지만 규칙 함수만 시험한다
         columns=(Column("이름", "employee_name"),),
         write=lambda instance, values: None,
     )
