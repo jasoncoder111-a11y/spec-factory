@@ -14,9 +14,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from sf.adapters.project_files import TemplateProjectFiles
 
 import sf.cli
+from sf.adapters.project_files import TemplateProjectFiles
 from sf.adapters.store import SqliteSpecRepository, open_store
 from sf.cli import main
 from sf.spec.domain import ProjectFolderNotEmpty, ProjectNameTaken

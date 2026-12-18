@@ -1,5 +1,5 @@
 ; 구조 규칙 (아키텍처 §3.3). 공장이 만든 계약이며 에이전트는 고치지 않는다.
-; 아키텍처 문서 승인 후 채움: 앱마다 아래 형식의 계약이 들어간다.
+; 새 업무 앱마다 아래 형식의 계약을 더한다.
 ;
 ; [importlinter:contract:<앱>-layers]
 ; name = <앱> 레이어
@@ -15,3 +15,14 @@
 [importlinter]
 root_packages =
     apps
+
+[importlinter:contract:core-layers]
+name = core 레이어
+type = layers
+containers =
+    apps.core
+layers =
+    (views) | (api) | (excel) | (admin)
+    (services) | (selectors)
+    (domain)
+    models
