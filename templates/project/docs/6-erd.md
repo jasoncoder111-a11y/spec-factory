@@ -12,6 +12,8 @@
 
 ## 2. 엔티티 정의서 (논리명·물리명·타입·길이·NULL·기본값·제약·설명)
 
+공통 테이블(공장 템플릿이 만든다, ERD 공통 규칙 참조): `core_app_info`, `core_import_log`, `core_import_issue`, `core_backup`
+
 ## 3. 데이터 도메인 정의
 
 ## 4. BR→제약조건 대응표
