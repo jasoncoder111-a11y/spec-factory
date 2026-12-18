@@ -1,0 +1,881 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "사내 비품 대여 관리 API",
+    "version": "v0.1",
+    "description": "체인 7단계 스웨거 (문서 ID EL-07). 상태: 초안 (2026-12-18). 작성: 에이전트 초안 (T-06 보조, 사람 검토 전) · 미승인. 기준 문서: PRD v0.1, ERD·스키마 v0.1. 다음 문서: 실행계획 v0.1. 공통 API API-C01~API-C09는 공장 템플릿(apps/core)이 만들고 그대로 싣는다. 업무 API는 API-01부터. 모든 엔드포인트에 operationId, 요청·응답 스키마, 공통 오류 형식, x-req(관련 FR·US)를 둔다.",
+    "x-doc-id": "EL-07",
+    "x-status": "초안",
+    "x-based-on": [
+      "2-PRD.md v0.1",
+      "6-erd.md v0.1"
+    ]
+  },
+  "x-changelog": [
+    {
+      "version": "v0.1",
+      "date": "2026-12-18",
+      "note": "최초 초안 (T-06 에이전트 보조, 사람 검토 전)"
+    }
+  ],
+  "paths": {
+    "/api/v1/core/info": {
+      "get": {
+        "operationId": "API-C01",
+        "tags": ["core"],
+        "summary": "앱 버전·커밋·반입 묶음 해시·스키마 버전·양식 버전 (core_app_info)",
+        "x-req": ["F-17", "FR-08", "US-08"],
+        "responses": {
+          "200": {
+            "description": "앱 정보",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AppInfo"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/core/notices": {
+      "get": {
+        "operationId": "API-C02",
+        "tags": ["core"],
+        "summary": "오픈소스 고지 목록",
+        "x-req": ["F-17", "FR-08", "US-08"],
+        "responses": {
+          "200": {
+            "description": "고지 목록",
+            "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Notice"}}}}
+          }
+        }
+      }
+    },
+    "/api/v1/core/backups": {
+      "get": {
+        "operationId": "API-C03",
+        "tags": ["core"],
+        "summary": "백업 목록 (최근 10개, core_backup)",
+        "x-req": ["F-15", "FR-08", "US-08"],
+        "responses": {
+          "200": {
+            "description": "백업 목록",
+            "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Backup"}}}}
+          }
+        }
+      },
+      "post": {
+        "operationId": "API-C04",
+        "tags": ["core"],
+        "summary": "수동 백업",
+        "x-req": ["F-15", "FR-08", "US-08"],
+        "responses": {
+          "201": {
+            "description": "만든 백업",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Backup"}}}
+          },
+          "403": {
+            "description": "CSRF 토큰 없음·불일치 (7-cli-spec §7)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/core/backups/{id}/restore": {
+      "post": {
+        "operationId": "API-C05",
+        "tags": ["core"],
+        "summary": "되돌리기. 현재 상태를 먼저 백업",
+        "x-req": ["F-15", "FR-08", "US-08"],
+        "parameters": [
+          {"in": "path", "name": "id", "required": true, "schema": {"type": "string", "format": "uuid"}, "description": "백업 id (core_backup.id)"}
+        ],
+        "responses": {
+          "200": {
+            "description": "되돌리기 전에 만든 백업",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Backup"}}}
+          },
+          "403": {
+            "description": "CSRF 토큰 없음·불일치 (7-cli-spec §7)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "백업 없음 (not_found)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/core/imports": {
+      "post": {
+        "operationId": "API-C06",
+        "tags": ["core"],
+        "summary": "xlsx 업로드 → 검증한 미리보기 (반영하지 않음)",
+        "x-req": ["F-16", "FR-07", "US-07"],
+        "requestBody": {
+          "required": true,
+          "content": {"multipart/form-data": {"schema": {"$ref": "#/components/schemas/ImportUpload"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "미리보기 기록",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ImportLog"}}}
+          },
+          "400": {
+            "description": "형식·필수 값 오류 (validation_error)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "403": {
+            "description": "CSRF 토큰 없음·불일치 (7-cli-spec §7)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "409": {
+            "description": "양식 버전·이름이 다름 form_version_mismatch (AC-16.5)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/core/imports/{id}/apply": {
+      "post": {
+        "operationId": "API-C07",
+        "tags": ["core"],
+        "summary": "충돌 선택을 받아 반영. 반영 전 자동 백업",
+        "x-req": ["F-16", "FR-07", "US-07"],
+        "parameters": [
+          {"in": "path", "name": "id", "required": true, "schema": {"type": "string", "format": "uuid"}, "description": "가져오기 기록 id (core_import_log.id)"}
+        ],
+        "requestBody": {
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ImportApply"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "반영된 가져오기 기록",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ImportLog"}}}
+          },
+          "400": {
+            "description": "형식 오류 (validation_error)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "403": {
+            "description": "CSRF 토큰 없음·불일치 (7-cli-spec §7)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "기록 없음 (not_found)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "이미 반영됨 (business_rule_violation)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/core/imports/{id}/issues.xlsx": {
+      "get": {
+        "operationId": "API-C08",
+        "tags": ["core"],
+        "summary": "거부·충돌 행 오류 목록 내려받기",
+        "x-req": ["F-16", "FR-07", "US-07"],
+        "parameters": [
+          {"in": "path", "name": "id", "required": true, "schema": {"type": "string", "format": "uuid"}, "description": "가져오기 기록 id (core_import_log.id)"}
+        ],
+        "responses": {
+          "200": {
+            "description": "오류 목록 xlsx (행 번호·id·구분·BR·사유)",
+            "content": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {"schema": {"type": "string", "format": "binary"}}}
+          },
+          "404": {
+            "description": "기록 없음 (not_found)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/{resource}/export.xlsx": {
+      "get": {
+        "operationId": "API-C09",
+        "tags": ["core"],
+        "summary": "업무 자원별 내보내기. 파일명 화면명_v양식버전_날짜.xlsx. 목록 API와 같은 검색 조건을 쿼리로 받는다",
+        "x-req": ["F-16", "FR-07", "US-07"],
+        "parameters": [
+          {"in": "path", "name": "resource", "required": true, "schema": {"type": "string", "enum": ["categories", "equipment", "employees", "loans"]}, "description": "자원 이름. 양식 비품분류·비품·직원·대여 (ERD §6)"}
+        ],
+        "responses": {
+          "200": {
+            "description": "양식 v1 xlsx",
+            "content": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {"schema": {"type": "string", "format": "binary"}}}
+          },
+          "404": {
+            "description": "없는 자원 (not_found)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/categories": {
+      "get": {
+        "operationId": "API-01",
+        "tags": ["categories"],
+        "summary": "비품 분류 목록",
+        "x-req": ["FR-01", "US-01"],
+        "parameters": [
+          {"in": "query", "name": "q", "schema": {"type": "string", "maxLength": 50}, "description": "코드·이름 검색"},
+          {"in": "query", "name": "page", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"in": "query", "name": "page_size", "schema": {"type": "integer", "minimum": 1, "maximum": 500, "default": 50}}
+        ],
+        "responses": {
+          "200": {
+            "description": "분류 목록 (삭제 표시 제외)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CategoryPage"}}}
+          },
+          "400": {
+            "description": "검색 조건 형식 오류 (validation_error)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      },
+      "post": {
+        "operationId": "API-02",
+        "tags": ["categories"],
+        "summary": "비품 분류 등록",
+        "x-req": ["FR-01", "US-01"],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CategoryCreate"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "등록한 분류",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Category"}}}
+          },
+          "400": {
+            "description": "형식·필수 값 오류 (validation_error)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "403": {
+            "description": "CSRF 토큰 없음·불일치",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "업무 규칙 위반 (business_rule_violation, BR-01)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/categories/{id}": {
+      "patch": {
+        "operationId": "API-03",
+        "tags": ["categories"],
+        "summary": "비품 분류 수정·삭제 표시",
+        "x-req": ["FR-01", "US-01"],
+        "parameters": [
+          {"in": "path", "name": "id", "required": true, "schema": {"type": "string", "format": "uuid"}, "description": "분류 id (loans_category.id)"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CategoryUpdate"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "수정한 분류",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Category"}}}
+          },
+          "400": {
+            "description": "형식 오류 (validation_error)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "403": {
+            "description": "CSRF 토큰 없음·불일치",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "분류 없음 (not_found)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "409": {
+            "description": "row_version 불일치 (conflict)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "업무 규칙 위반 (business_rule_violation, BR-01·BR-09)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/equipment": {
+      "get": {
+        "operationId": "API-04",
+        "tags": ["equipment"],
+        "summary": "비품 목록 (대여 중 여부·빌린 직원 포함)",
+        "x-req": ["FR-02", "US-02"],
+        "parameters": [
+          {"in": "query", "name": "q", "schema": {"type": "string", "maxLength": 100}, "description": "관리번호·이름 검색"},
+          {"in": "query", "name": "category", "schema": {"type": "string", "format": "uuid"}, "description": "분류 id"},
+          {"in": "query", "name": "status", "schema": {"$ref": "#/components/schemas/EquipmentStatusEnum"}},
+          {"in": "query", "name": "on_loan", "schema": {"type": "boolean"}, "description": "참이면 대여 중, 거짓이면 대여 가능 (파생 값)"},
+          {"in": "query", "name": "page", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"in": "query", "name": "page_size", "schema": {"type": "integer", "minimum": 1, "maximum": 500, "default": 50}}
+        ],
+        "responses": {
+          "200": {
+            "description": "비품 목록 (삭제 표시 제외, 관리번호 오름차순)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EquipmentPage"}}}
+          },
+          "400": {
+            "description": "검색 조건 형식 오류 (validation_error)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      },
+      "post": {
+        "operationId": "API-05",
+        "tags": ["equipment"],
+        "summary": "비품 등록 (상태 available로 시작)",
+        "x-req": ["FR-02", "US-02"],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EquipmentCreate"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "등록한 비품",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Equipment"}}}
+          },
+          "400": {
+            "description": "형식·필수 값 오류 (validation_error)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "403": {
+            "description": "CSRF 토큰 없음·불일치",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "업무 규칙 위반 (business_rule_violation, BR-01)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/equipment/{id}": {
+      "patch": {
+        "operationId": "API-06",
+        "tags": ["equipment"],
+        "summary": "비품 수정·삭제 표시",
+        "x-req": ["FR-02", "US-02"],
+        "parameters": [
+          {"in": "path", "name": "id", "required": true, "schema": {"type": "string", "format": "uuid"}, "description": "비품 id (loans_equipment.id)"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EquipmentUpdate"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "수정한 비품",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Equipment"}}}
+          },
+          "400": {
+            "description": "형식 오류 (validation_error)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "403": {
+            "description": "CSRF 토큰 없음·불일치",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "비품 없음 (not_found)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "409": {
+            "description": "row_version 불일치 (conflict)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "업무 규칙 위반 (business_rule_violation, BR-01·BR-03·BR-09)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/employees": {
+      "get": {
+        "operationId": "API-07",
+        "tags": ["employees"],
+        "summary": "직원 목록 (열린 대여 수 포함)",
+        "x-req": ["FR-03", "US-03"],
+        "parameters": [
+          {"in": "query", "name": "q", "schema": {"type": "string", "maxLength": 50}, "description": "사번·이름 검색"},
+          {"in": "query", "name": "is_active", "schema": {"type": "boolean"}, "description": "재직 여부"},
+          {"in": "query", "name": "page", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"in": "query", "name": "page_size", "schema": {"type": "integer", "minimum": 1, "maximum": 500, "default": 50}}
+        ],
+        "responses": {
+          "200": {
+            "description": "직원 목록 (삭제 표시 제외, 사번 오름차순)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EmployeePage"}}}
+          },
+          "400": {
+            "description": "검색 조건 형식 오류 (validation_error)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      },
+      "post": {
+        "operationId": "API-08",
+        "tags": ["employees"],
+        "summary": "직원 등록 (재직 중으로 시작)",
+        "x-req": ["FR-03", "US-03"],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EmployeeCreate"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "등록한 직원",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Employee"}}}
+          },
+          "400": {
+            "description": "형식·필수 값 오류 (validation_error)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "403": {
+            "description": "CSRF 토큰 없음·불일치",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "업무 규칙 위반 (business_rule_violation, BR-01)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/employees/{id}": {
+      "patch": {
+        "operationId": "API-09",
+        "tags": ["employees"],
+        "summary": "직원 수정·퇴직 처리·삭제 표시",
+        "x-req": ["FR-03", "US-03"],
+        "parameters": [
+          {"in": "path", "name": "id", "required": true, "schema": {"type": "string", "format": "uuid"}, "description": "직원 id (loans_employee.id)"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EmployeeUpdate"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "수정한 직원",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Employee"}}}
+          },
+          "400": {
+            "description": "형식 오류 (validation_error)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "403": {
+            "description": "CSRF 토큰 없음·불일치",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "직원 없음 (not_found)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "409": {
+            "description": "row_version 불일치 (conflict)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "업무 규칙 위반 (business_rule_violation, BR-01·BR-04·BR-09)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/loans": {
+      "get": {
+        "operationId": "API-10",
+        "tags": ["loans"],
+        "summary": "대여 현황·연체 조회 (반납 예정일 오름차순)",
+        "x-req": ["FR-06", "US-06"],
+        "parameters": [
+          {"in": "query", "name": "state", "schema": {"type": "string", "enum": ["open", "overdue", "returned", "all"], "default": "open"}, "description": "대여 상태 (파생 값, BR-08)"},
+          {"in": "query", "name": "employee", "schema": {"type": "string", "format": "uuid"}, "description": "직원 id"},
+          {"in": "query", "name": "equipment", "schema": {"type": "string", "format": "uuid"}, "description": "비품 id"},
+          {"in": "query", "name": "loan_date_from", "schema": {"type": "string", "format": "date"}, "description": "대여일 시작 (loan_date >=)"},
+          {"in": "query", "name": "loan_date_to", "schema": {"type": "string", "format": "date"}, "description": "대여일 끝 (loan_date <=)"},
+          {"in": "query", "name": "page", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"in": "query", "name": "page_size", "schema": {"type": "integer", "minimum": 1, "maximum": 500, "default": 50}}
+        ],
+        "responses": {
+          "200": {
+            "description": "대여 목록",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LoanPage"}}}
+          },
+          "400": {
+            "description": "검색 조건 형식 오류 (validation_error)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      },
+      "post": {
+        "operationId": "API-11",
+        "tags": ["loans"],
+        "summary": "대여 등록",
+        "x-req": ["FR-04", "US-04"],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LoanCreate"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "등록한 대여",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Loan"}}}
+          },
+          "400": {
+            "description": "형식·필수 값 오류 (validation_error)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "403": {
+            "description": "CSRF 토큰 없음·불일치",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "업무 규칙 위반 (business_rule_violation, BR-02·BR-03·BR-04·BR-05·BR-07·BR-08)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/loans/{id}/return": {
+      "post": {
+        "operationId": "API-12",
+        "tags": ["loans"],
+        "summary": "반납 처리 (반납일과 반납 뒤 비품 상태)",
+        "x-req": ["FR-05", "US-05"],
+        "parameters": [
+          {"in": "path", "name": "id", "required": true, "schema": {"type": "string", "format": "uuid"}, "description": "대여 id (loans_loan.id)"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LoanReturn"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "반납한 대여",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Loan"}}}
+          },
+          "400": {
+            "description": "형식·필수 값 오류 (validation_error)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "403": {
+            "description": "CSRF 토큰 없음·불일치",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "대여 없음 (not_found)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "업무 규칙 위반 (business_rule_violation, BR-06)",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "description": "공통 오류 형식 (모든 4xx·5xx). 업무 규칙 위반은 422와 br_id.",
+        "required": ["code", "message"],
+        "properties": {
+          "code": {"type": "string", "enum": ["validation_error", "business_rule_violation", "form_version_mismatch", "conflict", "not_found", "server_error"]},
+          "message": {"type": "string"},
+          "br_id": {"type": "string", "nullable": true},
+          "fields": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}}
+        }
+      },
+      "AppInfo": {
+        "type": "object",
+        "description": "앱 정보 (core_app_info)",
+        "required": ["app_version", "commit_sha", "bundle_sha256", "schema_version", "form_version", "installed_at"],
+        "properties": {
+          "app_version": {"type": "string", "maxLength": 20},
+          "commit_sha": {"type": "string", "maxLength": 40},
+          "bundle_sha256": {"type": "string", "maxLength": 64},
+          "schema_version": {"type": "integer", "minimum": 0},
+          "form_version": {"type": "integer", "minimum": 0},
+          "installed_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "Notice": {
+        "type": "object",
+        "description": "오픈소스 고지 한 줄. 테이블이 아니라 반입 묶음의 고지 파일에서 읽는 파생 값",
+        "required": ["name", "version", "license"],
+        "properties": {
+          "name": {"type": "string"},
+          "version": {"type": "string"},
+          "license": {"type": "string"},
+          "text": {"type": "string", "description": "라이선스 전문"}
+        }
+      },
+      "Backup": {
+        "type": "object",
+        "description": "백업 (core_backup)",
+        "required": ["id", "created_at", "file_name", "reason", "app_version", "size_bytes", "sha256"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid", "readOnly": true},
+          "created_at": {"type": "string", "format": "date-time", "readOnly": true},
+          "file_name": {"type": "string", "maxLength": 255},
+          "reason": {"type": "string", "enum": ["migration", "import", "restore", "manual"]},
+          "app_version": {"type": "string", "maxLength": 20},
+          "size_bytes": {"type": "integer", "minimum": 0},
+          "sha256": {"type": "string", "maxLength": 64}
+        }
+      },
+      "ImportUpload": {
+        "type": "object",
+        "description": "API-C06 입력: xlsx 파일과 양식 이름 (AC-16.5)",
+        "required": ["file", "form"],
+        "properties": {
+          "file": {"type": "string", "format": "binary"},
+          "form": {"type": "string", "maxLength": 100, "description": "양식 이름 (ExcelForm.name)"}
+        }
+      },
+      "ImportApply": {
+        "type": "object",
+        "description": "API-C07 입력: 엑셀 행 번호 → 충돌 선택. 생략하면 mine(DB 값 유지) (AC-16.4)",
+        "properties": {
+          "resolutions": {"type": "object", "additionalProperties": {"type": "string", "enum": ["file", "mine"]}}
+        }
+      },
+      "ImportLog": {
+        "type": "object",
+        "description": "가져오기 기록 (core_import_log)",
+        "required": ["id", "status", "file_name", "form_name", "form_version", "source_pc"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid", "readOnly": true},
+          "status": {"$ref": "#/components/schemas/StatusEnum"},
+          "file_name": {"type": "string", "maxLength": 255},
+          "form_name": {"type": "string", "maxLength": 100},
+          "form_version": {"type": "integer", "minimum": 0},
+          "source_pc": {"type": "string", "maxLength": 100},
+          "rows_total": {"type": "integer", "minimum": 0},
+          "rows_added": {"type": "integer", "minimum": 0},
+          "rows_updated": {"type": "integer", "minimum": 0},
+          "rows_rejected": {"type": "integer", "minimum": 0},
+          "rows_conflict": {"type": "integer", "minimum": 0},
+          "backup_name": {"type": "string", "maxLength": 255, "description": "반영 전 백업 파일명"}
+        }
+      },
+      "StatusEnum": {
+        "type": "string",
+        "enum": ["preview", "applied", "cancelled"]
+      },
+      "EquipmentStatusEnum": {
+        "type": "string",
+        "description": "비품 상태 (loans_equipment.status): 사용 가능·수리 중·폐기",
+        "enum": ["available", "repair", "disposed"]
+      },
+      "Category": {
+        "type": "object",
+        "description": "ENT-01 비품 분류 (loans_category) 상세·목록",
+        "required": ["id", "code", "name", "row_version", "updated_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid", "readOnly": true},
+          "code": {"type": "string", "maxLength": 10, "pattern": "^[A-Z0-9]{2,10}$"},
+          "name": {"type": "string", "maxLength": 50},
+          "note": {"type": "string"},
+          "equipment_count": {"type": "integer", "minimum": 0, "readOnly": true, "description": "파생 값: 삭제 표시 안 된 비품 수"},
+          "row_version": {"type": "integer", "minimum": 0, "readOnly": true},
+          "updated_at": {"type": "string", "format": "date-time", "readOnly": true},
+          "updated_source": {"type": "string", "maxLength": 255, "readOnly": true}
+        }
+      },
+      "CategoryCreate": {
+        "type": "object",
+        "description": "API-02 입력",
+        "required": ["code", "name"],
+        "properties": {
+          "code": {"type": "string", "maxLength": 10, "pattern": "^[A-Z0-9]{2,10}$"},
+          "name": {"type": "string", "maxLength": 50},
+          "note": {"type": "string"}
+        }
+      },
+      "CategoryUpdate": {
+        "type": "object",
+        "description": "API-03 입력. row_version이 DB 값과 다르면 409",
+        "required": ["row_version"],
+        "properties": {
+          "row_version": {"type": "integer", "minimum": 0},
+          "code": {"type": "string", "maxLength": 10, "pattern": "^[A-Z0-9]{2,10}$"},
+          "name": {"type": "string", "maxLength": 50},
+          "note": {"type": "string"},
+          "is_deleted": {"type": "boolean"}
+        }
+      },
+      "CategoryPage": {
+        "type": "object",
+        "required": ["count", "results"],
+        "properties": {
+          "count": {"type": "integer", "minimum": 0, "description": "파생 값: 조건에 맞는 전체 행 수"},
+          "results": {"type": "array", "items": {"$ref": "#/components/schemas/Category"}}
+        }
+      },
+      "Equipment": {
+        "type": "object",
+        "description": "ENT-02 비품 (loans_equipment) 상세·목록",
+        "required": ["id", "asset_no", "name", "category", "status", "on_loan", "row_version", "updated_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid", "readOnly": true},
+          "asset_no": {"type": "string", "maxLength": 7, "pattern": "^EQ-[0-9]{4}$"},
+          "name": {"type": "string", "maxLength": 100},
+          "category": {"type": "string", "format": "uuid", "description": "category_id"},
+          "category_code": {"type": "string", "maxLength": 10, "readOnly": true, "description": "파생 값: loans_category.code"},
+          "status": {"$ref": "#/components/schemas/EquipmentStatusEnum"},
+          "purchased_on": {"type": "string", "format": "date", "nullable": true},
+          "note": {"type": "string"},
+          "on_loan": {"type": "boolean", "readOnly": true, "description": "파생 값: 열린 대여(return_date IS NULL)가 있음"},
+          "borrower_name": {"type": "string", "maxLength": 50, "nullable": true, "readOnly": true, "description": "파생 값: 열린 대여의 loans_employee.name"},
+          "row_version": {"type": "integer", "minimum": 0, "readOnly": true},
+          "updated_at": {"type": "string", "format": "date-time", "readOnly": true},
+          "updated_source": {"type": "string", "maxLength": 255, "readOnly": true}
+        }
+      },
+      "EquipmentCreate": {
+        "type": "object",
+        "description": "API-05 입력. 상태는 받지 않고 available로 시작",
+        "required": ["asset_no", "name", "category"],
+        "properties": {
+          "asset_no": {"type": "string", "maxLength": 7, "pattern": "^EQ-[0-9]{4}$"},
+          "name": {"type": "string", "maxLength": 100},
+          "category": {"type": "string", "format": "uuid", "description": "category_id"},
+          "purchased_on": {"type": "string", "format": "date", "nullable": true},
+          "note": {"type": "string"}
+        }
+      },
+      "EquipmentUpdate": {
+        "type": "object",
+        "description": "API-06 입력. row_version이 DB 값과 다르면 409",
+        "required": ["row_version"],
+        "properties": {
+          "row_version": {"type": "integer", "minimum": 0},
+          "asset_no": {"type": "string", "maxLength": 7, "pattern": "^EQ-[0-9]{4}$"},
+          "name": {"type": "string", "maxLength": 100},
+          "category": {"type": "string", "format": "uuid", "description": "category_id"},
+          "status": {"$ref": "#/components/schemas/EquipmentStatusEnum"},
+          "purchased_on": {"type": "string", "format": "date", "nullable": true},
+          "note": {"type": "string"},
+          "is_deleted": {"type": "boolean"}
+        }
+      },
+      "EquipmentPage": {
+        "type": "object",
+        "required": ["count", "results"],
+        "properties": {
+          "count": {"type": "integer", "minimum": 0, "description": "파생 값: 조건에 맞는 전체 행 수"},
+          "results": {"type": "array", "items": {"$ref": "#/components/schemas/Equipment"}}
+        }
+      },
+      "Employee": {
+        "type": "object",
+        "description": "ENT-03 직원 (loans_employee) 상세·목록",
+        "required": ["id", "employee_no", "name", "is_active", "open_loan_count", "row_version", "updated_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid", "readOnly": true},
+          "employee_no": {"type": "string", "maxLength": 6, "pattern": "^[0-9]{6}$"},
+          "name": {"type": "string", "maxLength": 50},
+          "department": {"type": "string", "maxLength": 50},
+          "is_active": {"type": "boolean"},
+          "open_loan_count": {"type": "integer", "minimum": 0, "readOnly": true, "description": "파생 값: 열린 대여 수 (BR-07)"},
+          "has_overdue": {"type": "boolean", "readOnly": true, "description": "파생 값: 연체 대여 있음 (BR-08)"},
+          "row_version": {"type": "integer", "minimum": 0, "readOnly": true},
+          "updated_at": {"type": "string", "format": "date-time", "readOnly": true},
+          "updated_source": {"type": "string", "maxLength": 255, "readOnly": true}
+        }
+      },
+      "EmployeeCreate": {
+        "type": "object",
+        "description": "API-08 입력. 재직 중으로 시작",
+        "required": ["employee_no", "name"],
+        "properties": {
+          "employee_no": {"type": "string", "maxLength": 6, "pattern": "^[0-9]{6}$"},
+          "name": {"type": "string", "maxLength": 50},
+          "department": {"type": "string", "maxLength": 50}
+        }
+      },
+      "EmployeeUpdate": {
+        "type": "object",
+        "description": "API-09 입력. is_active 거짓은 퇴직 처리. row_version이 DB 값과 다르면 409",
+        "required": ["row_version"],
+        "properties": {
+          "row_version": {"type": "integer", "minimum": 0},
+          "employee_no": {"type": "string", "maxLength": 6, "pattern": "^[0-9]{6}$"},
+          "name": {"type": "string", "maxLength": 50},
+          "department": {"type": "string", "maxLength": 50},
+          "is_active": {"type": "boolean"},
+          "is_deleted": {"type": "boolean"}
+        }
+      },
+      "EmployeePage": {
+        "type": "object",
+        "required": ["count", "results"],
+        "properties": {
+          "count": {"type": "integer", "minimum": 0, "description": "파생 값: 조건에 맞는 전체 행 수"},
+          "results": {"type": "array", "items": {"$ref": "#/components/schemas/Employee"}}
+        }
+      },
+      "Loan": {
+        "type": "object",
+        "description": "ENT-04 대여 (loans_loan) 상세·목록",
+        "required": ["id", "equipment", "employee", "loan_date", "due_date", "state", "row_version", "updated_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid", "readOnly": true},
+          "equipment": {"type": "string", "format": "uuid", "description": "equipment_id"},
+          "equipment_asset_no": {"type": "string", "maxLength": 7, "readOnly": true, "description": "파생 값: loans_equipment.asset_no"},
+          "equipment_name": {"type": "string", "maxLength": 100, "readOnly": true, "description": "파생 값: loans_equipment.name"},
+          "employee": {"type": "string", "format": "uuid", "description": "employee_id"},
+          "employee_name": {"type": "string", "maxLength": 50, "readOnly": true, "description": "파생 값: loans_employee.name"},
+          "loan_date": {"type": "string", "format": "date"},
+          "due_date": {"type": "string", "format": "date"},
+          "return_date": {"type": "string", "format": "date", "nullable": true},
+          "note": {"type": "string"},
+          "state": {"type": "string", "enum": ["open", "overdue", "returned"], "readOnly": true, "description": "파생 값: 오늘 날짜로 계산 (BR-08)"},
+          "overdue_days": {"type": "integer", "minimum": 0, "readOnly": true, "description": "파생 값: 오늘 - due_date, 연체가 아니면 0"},
+          "row_version": {"type": "integer", "minimum": 0, "readOnly": true},
+          "updated_at": {"type": "string", "format": "date-time", "readOnly": true}
+        }
+      },
+      "LoanCreate": {
+        "type": "object",
+        "description": "API-11 입력. loan_date 생략 시 오늘, due_date 생략 시 오늘 + LOAN_DEFAULT_DAYS",
+        "required": ["equipment", "employee"],
+        "properties": {
+          "equipment": {"type": "string", "format": "uuid", "description": "equipment_id"},
+          "employee": {"type": "string", "format": "uuid", "description": "employee_id"},
+          "loan_date": {"type": "string", "format": "date"},
+          "due_date": {"type": "string", "format": "date"},
+          "note": {"type": "string"}
+        }
+      },
+      "LoanReturn": {
+        "type": "object",
+        "description": "API-12 입력. return_date 생략 시 오늘. equipment_status는 반납 뒤 loans_equipment.status에 쓴다",
+        "required": ["equipment_status"],
+        "properties": {
+          "return_date": {"type": "string", "format": "date"},
+          "equipment_status": {"type": "string", "enum": ["available", "repair"], "description": "loans_equipment.status (반납 뒤)"}
+        }
+      },
+      "LoanPage": {
+        "type": "object",
+        "required": ["count", "results"],
+        "properties": {
+          "count": {"type": "integer", "minimum": 0, "description": "파생 값: 조건에 맞는 전체 행 수"},
+          "results": {"type": "array", "items": {"$ref": "#/components/schemas/Loan"}}
+        }
+      }
+    }
+  }
+}
