@@ -219,12 +219,16 @@ def test_create_project_document_has_required_headings_empty(
 def test_create_project_swagger_template_is_json_skeleton(
     conn: sqlite3.Connection, tmp_path: Path
 ) -> None:
-    """T-07, AC-01.1, PRD §6.2: 7-swagger.json 은 유효한 JSON 뼈대(공통 오류 스키마 포함)."""
+    """T-07, AC-01.1, PRD §6.2: 7-swagger.json 은 유효한 JSON 뼈대(공통 오류 스키마 포함).
+
+    T-17(2026-12-18 사용자 승인): 공통 API(7-cli-spec §7)는 템플릿 스웨거에 그대로 들어간다.
+    프로젝트 고유 경로는 없어야 한다.
+    """
     target = tmp_path / "edu-record"
     _create(conn, target)
     doc = json.loads((target / "docs" / "7-swagger.json").read_text(encoding="utf-8"))
     assert {"openapi", "info", "paths", "components"} <= set(doc)
-    assert doc["paths"] == {}
+    assert all(path.startswith("/api/v1/core/") for path in doc["paths"])
     assert "Error" in doc["components"]["schemas"]
 
 
