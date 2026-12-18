@@ -21,6 +21,7 @@ from sf.adapters.store import SchemaVersionError, open_store
 from sf.adapters.tools import IssueGateTools
 from sf.cli.approve import ApproveOptions, render_approve, run_approve
 from sf.cli.check import render_check, run_check
+from sf.cli.draft import DraftOptions, run_draft
 from sf.cli.impact import render_impact, run_impact
 from sf.cli.new import NewEnv, run_new
 from sf.cli.output import Report, envelope, new_run_id, render_text, save_run
@@ -89,6 +90,11 @@ def make_run_adapters(project: Project, config: RunConfig) -> RunAdapters:
     )
 
 
+def make_draft_model(config: ReviewModelConfig) -> ReviewModel:
+    """작성 모델 조립 지점 (T-31). 질문 하나를 보내는 경계는 평가 모델과 같다."""
+    return make_review_model(config)
+
+
 def ask_user(prompt: str) -> str:
     """대화형 입력 조립 지점 (sf approve, T-12)."""
     return input(prompt)
@@ -99,7 +105,14 @@ def _approver() -> str:
     return os.environ.get("SF_APPROVER") or getpass.getuser()
 
 
-__all__ = ["ReviewModelConfig", "ask_user", "main", "make_review_model", "make_run_adapters"]
+__all__ = [
+    "ReviewModelConfig",
+    "ask_user",
+    "main",
+    "make_draft_model",
+    "make_review_model",
+    "make_run_adapters",
+]
 
 
 def _parser() -> _Parser:
@@ -114,6 +127,9 @@ def _parser() -> _Parser:
     new.add_argument("name")
     new.add_argument("--dir", default=".", help="프로젝트를 만들 상위 폴더")
     new.add_argument("--no-github", action="store_true", help="로컬 저장소만 만든다")
+    draft = commands.add_parser("draft", parents=[in_project], help="문서 초안과 질문 목록")
+    draft.add_argument("doc", choices=list(DOCUMENT_KINDS.values()))
+    draft.add_argument("--notes", metavar="파일", help="입력 메모 (기본: notes/*.md)")
     check = commands.add_parser("check", parents=[in_project], help="명세 ID·참조 점검")
     check.add_argument("--doc", choices=list(DOCUMENT_KINDS.values()), help="이 문서의 위반만 보기")
     review = commands.add_parser("review", parents=[in_project], help="문서 5개 기준 평가")
@@ -171,6 +187,16 @@ def _check(args: argparse.Namespace) -> int:
         _env(args),
         lambda report, project, conn: run_check(report, project, conn, args.doc, _now),
         render_check,
+    )
+
+
+def _draft(args: argparse.Namespace) -> int:
+    options = DraftOptions(args.doc, args.notes, make_draft_model, _now, TEMPLATE_ROOT)
+    return run_project_command(
+        "draft",
+        args.project,
+        _env(args),
+        lambda report, project, conn: run_draft(report, project, conn, options),
     )
 
 
@@ -278,6 +304,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_USAGE
     commands = {
         "new": _new,
+        "draft": _draft,
         "check": _check,
         "review": _review,
         "approve": _approve,
