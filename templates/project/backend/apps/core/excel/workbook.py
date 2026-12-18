@@ -1,0 +1,150 @@
+"""openpyxl 엑셀 읽기·쓰기 (T-17, F-16, AC-16.1, AC-16.2, AC-16.5, BR-26, BR-27, ERD §5.2).
+
+수식은 계산하지 않고 문자열로 다룬다(BR-27, NFR-07). 업무 규칙은 services 가 맡는다.
+"""
+
+import io
+import uuid
+from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime
+from typing import Any
+
+from django.core.exceptions import FieldDoesNotExist, ValidationError
+from django.db.models import Field
+from openpyxl import Workbook, load_workbook
+from openpyxl.cell.cell import Cell
+from openpyxl.styles import PatternFill
+from openpyxl.worksheet.worksheet import Worksheet
+
+from apps.core.domain import (
+    ROW_ERROR_KEY,
+    ExcelForm,
+    FormVersionMismatch,
+    SheetData,
+    SheetRow,
+    escape_formula,
+    unescape_formula,
+)
+from apps.core.models import BaseRecord, ImportLog
+
+META_SHEET = "_meta"
+SYSTEM_HEADERS = ("id", "row_version", "updated_at")
+ISSUE_HEADERS = ("행 번호", "id", "구분", "BR", "사유")
+LOCKED_FILL = PatternFill(fill_type="solid", start_color="D9D9D9", end_color="D9D9D9")
+
+
+def _cell_value(value: object) -> object:
+    """엑셀에 쓸 값: UUID 는 문자열, 시간대 있는 시각은 tz 없는 UTC, 수식은 문자열 (T-17)."""
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(UTC).replace(tzinfo=None)
+    return escape_formula(value)
+
+
+def _to_bytes(book: Workbook) -> bytes:
+    """통합 문서를 xlsx 바이트로 (T-17, F-16)."""
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+def write_export(
+    form: ExcelForm, records: Iterable[BaseRecord], pc_name: str, now: datetime
+) -> bytes:
+    """양식대로 내보내기 파일을 만든다 (T-17, API-C09, AC-16.1, AC-16.5, ERD §5.2)."""
+    book = Workbook()
+    sheet: Worksheet = book.active
+    sheet.title = form.title
+    sheet.append([*SYSTEM_HEADERS, *(c.header for c in form.columns)])
+    for record in records:
+        system = [record.id, record.row_version, record.updated_at]
+        fields = [getattr(record, c.field) for c in form.columns]
+        sheet.append([_cell_value(v) for v in [*system, *fields]])
+    for column in sheet.iter_cols(max_col=len(SYSTEM_HEADERS)):
+        for cell in column:
+            cell.fill = LOCKED_FILL
+    meta = book.create_sheet(META_SHEET)
+    meta.append(["form_name", form.name])
+    meta.append(["form_version", form.version])
+    meta.append(["source_pc", pc_name])
+    meta.append(["exported_at", now.isoformat()])
+    meta.sheet_state = "hidden"
+    return _to_bytes(book)
+
+
+def _meta(book: Workbook, form: ExcelForm) -> dict[Any, Any]:
+    """_meta 시트를 읽고 양식 이름·버전을 확인한다 (T-17, AC-16.5, BR-26)."""
+    if META_SHEET not in book.sheetnames:
+        raise FormVersionMismatch(form.version, None)
+    meta = {row[0].value: row[1].value for row in book[META_SHEET].iter_rows(max_col=2)}
+    version = meta.get("form_version")
+    if meta.get("form_name") != form.name or str(version) != str(form.version):
+        raise FormVersionMismatch(form.version, version)
+    return meta
+
+
+def _raw(cell: Cell) -> object:
+    """셀 값을 계산 없이 읽는다. 수식 셀은 수식 문자열 그대로 (T-17, BR-27)."""
+    if cell.data_type == "f":
+        return str(cell.value)
+    return unescape_formula(cell.value)
+
+
+def _convert(field: Field, value: object) -> object:
+    """모델 필드 형식으로 바꾼다. 빈 칸은 문자열 필드면 "" (T-17, AC-16.1)."""
+    if value is None and field.empty_strings_allowed and not field.null:
+        return ""
+    return field.to_python(value)
+
+
+def _positions(sheet: Worksheet, form: ExcelForm) -> dict[str, int]:
+    """머리글 → 열 위치. 양식 열이 빠졌으면 다른 양식으로 본다 (T-17, BR-26)."""
+    headers = [c.value for c in sheet[1]]
+    wanted = [*SYSTEM_HEADERS, *(c.header for c in form.columns)]
+    missing = [h for h in wanted if h not in headers]
+    if missing:
+        raise FormVersionMismatch(form.version, f"빠진 열: {', '.join(missing)}")
+    return {h: headers.index(h) for h in wanted}
+
+
+def _row(form: ExcelForm, number: int, cells: Sequence[Cell], at: dict[str, int]) -> SheetRow:
+    """데이터 행 하나를 변환한다. 실패하면 values 에 __error__ (T-17, AC-16.2)."""
+    raw_id, raw_version = cells[at["id"]].value, cells[at["row_version"]].value
+    try:
+        record_id = uuid.UUID(str(raw_id)) if raw_id not in (None, "") else None
+        row_version = int(str(raw_version)) if raw_version not in (None, "") else None
+        values = {
+            c.field: _convert(form.model._meta.get_field(c.field), _raw(cells[at[c.header]]))
+            for c in form.columns
+        }
+    except (ValueError, ValidationError, FieldDoesNotExist) as error:
+        return SheetRow(number, None, None, {ROW_ERROR_KEY: f"값을 읽을 수 없습니다: {error}"})
+    return SheetRow(number, record_id, row_version, values)
+
+
+def read_import(data: bytes, form: ExcelForm) -> SheetData:
+    """가져올 파일을 읽는다. 수식은 계산하지 않는다 (T-17, API-C06, AC-16.5, BR-26, BR-27)."""
+    book = load_workbook(io.BytesIO(data), data_only=False)
+    meta = _meta(book, form)
+    sheet: Worksheet = book.worksheets[0]
+    at = _positions(sheet, form)
+    rows = tuple(
+        _row(form, cells[0].row, cells, at)
+        for cells in sheet.iter_rows(min_row=2)
+        if any(c.value not in (None, "") for c in cells)
+    )
+    return SheetData(form.name, form.version, str(meta.get("source_pc") or ""), rows)
+
+
+def write_issues(log: ImportLog) -> bytes:
+    """거부·충돌 행 오류 목록 엑셀 (T-17, API-C08, AC-16.2)."""
+    book = Workbook()
+    sheet: Worksheet = book.active
+    sheet.title = "오류 목록"
+    sheet.append(list(ISSUE_HEADERS))
+    for issue in log.issues.order_by("row_number"):
+        record_id = str(issue.record_id) if issue.record_id else ""
+        values = [issue.row_number, record_id, issue.kind, issue.br_id, issue.message]
+        sheet.append([_cell_value(v) for v in values])
+    return _to_bytes(book)

@@ -14,6 +14,7 @@
 - 앱끼리는 상대 앱의 `services`·`selectors`만 부른다.
 - 예외는 도메인 예외(`BusinessRuleViolation(br_id)`)로 올리고, 어댑터가 화면 문구·HTTP 상태로 바꾼다.
 - ORM만 쓴다(원시 SQL 금지). 기본키는 UUID. 업무 모델은 `apps.core.models.BaseRecord`를 상속해 공통 열 `created_at`·`updated_at`·`updated_source`·`row_version`·`is_deleted`를 갖는다(ERD §5.1).
+- 엑셀 양식은 업무 앱 `excel/forms.py`에 `ExcelForm`으로 정의하고 `AppConfig.ready()`에서 `apps.core.excel.registry.register`로 등록한다. 쓰기는 화면과 같은 services 함수를 쓴다(F-16).
 - `.importlinter`와 `apps/core/`(BaseRecord·공통 테이블)는 공장이 만든 보호 파일이다. 고치지 않는다.
 
 ## 테스트 우선

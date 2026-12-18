@@ -54,7 +54,7 @@ max-statements = 50
 strict = true
 files = ["sf", "tests"]
 # templates/ 는 생성 시스템 원본(Django, 스텁 없음)이라 공장 mypy 대상이 아니다 (T-16).
-exclude = ["^templates/"]
+exclude = ["^templates/", "^tests/fixtures/"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

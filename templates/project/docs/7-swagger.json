@@ -5,13 +5,193 @@
     "version": "v0",
     "description": "체인 7단계 스웨거. 모든 엔드포인트에 operationId(API-xx), 요청·응답 스키마, 공통 오류 형식, x-req(관련 FR·US)를 둔다."
   },
-  "paths": {},
+  "paths": {
+    "/api/v1/core/imports": {
+      "post": {
+        "operationId": "API-C06",
+        "tags": [
+          "core"
+        ],
+        "summary": "xlsx 업로드 → 검증한 미리보기 (반영하지 않음)",
+        "x-req": [
+          "F-16"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportUpload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportLog"
+                }
+              }
+            },
+            "description": "미리보기 기록"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "형식·필수 값 오류 (validation_error)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "양식 이름·버전이 다름 (form_version_mismatch, BR-26)"
+          }
+        }
+      }
+    },
+    "/api/v1/core/imports/{id}/apply": {
+      "post": {
+        "operationId": "API-C07",
+        "tags": [
+          "core"
+        ],
+        "summary": "충돌 선택을 받아 반영. 반영 전 자동 백업",
+        "x-req": [
+          "F-16"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "가져오기 기록 id (core_import_log.id)"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportApply"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportLog"
+                }
+              }
+            },
+            "description": "반영된 가져오기 기록"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "형식 오류 (validation_error)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "기록 없음 (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "이미 반영됨 (business_rule_violation, BR-27)"
+          }
+        }
+      }
+    },
+    "/api/v1/core/imports/{id}/issues.xlsx": {
+      "get": {
+        "operationId": "API-C08",
+        "tags": [
+          "core"
+        ],
+        "summary": "거부·충돌 행 오류 목록 내려받기",
+        "x-req": [
+          "F-16"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "가져오기 기록 id (core_import_log.id)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "오류 목록 xlsx (행 번호·id·구분·BR·사유)",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "기록 없음 (not_found)"
+          }
+        }
+      }
+    }
+  },
   "components": {
     "schemas": {
       "Error": {
         "type": "object",
         "description": "공통 오류 형식 (모든 4xx·5xx). 업무 규칙 위반은 422와 br_id.",
-        "required": ["code", "message"],
+        "required": [
+          "code",
+          "message"
+        ],
         "properties": {
           "code": {
             "type": "string",
@@ -24,13 +204,129 @@
               "server_error"
             ]
           },
-          "message": {"type": "string"},
-          "br_id": {"type": "string", "nullable": true},
+          "message": {
+            "type": "string"
+          },
+          "br_id": {
+            "type": "string",
+            "nullable": true
+          },
           "fields": {
             "type": "object",
-            "additionalProperties": {"type": "array", "items": {"type": "string"}}
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         }
+      },
+      "ImportUpload": {
+        "type": "object",
+        "description": "API-C06 입력: xlsx 파일과 양식 이름 (AC-16.5)",
+        "required": [
+          "file",
+          "form"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary"
+          },
+          "form": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "양식 이름 (ExcelForm.name)"
+          }
+        }
+      },
+      "ImportApply": {
+        "type": "object",
+        "description": "API-C07 입력: 엑셀 행 번호 → 충돌 선택. 생략하면 mine(DB 값 유지) (AC-16.4)",
+        "properties": {
+          "resolutions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "file",
+                "mine"
+              ]
+            }
+          }
+        }
+      },
+      "ImportLog": {
+        "type": "object",
+        "description": "가져오기 기록 (core_import_log)",
+        "required": [
+          "id",
+          "status",
+          "file_name",
+          "form_name",
+          "form_version",
+          "source_pc"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "readOnly": true
+          },
+          "status": {
+            "$ref": "#/components/schemas/StatusEnum"
+          },
+          "file_name": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "form_name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "form_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source_pc": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "rows_total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rows_added": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rows_updated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rows_rejected": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rows_conflict": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "backup_name": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "반영 전 백업 파일명 (BR-25)"
+          }
+        }
+      },
+      "StatusEnum": {
+        "type": "string",
+        "enum": [
+          "preview",
+          "applied",
+          "cancelled"
+        ]
       }
     }
   }
