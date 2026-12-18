@@ -8,7 +8,7 @@ name = "{{project}}"
 [protect]
 files = ["backend/.importlinter", "backend/apps/core/models.py"]
 
-# 모델 (T-11·T-14, docs/env.md). 문서 평가는 작성 모델과 다른 계열이어야 한다 (BR-06).
+# 모델 (T-11·T-14·T-31, docs/env.md). 문서 평가는 작성 모델과 다른 계열이어야 한다 (BR-06).
 # 환경 변수 SF_REVIEW_MODEL·SF_REVIEW_URL·SF_AUTHOR_URL 과 sf review --model 이 덮어쓴다.
 # opencode_model 은 opencode.json 의 provider/model 이름이다 (sf run, T-14).
 [models]
