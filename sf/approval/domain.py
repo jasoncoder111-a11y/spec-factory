@@ -1,6 +1,7 @@
 """승인 컨텍스트 도메인: 엔터티·값 객체·업무 규칙 (아키텍처 §3.2).
 
 T-12: 문서 승인의 지적별 답, 반려 사유(BR-15), 대상이 바뀐 승인 찾기(BR-14, AC-09.3).
+T-12·T-19: backend 수동 확인 목록과 항목별 답 (AC-09.6·09.7, BR-16).
 """
 
 from __future__ import annotations
@@ -83,3 +84,51 @@ def stale_approvals(approvals: Iterable[TargetedApproval], current: Mapping[str,
         if approval.invalidated_at is None and changed:
             stale.append(approval.id)
     return stale
+
+
+# ---------------------------------------------------------------- backend 승인 (T-12·T-19)
+
+CheckResult = Literal["pass", "fail", "skipped"]
+CHECK_RESULTS: tuple[CheckResult, ...] = ("pass", "fail", "skipped")
+STAGE_BACKEND = "backend"
+# backend 수동 확인 목록의 고정 항목 (SC-04.3, NFR-07, NFR-14, BR-24). 검토 의견이 뒤에 붙는다.
+BACKEND_CHECKLIST = (
+    "Swagger UI 에서 핵심 API 를 직접 호출해 응답과 오류 형식(code·message·br_id)을 확인했다",
+    "현업 엑셀 샘플을 가져와 미리보기·오류 행 안내·반영 결과를 확인했다",
+    "내보낸 엑셀을 고쳐 다시 가져왔을 때 충돌·거부 행이 BR ID 와 함께 나온다",
+    "7-swagger.json 의 API 가 PRD 기능(FR)을 모두 덮는다",
+    "ERD 의 엔티티·제약조건이 업무 규칙(BR)과 맞다",
+    "업무 규칙(BR)이 services 에 있고 뷰·API·모델에는 없다 (NFR-14)",
+    "서비스가 파일·시간·외부 요소를 주입받아 테스트에서 바꿀 수 있다 (NFR-14)",
+    "서버가 127.0.0.1 에서만 열리고 비밀키가 코드에 없다 (NFR-07, BR-24)",
+    "마감 관문의 [주의] 항목(예: 엑셀 왕복 시험 없음)을 확인했다",
+    "사람이 손댄 커밋(author = human)의 내용을 확인했다",
+)
+
+
+@dataclass(frozen=True)
+class CheckAnswer:
+    """확인 항목 하나의 답 (ERD approval_check_item). 실패 항목은 새 이슈가 된다 (AC-09.6)."""
+
+    item_no: int
+    item_text: str
+    result: CheckResult
+    comment: str | None
+
+    @classmethod
+    def of(cls, item_no: int, item_text: str, result: str, comment: str) -> CheckAnswer:
+        """건너뜀은 의견이 필수 (BR-16, AC-09.6). 없으면 ReasonRequired."""
+        if result not in CHECK_RESULTS:
+            raise ValueError(f"알 수 없는 답: {result} (가능: {', '.join(CHECK_RESULTS)})")
+        if result == "skipped" and not comment.strip():
+            raise ReasonRequired(f"건너뜀에는 의견이 있어야 합니다 (BR-16): {item_text}")
+        return cls(item_no, item_text, result, comment.strip() or None)
+
+
+def backend_checklist(review_notes: Iterable[str]) -> tuple[str, ...]:
+    """고정 항목 뒤에 검토 모델 의견을 항목으로 붙인다 (AC-09.7). 같은 문장은 한 번만."""
+    items = list(BACKEND_CHECKLIST)
+    for note in review_notes:
+        if note.strip() and note not in items:
+            items.append(note.strip())
+    return tuple(items)

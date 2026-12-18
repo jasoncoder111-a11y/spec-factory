@@ -161,6 +161,27 @@ def plan_issues(
     return PlanResult(created, skipped, len(new) - created, planned)
 
 
+def open_followup_issue(
+    repo: IssueRepository, tracker: IssueTracker | None, package: str, task: PlanTask
+) -> tuple[str, str]:
+    """승인 확인 목록의 실패 항목을 새 이슈로 만든다 (AC-09.6). 준비 상태로 바로 돌 수 있다.
+
+    (issue id, 표시) 를 돌려준다. 표시는 GitHub 번호(#n), 연결이 끊기면 작업 키.
+    """
+    package_id = repo.package_id(package)
+    if package_id is None:
+        raise PlanNotApproved(None)
+    issue_id = repo.add_issue(package_id, task, "ready")
+    if tracker is None:
+        return issue_id, task.key
+    try:
+        number = _publish(tracker, task)
+    except TrackerUnavailable:
+        return issue_id, task.key
+    repo.set_github_number(issue_id, number)
+    return issue_id, f"#{number}"
+
+
 def plan_from_impact(
     repo: IssueRepository,
     tracker: IssueTracker | None,
