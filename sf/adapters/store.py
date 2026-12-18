@@ -6,12 +6,16 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator, Sequence
+import uuid
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
 
-from sf.spec.ports import DocumentRecord, ItemRecord, LinkRecord
+from sf.production.domain import PlanTask
+from sf.production.ports import IssueRecord
+from sf.spec.ports import DocumentRecord, ItemRecord, ItemSummary, LinkRecord, TraceRef
 
 SCHEMA_VERSION = 1
 
@@ -30,7 +34,8 @@ def _schema_sql() -> str:
 
 
 def open_store(path: Path) -> sqlite3.Connection:
-    """저장소를 연다. 새 파일이면 스키마를 적용하고, 아니면 버전을 확인한다."""
+    """저장소를 연다. 폴더는 만들어 두고 새 파일이면 스키마를 적용, 아니면 버전을 확인한다."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     is_new = not path.exists() or path.stat().st_size == 0
     conn = sqlite3.connect(path, isolation_level=None)
     conn.execute("PRAGMA foreign_keys = ON")
@@ -163,3 +168,104 @@ class SqliteSpecRepository:
             )
             inserted += cur.rowcount
         return inserted
+
+    def item_summaries(self, package_id: str) -> list[ItemSummary]:
+        rows = self._conn.execute(
+            "SELECT item_key, kind, title FROM spec_item WHERE package_id = ?", (package_id,)
+        )
+        return [ItemSummary(str(key), str(kind), str(title)) for key, kind, title in rows]
+
+    def trace_refs(self, package_id: str) -> list[TraceRef]:
+        rows = self._conn.execute(
+            "SELECT f.item_key, t.item_key, l.to_ref, l.link_kind FROM trace_link l "
+            "JOIN spec_item f ON f.id = l.from_item_id "
+            "LEFT JOIN spec_item t ON t.id = l.to_item_id "
+            "WHERE f.package_id = ? ORDER BY l.rowid",
+            (package_id,),
+        )
+        return [TraceRef(*row) for row in rows]
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _new_id() -> str:
+    return str(uuid.uuid4())
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+class SqliteIssueRepository:
+    """이슈 저장소의 SQLite 구현 (T-13, ERD issue·issue_dependency, spec_document·spec_check)."""
+
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        clock: Callable[[], datetime] = _utc_now,
+        new_id: Callable[[], str] = _new_id,
+    ) -> None:
+        self._conn = conn
+        self._clock = clock
+        self._new_id = new_id
+
+    def package_id(self, name: str) -> str | None:
+        row = self._conn.execute("SELECT id FROM spec_package WHERE name = ?", (name,)).fetchone()
+        return None if row is None else str(row[0])
+
+    def document_statuses(self, package_id: str) -> dict[str, str]:
+        """종류별로 버전 사슬 끝 문서의 상태."""
+        rows = self._conn.execute(
+            "SELECT d.kind, d.status FROM spec_document d WHERE d.package_id = ? "
+            "AND NOT EXISTS (SELECT 1 FROM spec_document n WHERE n.prev_document_id = d.id) "
+            "ORDER BY d.created_at, d.id",
+            (package_id,),
+        )
+        return {str(kind): str(status) for kind, status in rows}
+
+    def latest_check_verdict(self, package_id: str) -> str | None:
+        row = self._conn.execute(
+            "SELECT verdict FROM spec_check WHERE package_id = ? "
+            "ORDER BY created_at DESC, id DESC LIMIT 1",
+            (package_id,),
+        ).fetchone()
+        return None if row is None else str(row[0])
+
+    def issues(self, package_id: str) -> list[IssueRecord]:
+        rows = self._conn.execute(
+            "SELECT id, task_key, github_number, title, area, state FROM issue "
+            "WHERE package_id = ? ORDER BY rowid",
+            (package_id,),
+        )
+        return [IssueRecord(*row) for row in rows]
+
+    def add_issue(self, package_id: str, task: PlanTask, state: str) -> str:
+        issue_id = self._new_id()
+        self._conn.execute(
+            "INSERT INTO issue (id, created_at, package_id, task_key, title, area, state) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (issue_id, _iso(self._clock()), package_id, task.key, task.title, task.area, state),
+        )
+        return issue_id
+
+    def add_dependency(self, issue_id: str, depends_on_id: str) -> None:
+        self._conn.execute(
+            "INSERT OR IGNORE INTO issue_dependency (issue_id, depends_on_id) VALUES (?, ?)",
+            (issue_id, depends_on_id),
+        )
+
+    def set_github_number(self, issue_id: str, number: int) -> None:
+        self._conn.execute("UPDATE issue SET github_number = ? WHERE id = ?", (number, issue_id))
+
+    def reopen_issue(self, issue_id: str, state: str) -> None:
+        """다시 할 작업: GitHub 번호를 비우고 상태를 state 로 되돌린다 (AC-18.3)."""
+        self._conn.execute(
+            "UPDATE issue SET github_number = NULL, state = ? WHERE id = ?", (state, issue_id)
+        )
+
+    def set_synced_at(self, issue_id: str, synced_at: datetime) -> None:
+        self._conn.execute(
+            "UPDATE issue SET synced_at = ? WHERE id = ?", (_iso(synced_at), issue_id)
+        )
