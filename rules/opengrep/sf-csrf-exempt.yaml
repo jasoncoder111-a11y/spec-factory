@@ -1,0 +1,11 @@
+rules:
+  - id: sf-csrf-exempt
+    languages: [python]
+    severity: ERROR
+    message: CSRF 보호를 끄지 않는다(OWASP A01). 화면·API 모두 CSRF 토큰을 쓴다(7-cli-spec §7).
+    metadata: {owasp: "A01:2021", ref: "NFR-07"}
+    pattern-either:
+      - pattern: |
+          @csrf_exempt
+          def $F(...): ...
+      - pattern: csrf_exempt(...)

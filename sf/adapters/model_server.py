@@ -16,8 +16,9 @@ from collections.abc import Callable, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
+from sf.gate.ports import ReviewerUnavailable
 from sf.production.ports import ChatMessage, ChatReply, ModelRequestRejected, ModelServerDown
-from sf.spec.ports import ReviewModelUnavailable
+from sf.spec.ports import ReviewModel, ReviewModelUnavailable
 
 # 서버 종류 → 기본 주소 (각 서버의 기본 포트).
 SERVER_KINDS: dict[str, str] = {
@@ -123,3 +124,20 @@ class ServerReviewModel:
             return self._server.chat([ChatMessage("user", prompt)], max_tokens).content
         except (ModelServerDown, ModelRequestRejected) as exc:
             raise ReviewModelUnavailable(str(exc)) from exc
+
+
+class GateReviewer:
+    """Reviewer 포트(sf.gate) 구현: 평가 모델을 그대로 쓰고 연결 실패만 바꿔 올린다 (T-19)."""
+
+    def __init__(self, model: ReviewModel) -> None:
+        self._model = model
+
+    @property
+    def name(self) -> str:
+        return self._model.name
+
+    def ask(self, prompt: str, max_tokens: int) -> str:
+        try:
+            return self._model.ask(prompt, max_tokens)
+        except ReviewModelUnavailable as exc:
+            raise ReviewerUnavailable(str(exc)) from exc

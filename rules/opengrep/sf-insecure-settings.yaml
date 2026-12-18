@@ -1,0 +1,10 @@
+rules:
+  - id: sf-insecure-settings
+    languages: [python]
+    severity: ERROR
+    message: 비밀키를 코드에 적거나 모든 호스트를 열지 않는다(NFR-07, BR-24, OWASP A05). 비밀키는 PC마다 처음 실행 때 만든다.
+    metadata: {owasp: "A05:2021", ref: "NFR-07, BR-24"}
+    pattern-either:
+      - pattern: SECRET_KEY = "..."
+      - pattern: ALLOWED_HOSTS = [..., "*", ...]
+      - pattern: CORS_ALLOW_ALL_ORIGINS = True

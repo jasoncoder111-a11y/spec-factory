@@ -1,0 +1,9 @@
+rules:
+  - id: sf-mark-safe
+    languages: [python]
+    severity: ERROR
+    message: 이스케이프를 끄지 않는다(OWASP A03 XSS). 템플릿 자동 이스케이프나 format_html 을 쓴다.
+    metadata: {owasp: "A03:2021", ref: "NFR-07"}
+    pattern-either:
+      - pattern: mark_safe(...)
+      - pattern: SafeString(...)

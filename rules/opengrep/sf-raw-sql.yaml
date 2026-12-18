@@ -1,0 +1,11 @@
+rules:
+  - id: sf-raw-sql
+    languages: [python]
+    severity: ERROR
+    message: 원시 SQL 금지(아키텍처 §3, OWASP A03 주입). ORM 쿼리로 바꾼다.
+    metadata: {owasp: "A03:2021", ref: "NFR-07"}
+    pattern-either:
+      - pattern: $M.objects.raw(...)
+      - pattern: $Q.extra(...)
+      - pattern: $C.execute(...)
+      - pattern: RawSQL(...)

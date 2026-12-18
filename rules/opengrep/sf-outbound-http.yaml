@@ -1,0 +1,14 @@
+rules:
+  - id: sf-outbound-http
+    languages: [python]
+    severity: ERROR
+    message: 생성 시스템은 외부로 연결하지 않는다(BR-24, AC-17.2). 업데이트 확인·원격 로그·외부 API 호출 금지.
+    metadata: {ref: "BR-24, AC-17.2"}
+    pattern-either:
+      - pattern: requests.$M(...)
+      - pattern: httpx.$M(...)
+      - pattern: urllib.request.urlopen(...)
+      - pattern: urlopen(...)
+      - pattern: http.client.HTTPConnection(...)
+      - pattern: http.client.HTTPSConnection(...)
+      - pattern: socket.create_connection(...)
