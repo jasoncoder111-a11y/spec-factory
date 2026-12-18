@@ -82,7 +82,7 @@ M:N 관계는 없습니다. 비품과 직원의 관계는 대여(ENT-04)가 풉�
 
 | 논리명 | 물리명 | 타입 | 길이 | NULL | 기본값 | 제약 | 설명 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 관리번호 | `asset_no` | varchar | 7 | N | - | UNIQUE, 형식 `^EQ-[0-9]{4}$` | 사람이 읽는 키 (BR-01, 형식 확인 필요) |
+| 관리번호 | `asset_no` | varchar | 7 | N | - | UNIQUE, 형식 `^EQ-[0-9]{4}$` | 사람이 읽는 키 (BR-01) |
 | 비품 이름 | `name` | varchar | 100 | N | - | - | |
 | 분류 | `category_id` | char(UUID) | 32 | N | - | FK → `loans_category.id`, PROTECT | BR-09 |
 | 비품 상태 | `status` | varchar | 20 | N | `available` | 선택지 `available`·`repair`·`disposed` | 사용 가능·수리 중·폐기 (BR-03) |
@@ -95,7 +95,7 @@ M:N 관계는 없습니다. 비품과 직원의 관계는 대여(ENT-04)가 풉�
 
 | 논리명 | 물리명 | 타입 | 길이 | NULL | 기본값 | 제약 | 설명 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 사번 | `employee_no` | varchar | 6 | N | - | UNIQUE, 형식 `^[0-9]{6}$` | 사람이 읽는 키 (BR-01, 형식 확인 필요) |
+| 사번 | `employee_no` | varchar | 6 | N | - | UNIQUE, 형식 `^[0-9]{6}$` | 사람이 읽는 키 (BR-01) |
 | 이름 | `name` | varchar | 50 | N | - | - | 지어낸 이름만 시험 데이터로 쓴다 |
 | 부서 | `department` | varchar | 50 | N | 빈 문자열 | - | 자유 입력 |
 | 재직 여부 | `is_active` | bool | - | N | true | - | 거짓이면 대여 불가 (BR-04) |
@@ -162,7 +162,7 @@ M:N 관계는 없습니다. 비품과 직원의 관계는 대여(ENT-04)가 풉�
 | 비품분류 | v1 | 예 | `id`→`id`, `row_version`→`row_version`, `updated_at`→`updated_at`, 분류코드→`code`, 분류이름→`name`, 메모→`note`, 삭제→`is_deleted` |
 | 비품 | v1 | 예 | `id`, `row_version`, `updated_at`, 관리번호→`asset_no`, 이름→`name`, 분류코드→`category_id`(ENT-01 `code`로 찾음), 상태→`status`(사용 가능·수리 중·폐기), 구입일→`purchased_on`, 메모→`note`, 삭제→`is_deleted` |
 | 직원 | v1 | 예 | `id`, `row_version`, `updated_at`, 사번→`employee_no`, 이름→`name`, 부서→`department`, 재직→`is_active`(예·아니오), 삭제→`is_deleted` |
-| 대여 | v1 | 아니오 (내보내기만, 확인 필요) | `id`, `row_version`, `updated_at`, 관리번호→`equipment_id`(ENT-02 `asset_no`), 사번→`employee_id`(ENT-03 `employee_no`), 대여일→`loan_date`, 반납예정일→`due_date`, 반납일→`return_date`, 상태(파생 `open`·`overdue`·`returned`), 메모→`note` |
+| 대여 | v1 | 아니오 (내보내기만) | `id`, `row_version`, `updated_at`, 관리번호→`equipment_id`(ENT-02 `asset_no`), 사번→`employee_id`(ENT-03 `employee_no`), 대여일→`loan_date`, 반납예정일→`due_date`, 반납일→`return_date`, 상태(파생 `open`·`overdue`·`returned`), 메모→`note` |
 
 열 이름이 바뀌는 모델 변경은 양식 버전을 올립니다. 가져온 행은 화면 입력과 같은 서비스 함수를 거치므로 BR-01~BR-09 검사를 똑같이 받습니다.
 
@@ -170,7 +170,7 @@ M:N 관계는 없습니다. 비품과 직원의 관계는 대여(ENT-04)가 풉�
 
 `docs/schema.sql`에 둡니다. 공장 템플릿의 공통 테이블(Django 기본·`core_*`)에 이 프로젝트의 업무 테이블 4개를 더한 것이고, 빈 SQLite에 마이그레이션을 적용한 뒤 `sqlite_schema`를 정렬한 형식입니다.
 
-이 초안의 `schema.sql`은 손으로 쓴 것입니다. Django가 외래 키 인덱스에 붙이는 해시 접미사는 `HASH`로 적어 두었고, 실행계획 T-01에서 실제 마이그레이션 출력으로 바꿉니다(확인 필요).
+이 초안의 `schema.sql`은 손으로 쓴 것입니다. Django가 외래 키 인덱스에 붙이는 해시 접미사는 `HASH`로 적어 두었고, 실행계획 T-01에서 실제 마이그레이션 출력으로 바꿉니다.
 
 ## 변경 이력
 
