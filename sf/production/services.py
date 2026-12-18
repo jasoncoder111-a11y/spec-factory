@@ -14,6 +14,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from sf.production.bench import (
+    BenchCase,
+    BenchRow,
+    CaseResult,
+    bench_prompt,
+    bench_rows,
+)
 from sf.production.domain import (
     ISSUE_STATES,
     REWORK_STATE,
@@ -41,6 +48,8 @@ from sf.production.domain import (
     sync_action,
 )
 from sf.production.ports import (
+    BenchRepository,
+    BenchSuite,
     ChatMessage,
     ChatReply,
     CheckOutcome,
@@ -52,6 +61,7 @@ from sf.production.ports import (
     IssueRecord,
     IssueRepository,
     IssueTracker,
+    MemoryProbe,
     ModelProfile,
     ModelServer,
     ModelServerDown,
@@ -690,3 +700,77 @@ def run_issue(
 def _run_verdict(verdict: RunVerdict) -> str:
     """run.verdict 는 pass·fail·needs_human 세 값이다. 끊김·대기 없음은 fail 로 남긴다."""
     return verdict if verdict in ("pass", "needs_human") else "fail"
+
+
+# ---------------------------------------------------------------- T-20 자체 평가 세트
+
+
+@dataclass(frozen=True)
+class BenchPorts:
+    repo: BenchRepository
+    suite: BenchSuite
+    make_agent: Callable[[str, Path], CodingAgent]  # (모델, 작업 폴더) → 에이전트
+    memory: MemoryProbe
+
+
+@dataclass(frozen=True)
+class BenchRequest:
+    suite: str
+    run_key: str
+    device: str
+    work_dir: Path  # .sf/runs/<RUN-ID>/bench
+    models: tuple[str, ...]
+    prompts: Mapping[str, str]  # 프롬프트 이름 → 템플릿
+    max_retry: int = 3  # BR-10 기본 상한과 같다
+
+
+@dataclass(frozen=True)
+class BenchOutcome:
+    results: tuple[CaseResult, ...]
+    rows: tuple[BenchRow, ...]
+
+
+def _bench_case(ports: BenchPorts, request: BenchRequest, case: BenchCase,
+                clock: Callable[[], datetime]) -> CaseResult:  # fmt: skip
+    """조합 하나: 준비 → (에이전트 → 보이는 테스트) 반복 → 정답 채점."""
+    folder = request.work_dir / case.model.replace("/", "_") / case.prompt / case.package
+    workspace = folder / "work"
+    task = ports.suite.prepare(case.package, workspace)
+    agent = ports.make_agent(case.model, workspace)
+    started = clock()
+    ports.memory.start()
+    feedback, attempts, error = "", 0, None
+    try:
+        for attempts in range(1, request.max_retry + 1):  # noqa: B007
+            prompt = bench_prompt(request.prompts[case.prompt], task, feedback)
+            agent.run("implement", prompt, folder / f"attempt-{attempts}.md")
+            visible = ports.suite.visible(workspace)
+            if visible.ok or visible.total == 0:  # 보이는 테스트가 없으면 한 번만 시도
+                break
+            feedback = visible.output
+    except ModelServerDown as exc:
+        error = f"모델 서버 중단: {exc}"
+    peak = ports.memory.stop()
+    seconds = (clock() - started).total_seconds()
+    if error is not None:
+        return CaseResult(case, 0, 0, attempts, seconds, peak, error)
+    graded = ports.suite.grade(case.package, workspace, folder / "grade")
+    note = None if graded.total else "정답 테스트를 돌리지 못함"
+    return CaseResult(case, graded.passed, graded.total, attempts, seconds, peak, note)
+
+
+def run_bench(ports: BenchPorts, request: BenchRequest,
+              clock: Callable[[], datetime]) -> BenchOutcome:  # fmt: skip
+    """모델·프롬프트·패키지 조합을 모두 돌린다 (T-20, F-12, AC-12.1~12.2)."""
+    with ports.repo.transaction():
+        run_id = ports.repo.start_bench_run(request.run_key, request.device, clock().isoformat())
+    results = tuple(
+        _bench_case(ports, request, BenchCase(model, prompt, package), clock)
+        for model in request.models
+        for prompt in request.prompts
+        for package in ports.suite.packages()
+    )
+    verdict = "pass" if results and all(r.passed for r in results) else "fail"
+    with ports.repo.transaction():
+        ports.repo.finish_run(run_id, clock().isoformat(), verdict)
+    return BenchOutcome(results, tuple(bench_rows(results)))
