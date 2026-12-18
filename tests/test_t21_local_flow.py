@@ -135,3 +135,11 @@ def test_cli_sync_local_project_marks_merged_done(
     out = capsys.readouterr().out
     assert "[통과] 병합 반영 — 완료 T-01" in out
     assert "로컬 프로젝트 — GitHub 단계 없음" in out
+
+
+def test_run_in_gives_children_empty_stdin(tmp_path: Path) -> None:
+    """하위 프로세스는 표준 입력을 물려받지 않는다 (OpenCode 가 fd 0 오류로 죽던 일)."""
+    import sys
+
+    code = "import sys; print(repr(sys.stdin.read()))"
+    assert run_in([sys.executable, "-c", code], tmp_path).stdout.strip() == "''"
