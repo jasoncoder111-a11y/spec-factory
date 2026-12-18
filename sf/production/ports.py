@@ -272,3 +272,55 @@ class RunRepository(Protocol):
     ) -> None: ...
 
     def set_pr(self, issue_id: str, pr_number: int) -> None: ...
+
+
+# ---------------------------------------------------------------- T-20 자체 평가 세트
+
+
+@dataclass(frozen=True)
+class TestTally:
+    """테스트 실행 결과: 통과 수, 전체 수, 원본 출력."""
+
+    passed: int
+    total: int
+    output: str
+
+    @property
+    def ok(self) -> bool:
+        return self.total > 0 and self.passed == self.total
+
+
+class BenchSuite(Protocol):
+    """기준 명세 세트 (bench/suites/<세트>). 정답 테스트는 채점 때만 넣는다 (AC-12.2)."""
+
+    def packages(self) -> list[str]: ...
+
+    def prepare(self, package: str, workspace: Path) -> str:
+        """시작 코드·명세만 작업 폴더에 놓고 작업 설명을 돌려준다. 정답은 넣지 않는다."""
+        ...
+
+    def visible(self, workspace: Path) -> TestTally:
+        """작업 폴더에 보이는 테스트를 돈다 (재시도 판단용)."""
+        ...
+
+    def grade(self, package: str, workspace: Path, out_dir: Path) -> TestTally:
+        """작업 폴더 복사본에 정답 테스트를 넣어 채점한다."""
+        ...
+
+
+class MemoryProbe(Protocol):
+    """실행 중 최대 메모리(GB) 측정. 잴 수 없으면 None."""
+
+    def start(self) -> None: ...
+
+    def stop(self) -> float | None: ...
+
+
+class BenchRepository(Protocol):
+    """평가 실행 기록 (ERD run, kind=bench)."""
+
+    def transaction(self) -> AbstractContextManager[None]: ...
+
+    def start_bench_run(self, run_key: str, device: str, started_at: str) -> str: ...
+
+    def finish_run(self, run_id: str, ended_at: str, verdict: str) -> None: ...

@@ -13,8 +13,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
-from sf.adapters.agent import OpenCodeAgent
+from sf.adapters.agent import OpenCodeAgent, server_alive
 from sf.adapters.backend_gate import BackendGateTools
+from sf.adapters.bench import FolderSuite, VmStatProbe
 from sf.adapters.git import GitWorkspace
 from sf.adapters.github import GhCliGitHub, GhCliIssues, GhCliPullRequests
 from sf.adapters.model_server import GateReviewer, OpenAICompatibleServer, ServerReviewModel
@@ -22,6 +23,14 @@ from sf.adapters.store import SchemaVersionError, open_store
 from sf.adapters.tools import IssueGateTools
 from sf.cli.approve import ApproveOptions, render_approve, run_approve
 from sf.cli.approve_backend import render_approve_backend, run_approve_backend
+from sf.cli.bench import (
+    DEFAULT_MODEL,
+    DEFAULT_SUITE,
+    BenchOptions,
+    bench_url,
+    render_bench,
+    run_bench_command,
+)
 from sf.cli.check import render_check, run_check
 from sf.cli.draft import DraftOptions, run_draft
 from sf.cli.gate import GateOptions, render_gate, run_gate_backend
@@ -35,6 +44,7 @@ from sf.cli.run import RunAdapters, RunConfig, RunOptions, render_run, run_run, 
 from sf.cli.status import render_status, run_status
 from sf.cli.sync import run_sync
 from sf.gate.ports import BackendProject, Reviewer
+from sf.production.ports import BenchSuite, CodingAgent
 from sf.spec.domain import DOCUMENT_KINDS
 from sf.spec.ports import ReviewModel
 
@@ -43,6 +53,8 @@ DEFAULT_DB = Path(".sf") / "factory.sqlite3"
 RUNS_DIR = Path(".sf") / "runs"
 # 템플릿 원본은 공장 저장소의 templates/project/ (아키텍처 §7.1).
 TEMPLATE_ROOT = Path(__file__).resolve().parents[2] / "templates" / "project"
+# 자체 평가 세트 (T-20). 에이전트 작업 폴더에서 보이지 않는 공장 저장소의 bench/.
+BENCH_ROOT = Path(__file__).resolve().parents[2] / "bench"
 
 
 class UsageError(Exception):
@@ -143,6 +155,11 @@ def _parser() -> _Parser:
     run.add_argument("number", nargs="?", type=int, help="이슈 번호 (없으면 준비된 다음 이슈)")
     run.add_argument("--human", action="store_true", help="사람이 고친 커밋을 관문에 올린다")
     run.add_argument("--max-retry", type=int, default=3, help="재시도 상한 (기본 3, BR-10)")
+    bench = commands.add_parser("bench", parents=[common], help="자체 평가 세트")
+    bench.add_argument("--models", help="쉼표로 나눈 OpenCode 모델 이름 (provider/model)")
+    bench.add_argument("--prompts", metavar="폴더", help="프롬프트 템플릿 *.md 폴더")
+    bench.add_argument("--suite", default=DEFAULT_SUITE, help=f"세트 이름 (기본 {DEFAULT_SUITE})")
+    bench.add_argument("--max-retry", type=int, default=3, help="패키지당 시도 상한 (기본 3)")
     gate = commands.add_parser("gate", parents=[in_project], help="백엔드 마감 관문")
     gate.add_argument("target", choices=["backend"])
     gate.add_argument("--skip-review", action="store_true", help="검토 모델 의견 생략")
@@ -317,6 +334,40 @@ def _no_command(command: str) -> int:
     return EXIT_USAGE
 
 
+def make_bench_agent(model: str, workspace: Path) -> CodingAgent:
+    """평가용 에이전트 조립 지점 (T-20): 작업 폴더마다 OpenCode."""
+    return OpenCodeAgent(workspace, model, bench_url())
+
+
+def make_bench_suite(folder: Path) -> BenchSuite:
+    return FolderSuite(folder, TEMPLATE_ROOT / "opencode.json")
+
+
+def _bench(args: argparse.Namespace) -> int:
+    started = _now()
+    report = Report("bench", "factory", new_run_id(RUNS_DIR, started.astimezone().date()), started)
+    models = tuple(m.strip() for m in (args.models or DEFAULT_MODEL).split(",") if m.strip())
+    options = BenchOptions(
+        models, Path(args.prompts) if args.prompts else None, args.suite, args.max_retry,
+        BENCH_ROOT, bench_url(), lambda d: make_bench_suite(d),
+        lambda m, w: make_bench_agent(m, w), VmStatProbe, server_alive, _now,
+    )  # fmt: skip
+    db = _db_path()
+    db.parent.mkdir(parents=True, exist_ok=True)
+    conn = open_store(db)
+    try:
+        run_bench_command(report, conn, options)
+    finally:
+        conn.close()
+    ended = _now()
+    save_run(RUNS_DIR, report, ended)
+    if args.json:
+        print(json.dumps(envelope(report, ended), ensure_ascii=False))
+    else:
+        print(render_bench(report, args.verbose))
+    return report.exit_code
+
+
 def _new(args: argparse.Namespace) -> int:
     started = _now()
     report = Report("new", args.name, new_run_id(RUNS_DIR, started.astimezone().date()), started)
@@ -350,6 +401,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "approve": _approve,
         "run": _run,
         "gate": _gate,
+        "bench": _bench,
         "plan": _plan,
         "sync": _sync,
         "status": _status,

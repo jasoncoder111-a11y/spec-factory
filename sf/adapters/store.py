@@ -638,3 +638,35 @@ class SqliteGateRepository:
             (commit_sha,),
         ).fetchone()
         return None if row is None else (str(row[0]), str(row[1]))
+
+
+class SqliteBenchRepository:
+    """평가 실행 기록의 SQLite 구현 (T-20, ERD run kind=bench)."""
+
+    def __init__(self, conn: sqlite3.Connection, new_id: Callable[[], str] = _new_id) -> None:
+        self._conn = conn
+        self._new_id = new_id
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        self._conn.execute("COMMIT")
+
+    def start_bench_run(self, run_key: str, device: str, started_at: str) -> str:
+        run_id = self._new_id()
+        self._conn.execute(
+            "INSERT INTO run (id, created_at, run_key, kind, device, started_at) "
+            "VALUES (?, ?, ?, 'bench', ?, ?)",
+            (run_id, started_at, run_key, device, started_at),
+        )
+        return run_id
+
+    def finish_run(self, run_id: str, ended_at: str, verdict: str) -> None:
+        self._conn.execute(
+            "UPDATE run SET ended_at = ?, verdict = ? WHERE id = ?", (ended_at, verdict, run_id)
+        )
