@@ -18,6 +18,7 @@ from sf.adapters.backend_gate import BackendGateTools
 from sf.adapters.bench import FolderSuite, VmStatProbe
 from sf.adapters.git import GitWorkspace
 from sf.adapters.github import GhCliGitHub, GhCliIssues, GhCliPullRequests
+from sf.adapters.mock_server import PrismMock
 from sf.adapters.model_server import GateReviewer, OpenAICompatibleServer, ServerReviewModel
 from sf.adapters.store import SchemaVersionError, open_store
 from sf.adapters.tools import IssueGateTools
@@ -95,7 +96,7 @@ def make_review_model(config: ReviewModelConfig) -> ReviewModel:
 
 
 def make_run_adapters(project: Project, config: RunConfig) -> RunAdapters:
-    """sf run 어댑터 조립 지점 (T-14): OpenCode, git, 관문, gh PR, 문서 부분, 계획용 모델 서버."""
+    """sf run 어댑터 조립 지점 (T-14·T-25): OpenCode, git, 관문, gh PR, 문서, 모델 서버, 목 서버."""
     return RunAdapters(
         OpenCodeAgent(project.root, config.opencode_model, config.url),
         GitWorkspace(project.root),
@@ -103,6 +104,7 @@ def make_run_adapters(project: Project, config: RunConfig) -> RunAdapters:
         GhCliPullRequests(project.root),
         spec_excerpt(project),
         OpenAICompatibleServer(config.server, config.profile.name, config.url),
+        PrismMock(project.root),
     )
 
 

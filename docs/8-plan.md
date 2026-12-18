@@ -203,9 +203,9 @@ gantt
 - [ ] T-24 최종 승인 (sf approve final)
   관련: F-09, AC-09.4, BR-14, BR-16 · 의존: T-12, T-23 · 영역: be · 복잡도: 하
   - [ ] backend 승인과 E2E 통과가 없으면 거부하고, 승인 대상은 커밋 해시다
-- [ ] T-25 스웨거 목 서버와 통합 가이드
+- [x] T-25 스웨거 목 서버와 통합 가이드
   관련: F-13, AC-13.1~13.2 · 의존: T-19 · 영역: be · 복잡도: 하
-  - [ ] Prism 목 서버가 오프라인으로 뜨고, 가이드의 엔드포인트 목록이 `7-swagger.json`과 일치
+  - [x] Prism 목 서버가 오프라인으로 뜨고, 가이드의 엔드포인트 목록이 `7-swagger.json`과 일치
 - [ ] T-26 빌드 묶음과 라이선스 판정 (sf build-kit)
   관련: F-15, AC-15.6, NFR-08, BR-17, BR-18, BR-28, ERD `build_kit`·`sbom_component` · 의존: T-04, T-24 · 영역: pkg · 복잡도: 상
   - [ ] final 승인이 유효한 커밋에서만 묶음이 생기고, 소스·Windows wheel·해시 고정 requirements·Python 설치 파일·`build.ps1`·SHA256SUMS가 들어 있다

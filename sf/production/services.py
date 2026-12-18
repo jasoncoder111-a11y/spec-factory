@@ -62,6 +62,8 @@ from sf.production.ports import (
     IssueRepository,
     IssueTracker,
     MemoryProbe,
+    MockServer,
+    MockUnavailable,
     ModelProfile,
     ModelServer,
     ModelServerDown,
@@ -322,6 +324,7 @@ class RunPorts:
     pulls: PullRequests
     context: ContextSource
     model: ModelServer
+    mock: MockServer | None = None  # fe 이슈에서만 띄운다 (T-25)
 
 
 @dataclass(frozen=True)
@@ -362,6 +365,8 @@ class RunOutcome:
     pr_error: str | None = None
     retries: int = 0
     blocked_fe: int = 0
+    mock_url: str | None = None
+    mock_error: str | None = None
 
 
 @dataclass
@@ -376,6 +381,15 @@ class _IssueRun:
     outcome: RunOutcome
     plan: str = ""
     test_commit: str | None = None
+
+    @property
+    def mock_note(self) -> str:
+        """fe 이슈에 붙이는 목 서버·통합 가이드 안내 (F-13). 목 서버가 없으면 빈 문자열."""
+        url = self.outcome.mock_url
+        if url is None:
+            return ""
+        return (f"\n백엔드 API 목 서버: {url} (docs/7-swagger.json 예시 응답). "
+                f"화면 개발 규칙은 docs/frontend-integration.md 를 따른다.\n")  # fmt: skip
 
     @property
     def label(self) -> str:
@@ -484,6 +498,7 @@ def _test_prompt(run: _IssueRun, context: str) -> str:
         f"완료 조건마다 실패하는 테스트가 하나 이상 있어야 한다.\n"
         f"테스트 파일 docstring 에 {run.issue.task_key} 와 관련 ID 를 적어라 (추적성 검사 11).\n\n"
         f"완료 조건:\n{_conditions(run.task)}\n\n계획:\n{run.plan}\n\n관련 문서:\n{context}\n"
+        f"{run.mock_note}"
     )
 
 
@@ -493,7 +508,7 @@ def _implement_prompt(run: _IssueRun, context: str, failures: str) -> str:
         f"이슈 #{run.label} {run.issue.title} 를 구현하라. 이미 커밋된 테스트를 모두 통과시켜라.\n"
         f"테스트를 고치지 말고, 지우거나 건너뛰지도 마라 (BR-21).\n\n"
         f"완료 조건:\n{_conditions(run.task)}\n\n계획:\n{run.plan}\n\n"
-        f"관련 문서:\n{context}\n{retry}"
+        f"관련 문서:\n{context}\n{run.mock_note}{retry}"
     )
 
 
@@ -686,15 +701,31 @@ def run_issue(
     # 사람 필요에서 다시 돌리면 시도 횟수를 처음부터 센다 (도메인정의서 §4.1, BR-23)
     outcome.retries = 0 if issue.state == "needs_human" else issue.retry_count
     _set_state(run, "in_progress")
-    if request.human:
-        _human_attempt(run)
-    else:
-        _agent_loop(run)
+    mock = ports.mock if issue.area == "fe" and not request.human else None
+    _start_mock(run, mock)
+    try:
+        if request.human:
+            _human_attempt(run)
+        else:
+            _agent_loop(run)
+    finally:
+        if run.outcome.mock_url is not None and mock is not None:
+            mock.stop()
     if outcome.verdict == "needs_human":
         _set_state(run, "needs_human")
     with repo.transaction():
         repo.finish_run(run_id, clock().isoformat(), _run_verdict(outcome.verdict))
     return outcome
+
+
+def _start_mock(run: _IssueRun, mock: MockServer | None) -> None:
+    """fe 이슈면 스웨거 목 서버를 띄운다 (F-13). 못 띄우면 이유만 남기고 계속한다."""
+    if mock is None:
+        return
+    try:
+        run.outcome.mock_url = mock.start(run.issue_dir / "mock-server.log")
+    except MockUnavailable as exc:
+        run.outcome.mock_error = str(exc)
 
 
 def _run_verdict(verdict: RunVerdict) -> str:
