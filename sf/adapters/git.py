@@ -58,6 +58,15 @@ class GitWorkspace:
     def head(self) -> str:
         return self._git("rev-parse", "HEAD")
 
+    def find_commit(self, message: str) -> str | None:
+        found = self._run(
+            ["git", "log", "-1", "--format=%H", "--fixed-strings", f"--grep={message}"],
+            self._root,
+            None,
+        )
+        sha = found.stdout.strip()
+        return sha if found.returncode == 0 and sha else None
+
     def push(self, branch: str) -> None:
         result = self._run(["git", "push", "-q", "-u", "origin", branch], self._root, None)
         if result.returncode != 0:

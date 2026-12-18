@@ -12,6 +12,7 @@ import json
 import os
 import platform
 import sqlite3
+import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -21,7 +22,7 @@ from typing import Any
 from sf.adapters.store import SqliteRunRepository
 from sf.cli.check import DOCS_DIR, _read_docs
 from sf.cli.output import LABELS, Item, Report, header
-from sf.cli.project import RUNS_DIR, Project, usage_error
+from sf.cli.project import CONFIG_FILE, RUNS_DIR, Project, usage_error
 from sf.cli.review import DEFAULT_AUTHOR, DEFAULT_SERVER, _models_section
 from sf.production.domain import BackendNotApproved, IssueNotRunnable, parse_plan_tasks
 from sf.production.ports import (
@@ -60,6 +61,7 @@ class RunConfig:
     server: str
     url: str
     opencode_model: str
+    protect: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -117,7 +119,15 @@ def run_config(project: Project) -> RunConfig:
     )
     url = os.environ.get("SF_AUTHOR_URL") or models.get("author_url") or DEFAULT_AUTHOR_URL
     opencode = models.get("opencode_model") or f"llamacpp/{name}"
-    return RunConfig(profile, str(models.get("author_server", DEFAULT_SERVER)), str(url), opencode)
+    server = str(models.get("author_server", DEFAULT_SERVER))
+    return RunConfig(profile, server, str(url), opencode, _protected(project))
+
+
+def _protected(project: Project) -> tuple[str, ...]:
+    """sf.toml [protect] files: 테스트 보호와 같이 지키는 파일 (BR-21, 아키텍처 §3.3)."""
+    data = tomllib.loads((project.root / CONFIG_FILE).read_text(encoding="utf-8"))
+    files = data.get("protect", {}).get("files", [])
+    return tuple(str(f) for f in files) if isinstance(files, list) else ()
 
 
 def _issue_line(issue: RunIssue) -> str:

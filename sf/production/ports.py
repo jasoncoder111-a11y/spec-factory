@@ -128,6 +128,10 @@ class Workspace(Protocol):
 
     def head(self) -> str: ...
 
+    def find_commit(self, message: str) -> str | None:
+        """지금 브랜치에서 제목이 message 인 가장 최근 커밋 (테스트 보호 기준, T-15)."""
+        ...
+
     def push(self, branch: str) -> None: ...
 
 
@@ -156,10 +160,18 @@ class GateOutcome:
         return tuple(c for c in self.checks if c.verdict == "fail")
 
 
+@dataclass(frozen=True)
+class GateRequest:
+    """관문 한 번의 입력. base 는 테스트 보호의 기준 커밋(테스트 작성 커밋), related 는 관련 ID."""
+
+    base: str | None
+    related: tuple[str, ...]
+
+
 class IssueGate(Protocol):
     """이슈 관문 (PRD §7.2 검사 1~15, T-15). 원본 출력은 out_dir 에 남긴다."""
 
-    def check(self, out_dir: Path) -> GateOutcome: ...
+    def check(self, out_dir: Path, request: GateRequest) -> GateOutcome: ...
 
 
 class PullRequests(Protocol):

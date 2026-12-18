@@ -18,7 +18,7 @@ from sf.adapters.git import GitWorkspace
 from sf.adapters.github import GhCliGitHub, GhCliIssues, GhCliPullRequests
 from sf.adapters.model_server import OpenAICompatibleServer, ServerReviewModel
 from sf.adapters.store import SchemaVersionError, open_store
-from sf.adapters.tools import PytestGate
+from sf.adapters.tools import IssueGateTools
 from sf.cli.approve import ApproveOptions, render_approve, run_approve
 from sf.cli.check import render_check, run_check
 from sf.cli.draft import DraftOptions, run_draft
@@ -83,7 +83,7 @@ def make_run_adapters(project: Project, config: RunConfig) -> RunAdapters:
     return RunAdapters(
         OpenCodeAgent(project.root, config.opencode_model, config.url),
         GitWorkspace(project.root),
-        PytestGate(project.root),
+        IssueGateTools(project.root, config.protect),
         GhCliPullRequests(project.root),
         spec_excerpt(project),
         OpenAICompatibleServer(config.server, config.profile.name, config.url),
