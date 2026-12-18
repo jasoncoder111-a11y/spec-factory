@@ -3,6 +3,7 @@
 T-08: 명세 반입이 쓰는 저장소 경계 (ERD spec_package·spec_document·spec_item·trace_link).
 T-07: 프로젝트 생성이 쓰는 파일·git·GitHub 경계 (F-01, AC-01.3, AC-01.4).
 T-33: 영향 범위 조회가 쓰는 항목·추적 링크 읽기 (F-18, AC-18.1).
+T-09: 명세 점검이 쓰는 문서 상태 읽기와 점검 기록 (F-04, ERD spec_check).
 """
 
 from __future__ import annotations
@@ -56,6 +57,18 @@ class LinkRecord:
 
 
 @dataclass(frozen=True)
+class CheckRecord:
+    """spec_check 한 행 (id 는 저장소가 붙인다)."""
+
+    created_at: str
+    package_id: str
+    package_hash: str
+    verdict: str
+    violation_count: int
+    report_path: str
+
+
+@dataclass(frozen=True)
 class ItemSummary:
     """spec_item 의 ID·종류·제목."""
 
@@ -86,6 +99,10 @@ class SpecRepository(Protocol):
     def find_document_hash(self, package_id: str, kind: str, version: str) -> str | None: ...
 
     def latest_document_id(self, package_id: str, kind: str) -> str | None: ...
+
+    def document_status(self, package_id: str, kind: str, version: str) -> str | None: ...
+
+    def add_check(self, record: CheckRecord) -> None: ...
 
     def add_document(self, record: DocumentRecord) -> None: ...
 

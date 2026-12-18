@@ -14,6 +14,7 @@ from typing import NoReturn
 
 from sf.adapters.github import GhCliGitHub, GhCliIssues
 from sf.adapters.store import SchemaVersionError, open_store
+from sf.cli.check import render_check, run_check
 from sf.cli.impact import render_impact, run_impact
 from sf.cli.new import NewEnv, run_new
 from sf.cli.output import Report, envelope, new_run_id, render_text, save_run
@@ -21,6 +22,7 @@ from sf.cli.plan import run_plan, run_plan_from_impact
 from sf.cli.project import CommandEnv, Project, run_project_command
 from sf.cli.status import render_status, run_status
 from sf.cli.sync import run_sync
+from sf.spec.domain import DOCUMENT_KINDS
 
 EXIT_USAGE = 3
 DEFAULT_DB = Path(".sf") / "factory.sqlite3"
@@ -72,6 +74,8 @@ def _parser() -> _Parser:
     new.add_argument("name")
     new.add_argument("--dir", default=".", help="프로젝트를 만들 상위 폴더")
     new.add_argument("--no-github", action="store_true", help="로컬 저장소만 만든다")
+    check = commands.add_parser("check", parents=[in_project], help="명세 ID·참조 점검")
+    check.add_argument("--doc", choices=list(DOCUMENT_KINDS.values()), help="이 문서의 위반만 보기")
     plan = commands.add_parser("plan", parents=[in_project], help="실행계획 → GitHub 이슈")
     scope = plan.add_mutually_exclusive_group()
     scope.add_argument("--dry-run", action="store_true", help="만들 이슈만 보기")
@@ -107,6 +111,16 @@ def _plan(args: argparse.Namespace) -> int:
             run_plan(report, project, conn, tracker, args.dry_run)
 
     return run_project_command("plan", args.project, _env(args), body)
+
+
+def _check(args: argparse.Namespace) -> int:
+    return run_project_command(
+        "check",
+        args.project,
+        _env(args),
+        lambda report, project, conn: run_check(report, project, conn, args.doc, _now),
+        render_check,
+    )
 
 
 def _impact(args: argparse.Namespace) -> int:
@@ -176,6 +190,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_USAGE
     commands = {
         "new": _new,
+        "check": _check,
         "plan": _plan,
         "sync": _sync,
         "status": _status,

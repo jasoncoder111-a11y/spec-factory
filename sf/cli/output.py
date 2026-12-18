@@ -18,11 +18,17 @@ MAX_FAILURES = 5
 
 @dataclass(frozen=True)
 class Item:
-    """판정 줄 하나. detail 은 화면에서 들여 쓴 아래 줄로만 보인다."""
+    """판정 줄 하나. detail 은 화면에서 들여 쓴 아래 줄로만 보인다.
+
+    location 은 (파일, 줄 번호 또는 JSON 포인터), rule 은 규칙·검사 ID, ref 는 관련 ID (§6).
+    """
 
     verdict: Verdict
     message: str
     detail: tuple[str, ...] = ()
+    location: tuple[str, int | str | None] | None = None
+    rule: str | None = None
+    ref: str | None = None
 
 
 @dataclass
@@ -55,6 +61,24 @@ def _iso(moment: datetime) -> str:
     return moment.isoformat().replace("+00:00", "Z")
 
 
+def _location(file: str, line: int | str | None) -> dict[str, Any]:
+    """§6 location. JSON 포인터는 파일 뒤에 `#` 으로 붙인다 (line 은 정수만)."""
+    if isinstance(line, int):
+        return {"file": file, "line": line}
+    return {"file": f"{file}#{line}" if line else file}
+
+
+def _item(item: Item) -> dict[str, Any]:
+    body: dict[str, Any] = {"verdict": item.verdict, "message": item.message}
+    if item.location is not None:
+        body["location"] = _location(*item.location)
+    if item.rule is not None:
+        body["rule"] = item.rule
+    if item.ref is not None:
+        body["ref"] = item.ref
+    return body
+
+
 def envelope(report: Report, ended_at: datetime) -> dict[str, Any]:
     """7-cli-schema.json 의 sf.v1 봉투."""
     return {
@@ -65,7 +89,7 @@ def envelope(report: Report, ended_at: datetime) -> dict[str, Any]:
         "verdict": verdict_of(report),
         "exit_code": report.exit_code,
         "summary": _summary(report),
-        "items": [{"verdict": i.verdict, "message": i.message} for i in report.items],
+        "items": [_item(i) for i in report.items],
         "next": report.next,
         "data": report.data,
         "started_at": _iso(report.started_at),
@@ -73,9 +97,19 @@ def envelope(report: Report, ended_at: datetime) -> dict[str, Any]:
     }
 
 
+def header(report: Report) -> str:
+    """화면 첫 줄: 명령·프로젝트·실행 ID."""
+    return f"sf {report.command} · {report.project} · {report.run_id}"
+
+
+def omitted(count: int) -> str:
+    """생략한 실패 수 줄 (--verbose 면 전부 보인다)."""
+    return f"{DETAIL_INDENT}실패 {count}건 더 (--verbose)"
+
+
 def render_text(report: Report, verbose: bool = False) -> str:
     """첫 줄 명령·프로젝트·실행 ID, 판정 줄, 마지막 줄 다음:. 실패는 기본 첫 5개만."""
-    lines = [f"sf {report.command} · {report.project} · {report.run_id}", ""]
+    lines = [header(report), ""]
     failures = 0
     for item in report.items:
         if item.verdict == "fail":
@@ -85,7 +119,7 @@ def render_text(report: Report, verbose: bool = False) -> str:
         lines.append(f"{LABELS[item.verdict]} {item.message}")
         lines.extend(DETAIL_INDENT + d for d in item.detail)
     if failures > MAX_FAILURES and not verbose:
-        lines.append(f"{DETAIL_INDENT}실패 {failures - MAX_FAILURES}건 더 (--verbose)")
+        lines.append(omitted(failures - MAX_FAILURES))
     lines.extend(["", f"다음: {report.next or '없음'}"])
     return "\n".join(lines)
 

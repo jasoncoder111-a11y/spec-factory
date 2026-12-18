@@ -3,6 +3,7 @@
 T-08: 명세 패키지 반입 (F-04, BR-22, ERD spec_package·spec_document·spec_item·trace_link).
 T-07: 프로젝트 생성 sf new (F-01, AC-01.1~01.4, WF-F01).
 T-33: 영향 범위 조회 sf impact (F-18, AC-18.1·18.2, WF-F10).
+T-09: 명세 점검 sf check (F-04, AC-04.1~04.3, BR-05, ERD spec_check).
 """
 
 from __future__ import annotations
@@ -14,17 +15,23 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from sf.spec.domain import (
+    DOCUMENT_KINDS,
+    CheckReport,
+    DocumentsNotApproved,
     GitHubLink,
     ParsedDocument,
     ProjectFolderNotEmpty,
     ProjectNameTaken,
     SpecVersionConflict,
     UnknownSpecItem,
+    check_package,
     document_kind,
     downstream,
+    package_hash,
     parse_document,
 )
 from sf.spec.ports import (
+    CheckRecord,
     DocumentRecord,
     GitHubRepos,
     GitHubUnavailable,
@@ -83,6 +90,15 @@ class Impact:
     code: list[str]
     tests: list[str]
     tasks: list[str]
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    """명세 점검 결과와 기록한 패키지 해시·문서 수."""
+
+    report: CheckReport
+    package_hash: str
+    documents: int
 
 
 def _utc_now() -> datetime:
@@ -276,3 +292,55 @@ def _locations(refs: Sequence[TraceRef], scope: set[str], link_kind: str) -> lis
         if r.to_ref is not None and r.from_key in scope and r.link_kind == link_kind
     }
     return sorted(found)
+
+
+def check_spec(
+    repo: SpecRepository,
+    package_name: str,
+    files: Mapping[str, str],
+    report_path: str = "",
+    clock: Callable[[], datetime] = _utc_now,
+) -> CheckResult:
+    """승인된 문서 8종을 규칙 R-01~R-09 로 점검하고 spec_check 에 한 행을 남긴다.
+
+    문서가 없거나, 공장 DB 의 그 버전과 내용이 같지 않거나(새 버전), 승인되지 않았으면
+    아무것도 쓰지 않고 DocumentsNotApproved 를 낸다. 같은 버전인데 내용이 다르면
+    SpecVersionConflict (BR-22). report_path 는 전체 결과 파일 위치다.
+    """
+    docs = {f: files[f] for f in sorted(files) if document_kind(f)}
+    parsed = [(f, parse_document(f, docs[f])) for f in docs]
+    with repo.transaction():
+        package_id = _approved_package(repo, package_name, parsed)
+        report = check_package(docs)
+        digest = package_hash(docs)
+        verdict = "fail" if report.violations else "pass"
+        repo.add_check(
+            CheckRecord(
+                clock().isoformat(),
+                package_id,
+                digest,
+                verdict,
+                len(report.violations),
+                report_path,
+            )
+        )
+    return CheckResult(report, digest, len(docs))
+
+
+def _approved_package(repo: SpecRepository, package_name: str, parsed: Parsed) -> str:
+    """문서 8종이 모두 그 버전 그대로 승인된 패키지의 id. 아니면 빠진 종류로 거부."""
+    package_id = repo.find_package_id(package_name)
+    if package_id is None:
+        raise DocumentsNotApproved(list(DOCUMENT_KINDS.values()))
+    approved: set[str] = set()
+    for _, doc in parsed:
+        stored = repo.find_document_hash(package_id, doc.kind, doc.version)
+        if stored is not None and stored != doc.content_hash:
+            raise SpecVersionConflict(doc.kind, doc.version)
+        status = repo.document_status(package_id, doc.kind, doc.version)
+        if stored is not None and status == "approved":
+            approved.add(doc.kind)
+    missing = [kind for kind in DOCUMENT_KINDS.values() if kind not in approved]
+    if missing:
+        raise DocumentsNotApproved(missing)
+    return package_id
