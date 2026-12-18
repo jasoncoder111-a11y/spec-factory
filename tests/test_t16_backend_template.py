@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from sf.adapters.project_files import TemplateProjectFiles
+from sf.adapters.project_files import SKIPPED_DIRS, TemplateProjectFiles
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE_ROOT = ROOT / "templates" / "project"
@@ -130,7 +130,12 @@ def backend(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _text_files(base: Path) -> list[Path]:
-    return [p for p in sorted(base.rglob("*")) if p.is_file()]
+    """템플릿 파일 (공장에서 도구를 돌려 생긴 캐시는 뺀다, 복사기와 같은 규칙)."""
+    return [
+        p
+        for p in sorted(base.rglob("*"))
+        if p.is_file() and not SKIPPED_DIRS & set(p.relative_to(base).parts)
+    ]
 
 
 # ---------------------------------------------------------------- 구조

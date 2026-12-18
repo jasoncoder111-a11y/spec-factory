@@ -1,0 +1,42 @@
+# {{project}} 백엔드 개발 도구 설정 (T-15). 이슈 관문(PRD §7.2)이 이 설정으로 돈다.
+# 커버리지 설정을 바꾸면 테스트 보호(검사 13)에 걸린다 (BR-21).
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings.dev"
+python_files = ["test_*.py"]
+addopts = "-ra"
+
+# apps/core 는 공장이 제공하고 공장 시험(T-16·T-17)이 검증하는 공통 뼈대라 재지 않는다.
+# 커버리지 80%(검사 2)는 업무 앱 코드에 적용한다.
+[tool.coverage.run]
+source = ["apps"]
+branch = true
+omit = ["*/migrations/*", "*/tests/*", "apps/core/*"]
+
+[tool.coverage.report]
+show_missing = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+extend-exclude = ["apps/*/migrations"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "C901", "PLR0913", "PLR0915"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-statements = 50
+
+[tool.mypy]
+python_version = "3.14"
+plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
+warn_unused_ignores = true
+check_untyped_defs = true
+exclude = ["apps/.*/migrations/"]
+
+[tool.django-stubs]
+django_settings_module = "config.settings.dev"

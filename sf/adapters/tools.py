@@ -104,8 +104,8 @@ class _Tools:
     """대상 프로젝트에서 명령을 부르는 도우미: 도구 찾기, 실행, 버전, git."""
 
     def __init__(self, root: Path, runner: FolderRunner) -> None:
-        self.root = root
-        self.backend = root / "backend" if (root / "backend").is_dir() else root
+        self.root = root.resolve()
+        self.backend = self.root / "backend" if (self.root / "backend").is_dir() else self.root
         self._run = runner
         self._versions: dict[str, str] = {}
 
