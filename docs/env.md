@@ -1,0 +1,105 @@
+# 맥북 개발 환경 (T-01)
+
+| 항목 | 내용 |
+| --- | --- |
+| 역할 | 공장을 만드는 맥북의 도구 버전, 로컬 모델 구동 방법과 측정값 |
+| 관련 | 실행계획 T-01, 기획서 §6, PRD §9 |
+| 측정일 | 2026-12-18 |
+
+## 1. 하드웨어
+
+| 항목 | 값 |
+| --- | --- |
+| 기기 | MacBook Pro, Apple M2 |
+| 통합 메모리 | 24GB (Metal 권장 작업 메모리 `recommendedMaxWorkingSetSize` 19,070MB) |
+| macOS | 26.5.1 (25F80) |
+| 디스크 | 460GB, 모델 두 개를 받은 뒤 여유 약 10GB |
+
+## 2. 도구 버전
+
+| 도구 | 버전 | 설치 경로·방법 |
+| --- | --- | --- |
+| Python | 3.15.3 | Homebrew `python@3.15` (`python3.15`) |
+| gh CLI | 2.83.2 (2025-12-10) | Homebrew |
+| OpenCode | 1.1.8 | `~/.opencode/bin/opencode` |
+| llama.cpp | b8680 (15f786e65), AppleClang 21 빌드 | Homebrew `llama-server` |
+| Ollama | 0.40.17 | 설치되어 있으나 이 작업에서는 쓰지 않음 |
+| uv | 0.13.12 | Homebrew |
+| git | 2.50.1 (Apple Git-155) | macOS 기본 |
+
+모델 구동은 llama.cpp `llama-server`로 한다. OpenAI 호환 API(`/v1/chat/completions`)를 localhost에 연다.
+
+## 3. 모델 파일
+
+`~/models/`에 둔다.
+
+| 역할 | 파일 | 출처 | 크기 |
+| --- | --- | --- | --- |
+| 주 모델 | `Qwen3.6-35B-A3B-UD-IQ3_S.gguf` | `unsloth/Qwen3.6-35B-A3B-GGUF` | 13,676,723,168 바이트 (13.7GB) |
+| 리뷰 모델 | `gpt-oss-20b-MXFP4.gguf` | `ggml-org/gpt-oss-20b-GGUF` | 12,109,566,624 바이트 (12.1GB) |
+
+받은 파일 크기는 Hugging Face의 `x-linked-size`와 일치함을 확인했다.
+
+## 4. 구동 명령
+
+```bash
+# 주 모델 (포트 8081)
+llama-server -m ~/models/Qwen3.6-35B-A3B-UD-IQ3_S.gguf -ngl 99 -c 16384 --host 127.0.0.1 --port 8081 --jinja
+
+# 리뷰 모델 (포트 8082)
+llama-server -m ~/models/gpt-oss-20b-MXFP4.gguf -ngl 99 -c 16384 --host 127.0.0.1 --port 8082 --jinja
+```
+
+응답 확인:
+
+```bash
+curl -s http://127.0.0.1:8081/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"Say OK."}],"max_tokens":64}'
+```
+
+`-ngl 99`는 모든 층을 GPU(Metal)에 올린다. 문맥 길이는 측정 기준으로 16,384 토큰을 썼다.
+
+## 5. 측정값 (모델 하나씩 단독 구동)
+
+같은 질문(한국어 코드 작성 요청)을 두 번 보내고 두 번째 응답의 수치를 적었다. 생성 토큰은 800개 상한까지 냈다.
+
+| 항목 | 주 모델 Qwen3.6-35B-A3B UD-IQ3_S | 리뷰 모델 gpt-oss-20b MXFP4 |
+| --- | --- | --- |
+| localhost 응답 | 확인 (포트 8081) | 확인 (포트 8082) |
+| 적재 시간 (파일 캐시 있음) | 4초 | 17초 |
+| 생성 속도 | 19.4 tok/s | 28.0 tok/s |
+| 프롬프트 처리 속도 | 82.6 tok/s | 159.8 tok/s |
+| GPU 모델 버퍼 | 13,033MiB | 11,536MiB |
+| GPU KV 캐시 (16K) | 320MiB | 408MiB |
+| GPU 계산 버퍼 | 489MiB | 398MiB |
+| 프로세스 최대 footprint | 792MB | 600MB |
+| 시스템 wired 메모리 최대 | 16,779MB (구동 전 2,491MB) | 15,011MB (구동 전 2,417MB) |
+| **최대 메모리 (wired 증가분 + 프로세스)** | **약 15.1GB** | **약 13.2GB** |
+
+- 시스템 wired 메모리는 0.5초마다 `vm_stat`으로 재서 최댓값을 적었다. GPU 버퍼는 llama.cpp 시작 로그 값이다.
+- Qwen3.6은 기본으로 생각(thinking) 과정을 `reasoning_content`에 먼저 쓴다. 출력 상한이 작으면 `content`가 비어 돌아올 수 있으니 상한을 넉넉히 준다.
+
+## 6. 동시 적재 시험: 불가
+
+두 모델을 동시에 올린 시험(2026-12-18) 결과다.
+
+- 두 서버 모두 적재와 짧은 응답("Say OK.")까지는 됐다. GPU 버퍼 합계 약 26GB가 24GB 메모리를 넘어 스왑이 8GB 중 7.9GB까지 찼다.
+- 실제 길이의 요청을 보내자 두 서버 모두 HTTP 500으로 실패했다. 로그: `Insufficient Memory (kIOGPUCommandBufferCallbackErrorOutOfMemory)`, `Compute error`. 이후 Metal 백엔드가 오류 상태로 남아 서버를 다시 띄워야 했다.
+
+따라서 이 맥북에서는 **두 모델을 교대로 실행한다.**
+
+## 7. 교대 실행 절차
+
+한 번에 모델 하나만 띄운다. 생성 단계는 주 모델, 리뷰 단계는 리뷰 모델로 바꾼다.
+
+1. 떠 있는 서버를 멈춘다: `pkill -INT -x llama-server`
+2. 프로세스가 사라졌는지 확인한다: `pgrep -x llama-server` 가 아무것도 출력하지 않아야 한다.
+3. 필요한 모델을 §4 명령으로 띄운다. 로그에 `server is listening`이 나오면 준비된 것이다.
+4. `curl http://127.0.0.1:<포트>/health` 가 `{"status":"ok"}`인지 확인하고 요청을 보낸다.
+
+모델 전환 비용은 파일이 디스크 캐시에 있을 때 주 모델 약 4초, 리뷰 모델 약 17초다. 포트를 모델마다 고정(주 8081, 리뷰 8082)해 두면 어느 모델이 떠 있는지 포트로 구분할 수 있다.
+
+## 8. 작업 중 주의
+
+- 맥북이 잠자기에 들어가면 다운로드와 원격 작업이 끊긴다(2026-12-18 13:25~13:38 잠자기로 다운로드가 끊김). 긴 작업 중에는 `caffeinate -dims` 를 켜 둔다.
+- 모델 구동 중에는 다른 큰 앱을 줄인다. 단독 구동만으로도 wired 메모리가 15~17GB에 이른다.
