@@ -2,6 +2,7 @@
 
 T-08: 명세 패키지 반입 (F-04, BR-22, ERD spec_package·spec_document·spec_item·trace_link).
 T-07: 프로젝트 생성 sf new (F-01, AC-01.1~01.4, WF-F01).
+T-33: 영향 범위 조회 sf impact (F-18, AC-18.1·18.2, WF-F10).
 """
 
 from __future__ import annotations
@@ -18,7 +19,9 @@ from sf.spec.domain import (
     ProjectFolderNotEmpty,
     ProjectNameTaken,
     SpecVersionConflict,
+    UnknownSpecItem,
     document_kind,
+    downstream,
     parse_document,
 )
 from sf.spec.ports import (
@@ -29,6 +32,7 @@ from sf.spec.ports import (
     LinkRecord,
     ProjectFiles,
     SpecRepository,
+    TraceRef,
     VersionControl,
 )
 
@@ -67,6 +71,18 @@ class ProjectResult:
     documents: int
     github: GitHubLink
     github_url: str | None
+
+
+@dataclass(frozen=True)
+class Impact:
+    """영향 범위: 시작 항목, 닿는 항목 (ID, 종류), 코드·테스트 위치, 다시 할 작업 후보(T)."""
+
+    item_key: str
+    title: str
+    items: list[tuple[str, str]]
+    code: list[str]
+    tests: list[str]
+    tasks: list[str]
 
 
 def _utc_now() -> datetime:
@@ -222,3 +238,41 @@ def _link_github(
         return "linked", github.create_private(name, target)
     except GitHubUnavailable:
         return "unavailable", None
+
+
+def impact_of(
+    repo: SpecRepository, package: str, item_key: str, depth: int | None = None
+) -> Impact:
+    """item_key 를 참조하는 항목을 추적 링크로 따라가 영향 범위를 모은다. 아무것도 쓰지 않는다.
+
+    코드(implements)·테스트(tests) 위치는 시작 항목과 닿는 항목에서 나가는 것만 (AC-18.1).
+    없는 ID 는 UnknownSpecItem.
+    """
+    package_id = repo.find_package_id(package)
+    items = {i.key: i for i in repo.item_summaries(package_id)} if package_id else {}
+    if package_id is None or item_key not in items:
+        raise UnknownSpecItem(item_key)
+    refs = repo.trace_refs(package_id)
+    referrers: dict[str, list[str]] = {}
+    for ref in refs:
+        if ref.to_key is not None:
+            referrers.setdefault(ref.to_key, []).append(ref.from_key)
+    affected = downstream(item_key, referrers, depth)
+    scope = {item_key, *affected}
+    return Impact(
+        item_key,
+        items[item_key].title,
+        [(key, items[key].kind) for key in affected],
+        _locations(refs, scope, "implements"),
+        _locations(refs, scope, "tests"),
+        [key for key in affected if items[key].kind == "T"],
+    )
+
+
+def _locations(refs: Sequence[TraceRef], scope: set[str], link_kind: str) -> list[str]:
+    found = {
+        r.to_ref
+        for r in refs
+        if r.to_ref is not None and r.from_key in scope and r.link_kind == link_kind
+    }
+    return sorted(found)

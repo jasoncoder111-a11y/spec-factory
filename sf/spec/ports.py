@@ -2,6 +2,7 @@
 
 T-08: 명세 반입이 쓰는 저장소 경계 (ERD spec_package·spec_document·spec_item·trace_link).
 T-07: 프로젝트 생성이 쓰는 파일·git·GitHub 경계 (F-01, AC-01.3, AC-01.4).
+T-33: 영향 범위 조회가 쓰는 항목·추적 링크 읽기 (F-18, AC-18.1).
 """
 
 from __future__ import annotations
@@ -54,6 +55,25 @@ class LinkRecord:
     source: str
 
 
+@dataclass(frozen=True)
+class ItemSummary:
+    """spec_item 의 ID·종류·제목."""
+
+    key: str
+    kind: str
+    title: str
+
+
+@dataclass(frozen=True)
+class TraceRef:
+    """trace_link 한 행을 ID 로 푼 것. to_key 와 to_ref 중 하나만 있다."""
+
+    from_key: str
+    to_key: str | None
+    to_ref: str | None
+    link_kind: str
+
+
 class SpecRepository(Protocol):
     """명세 저장소. 어댑터가 트랜잭션 경계를 제공한다."""
 
@@ -75,6 +95,12 @@ class SpecRepository(Protocol):
 
     def replace_links(self, from_item_ids: Sequence[str], links: Sequence[LinkRecord]) -> int:
         """주어진 항목에서 나가는 문서·x_req 링크를 links 로 맞추고 새로 넣은 수를 돌려준다."""
+        ...
+
+    def item_summaries(self, package_id: str) -> list[ItemSummary]: ...
+
+    def trace_refs(self, package_id: str) -> list[TraceRef]:
+        """패키지 항목에서 나가는 모든 추적 링크 (항목 간·코드·테스트)."""
         ...
 
 

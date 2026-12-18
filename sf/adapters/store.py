@@ -15,7 +15,7 @@ from pathlib import Path
 
 from sf.production.domain import PlanTask
 from sf.production.ports import IssueRecord
-from sf.spec.ports import DocumentRecord, ItemRecord, LinkRecord
+from sf.spec.ports import DocumentRecord, ItemRecord, ItemSummary, LinkRecord, TraceRef
 
 SCHEMA_VERSION = 1
 
@@ -169,6 +169,22 @@ class SqliteSpecRepository:
             inserted += cur.rowcount
         return inserted
 
+    def item_summaries(self, package_id: str) -> list[ItemSummary]:
+        rows = self._conn.execute(
+            "SELECT item_key, kind, title FROM spec_item WHERE package_id = ?", (package_id,)
+        )
+        return [ItemSummary(str(key), str(kind), str(title)) for key, kind, title in rows]
+
+    def trace_refs(self, package_id: str) -> list[TraceRef]:
+        rows = self._conn.execute(
+            "SELECT f.item_key, t.item_key, l.to_ref, l.link_kind FROM trace_link l "
+            "JOIN spec_item f ON f.id = l.from_item_id "
+            "LEFT JOIN spec_item t ON t.id = l.to_item_id "
+            "WHERE f.package_id = ? ORDER BY l.rowid",
+            (package_id,),
+        )
+        return [TraceRef(*row) for row in rows]
+
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
@@ -242,6 +258,12 @@ class SqliteIssueRepository:
 
     def set_github_number(self, issue_id: str, number: int) -> None:
         self._conn.execute("UPDATE issue SET github_number = ? WHERE id = ?", (number, issue_id))
+
+    def reopen_issue(self, issue_id: str, state: str) -> None:
+        """다시 할 작업: GitHub 번호를 비우고 상태를 state 로 되돌린다 (AC-18.3)."""
+        self._conn.execute(
+            "UPDATE issue SET github_number = NULL, state = ? WHERE id = ?", (state, issue_id)
+        )
 
     def set_synced_at(self, issue_id: str, synced_at: datetime) -> None:
         self._conn.execute(

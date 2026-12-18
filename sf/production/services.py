@@ -2,6 +2,7 @@
 
 T-13: 실행계획 → 이슈(sf plan), GitHub 맞추기(sf sync), 진행 현황(sf status).
 관련: F-05, AC-05.1~05.5, BR-05, F-14.
+T-33: 영향 범위 후보만 이슈로 (sf plan --from-impact, F-18, AC-18.2·18.3).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from datetime import datetime
 
 from sf.production.domain import (
     ISSUE_STATES,
+    REWORK_STATE,
     PlanNotApproved,
     PlanTask,
     ensure_can_plan,
@@ -72,6 +74,32 @@ def _record_dependencies(repo: IssueRepository, package_id: str, tasks: Sequence
                 repo.add_dependency(ids[task.key], ids[key])
 
 
+def _ready_package(repo: IssueRepository, package: str) -> str:
+    """실행계획 승인과 최신 명세 점검 통과를 확인하고 패키지 id 를 돌려준다 (BR-05)."""
+    package_id = repo.package_id(package)
+    if package_id is None:
+        raise PlanNotApproved(None)
+    plan_status = repo.document_statuses(package_id).get("plan")
+    ensure_can_plan(plan_status, repo.latest_check_verdict(package_id))
+    return package_id
+
+
+def _publish_all(
+    repo: IssueRepository, tracker: IssueTracker | None, rows: Sequence[tuple[str, PlanTask]]
+) -> int:
+    """행마다 GitHub 이슈를 만들고 번호를 적는다. 연결이 끊기면 나머지는 번호 없이 둔다."""
+    created = 0
+    for issue_id, task in rows:
+        if tracker is None:
+            break
+        try:
+            repo.set_github_number(issue_id, _publish(tracker, task))
+        except TrackerUnavailable:
+            break
+        created += 1
+    return created
+
+
 def plan_issues(
     repo: IssueRepository,
     tracker: IssueTracker | None,
@@ -83,30 +111,48 @@ def plan_issues(
 
     tracker 가 없거나 연결이 끊기면 GitHub 번호 없는 행만 만든다(AC-05.4).
     """
-    package_id = repo.package_id(package)
-    if package_id is None:
-        raise PlanNotApproved(None)
-    plan_status = repo.document_statuses(package_id).get("plan")
-    ensure_can_plan(plan_status, repo.latest_check_verdict(package_id))
+    package_id = _ready_package(repo, package)
     tasks = parse_plan_tasks(plan_text)
     new = _new_tasks(repo, package_id, tasks)
     planned = tuple(f"{task.key} {task.title}" for task in new)
     skipped = len(tasks) - len(new)
     if dry_run:
         return PlanResult(len(new), skipped, 0, planned)
-    created = 0
-    for task in new:
-        issue_id = repo.add_issue(package_id, task, initial_state(task))
-        if tracker is None:
-            continue
-        try:
-            repo.set_github_number(issue_id, _publish(tracker, task))
-        except TrackerUnavailable:
-            tracker = None
-            continue
-        created += 1
+    rows = [(repo.add_issue(package_id, task, initial_state(task)), task) for task in new]
+    created = _publish_all(repo, tracker, rows)
     _record_dependencies(repo, package_id, tasks)
     return PlanResult(created, skipped, len(new) - created, planned)
+
+
+def plan_from_impact(
+    repo: IssueRepository,
+    tracker: IssueTracker | None,
+    package: str,
+    plan_text: str,
+    task_keys: Sequence[str],
+) -> PlanResult:
+    """영향 범위 후보 작업만 다시 이슈로 만든다. 후보가 아닌 이슈는 건드리지 않는다 (AC-18.2).
+
+    issue 행이 있으면 번호를 비우고 대기로 되돌린 뒤 새 이슈 번호를, 없으면 새 행을 만든다.
+    tracker 가 없거나 연결이 끊기면 번호 없는 행으로 남긴다 (AC-18.3). 조건은 plan_issues 와 같다.
+    """
+    package_id = _ready_package(repo, package)
+    tasks = parse_plan_tasks(plan_text)
+    wanted = set(task_keys)
+    targets = [task for task in tasks if task.key in wanted]
+    existing = {record.task_key: record.id for record in repo.issues(package_id)}
+    rows: list[tuple[str, PlanTask]] = []
+    for task in targets:
+        issue_id = existing.get(task.key)
+        if issue_id is None:
+            issue_id = repo.add_issue(package_id, task, REWORK_STATE)
+        else:
+            repo.reopen_issue(issue_id, REWORK_STATE)
+        rows.append((issue_id, task))
+    created = _publish_all(repo, tracker, rows)
+    _record_dependencies(repo, package_id, targets)
+    planned = tuple(f"{task.key} {task.title}" for task in targets)
+    return PlanResult(created, len(tasks) - len(targets), len(targets) - created, planned)
 
 
 def _task_of(record: IssueRecord, tasks: dict[str, PlanTask]) -> PlanTask:

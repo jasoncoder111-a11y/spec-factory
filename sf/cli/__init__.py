@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -13,10 +14,11 @@ from typing import NoReturn
 
 from sf.adapters.github import GhCliGitHub, GhCliIssues
 from sf.adapters.store import SchemaVersionError, open_store
+from sf.cli.impact import render_impact, run_impact
 from sf.cli.new import NewEnv, run_new
 from sf.cli.output import Report, envelope, new_run_id, render_text, save_run
-from sf.cli.plan import run_plan
-from sf.cli.project import CommandEnv, run_project_command
+from sf.cli.plan import run_plan, run_plan_from_impact
+from sf.cli.project import CommandEnv, Project, run_project_command
 from sf.cli.status import render_status, run_status
 from sf.cli.sync import run_sync
 
@@ -71,11 +73,23 @@ def _parser() -> _Parser:
     new.add_argument("--dir", default=".", help="프로젝트를 만들 상위 폴더")
     new.add_argument("--no-github", action="store_true", help="로컬 저장소만 만든다")
     plan = commands.add_parser("plan", parents=[in_project], help="실행계획 → GitHub 이슈")
-    plan.add_argument("--dry-run", action="store_true", help="만들 이슈만 보기")
+    scope = plan.add_mutually_exclusive_group()
+    scope.add_argument("--dry-run", action="store_true", help="만들 이슈만 보기")
+    scope.add_argument("--from-impact", metavar="ID", help="영향 범위 후보 작업만 이슈로")
     plan.add_argument("--no-github", action="store_true", help="공장 DB 에만 기록한다")
     commands.add_parser("sync", parents=[in_project], help="GitHub 와 공장 DB 맞추기")
     commands.add_parser("status", parents=[in_project], help="진행 현황")
+    impact = commands.add_parser("impact", parents=[in_project], help="변경 영향 범위")
+    impact.add_argument("item_key", metavar="ID")
+    impact.add_argument("--depth", type=_positive, help="추적 링크를 따라갈 단계 수")
     return parser
+
+
+def _positive(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("1 이상이어야 합니다")
+    return number
 
 
 def _env(args: argparse.Namespace) -> CommandEnv:
@@ -84,11 +98,24 @@ def _env(args: argparse.Namespace) -> CommandEnv:
 
 def _plan(args: argparse.Namespace) -> int:
     tracker = None if args.no_github or args.dry_run else make_issue_tracker()
+    key = args.from_impact
+
+    def body(report: Report, project: Project, conn: sqlite3.Connection) -> None:
+        if key is not None:
+            run_plan_from_impact(report, project, conn, tracker, key)
+        else:
+            run_plan(report, project, conn, tracker, args.dry_run)
+
+    return run_project_command("plan", args.project, _env(args), body)
+
+
+def _impact(args: argparse.Namespace) -> int:
     return run_project_command(
-        "plan",
+        "impact",
         args.project,
         _env(args),
-        lambda report, project, conn: run_plan(report, project, conn, tracker, args.dry_run),
+        lambda report, project, conn: run_impact(report, project, conn, args.item_key, args.depth),
+        render_impact,
     )
 
 
@@ -147,7 +174,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"[실패] 잘못된 인자: {exc}")
         print("다음: sf --help")
         return EXIT_USAGE
-    commands = {"new": _new, "plan": _plan, "sync": _sync, "status": _status}
+    commands = {
+        "new": _new,
+        "plan": _plan,
+        "sync": _sync,
+        "status": _status,
+        "impact": _impact,
+    }
     if args.command in commands:
         return commands[args.command](args)
     return _no_command(" ".join(args_list))
