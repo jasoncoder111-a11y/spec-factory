@@ -2,12 +2,13 @@
 
 T-13: 실행계획 작업(T-xx) 읽기, 이슈 제목·본문·라벨, 이슈 생성 조건(BR-05), 동기화 판정(AC-05.5).
 T-33: 영향 범위 후보 작업은 다시 대기로 시작한다 (F-18, AC-18.3).
+T-10: 시도 마감 규칙. 모델 서버 중단으로 끊긴 시도는 재시도 횟수에 넣지 않는다 (BR-10, AC-07.1).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Literal
 
@@ -23,6 +24,7 @@ _NONE = "없음"
 REWORK_STATE = "waiting"
 
 SyncAction = Literal["close", "conflict", "none"]
+AttemptOutcome = Literal["pass", "fail", "aborted"]
 
 
 class PlanNotApproved(Exception):
@@ -158,3 +160,26 @@ def sync_action(db_state: str, remote_state: str) -> SyncAction:
     if db_state == "done":
         return "close" if remote_state == "open" else "none"
     return "conflict" if remote_state == "closed" else "none"
+
+
+@dataclass(frozen=True)
+class AttemptClose:
+    """시도 하나의 마감: ERD attempt.outcome·counted."""
+
+    outcome: AttemptOutcome
+    counted: bool
+
+
+def close_interrupted() -> AttemptClose:
+    """모델 서버 중단·장비 종료로 끊긴 시도. 재시도 횟수에 넣지 않는다 (BR-10, AC-07.1)."""
+    return AttemptClose(outcome="aborted", counted=False)
+
+
+def close_judged(passed: bool) -> AttemptClose:
+    """관문이 판정한 시도. 통과·실패 모두 센다 (BR-10)."""
+    return AttemptClose(outcome="pass" if passed else "fail", counted=True)
+
+
+def counted_failures(closes: Iterable[AttemptClose]) -> int:
+    """재시도 상한과 비교할 실패 수. 세지 않는 시도는 뺀다 (BR-10)."""
+    return sum(1 for close in closes if close.counted and close.outcome == "fail")

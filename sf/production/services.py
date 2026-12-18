@@ -3,6 +3,7 @@
 T-13: 실행계획 → 이슈(sf plan), GitHub 맞추기(sf sync), 진행 현황(sf status).
 관련: F-05, AC-05.1~05.5, BR-05, F-14.
 T-33: 영향 범위 후보만 이슈로 (sf plan --from-impact, F-18, AC-18.2·18.3).
+T-10: 모델 호출 한 단계. 서버 중단은 세지 않는 시도로 닫는다 (BR-10, AC-07.1).
 """
 
 from __future__ import annotations
@@ -14,8 +15,10 @@ from datetime import datetime
 from sf.production.domain import (
     ISSUE_STATES,
     REWORK_STATE,
+    AttemptClose,
     PlanNotApproved,
     PlanTask,
+    close_interrupted,
     ensure_can_plan,
     initial_state,
     issue_body,
@@ -24,7 +27,16 @@ from sf.production.domain import (
     parse_plan_tasks,
     sync_action,
 )
-from sf.production.ports import IssueRecord, IssueRepository, IssueTracker, TrackerUnavailable
+from sf.production.ports import (
+    ChatMessage,
+    ChatReply,
+    IssueRecord,
+    IssueRepository,
+    IssueTracker,
+    ModelServer,
+    ModelServerDown,
+    TrackerUnavailable,
+)
 
 
 @dataclass(frozen=True)
@@ -211,3 +223,20 @@ def status_summary(repo: IssueRepository, package: str) -> StatusSummary:
         counts = issues.setdefault(record.area, dict.fromkeys(ISSUE_STATES, 0))
         counts[record.state] = counts.get(record.state, 0) + 1
     return StatusSummary(repo.document_statuses(package_id), issues)
+
+
+@dataclass(frozen=True)
+class ModelStep:
+    """모델 호출 한 단계의 결과. 서버가 죽으면 reply 없이 close(세지 않는 중단)와 사유가 있다."""
+
+    reply: ChatReply | None
+    close: AttemptClose | None = None
+    reason: str | None = None
+
+
+def ask_model(server: ModelServer, messages: Sequence[ChatMessage], max_tokens: int) -> ModelStep:
+    """모델에 묻는다. 서버 중단은 재시도 횟수에 넣지 않는 시도로 닫는다 (BR-10, AC-07.1)."""
+    try:
+        return ModelStep(reply=server.chat(messages, max_tokens))
+    except ModelServerDown as exc:
+        return ModelStep(reply=None, close=close_interrupted(), reason=str(exc))
