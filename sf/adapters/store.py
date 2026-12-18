@@ -15,8 +15,15 @@ from pathlib import Path
 
 from sf.approval.domain import FindingAnswer
 from sf.approval.ports import ApprovalRecord, NewApproval
-from sf.production.domain import PlanTask
-from sf.production.ports import IssueRecord
+from sf.production.domain import AttemptClose, PlanTask
+from sf.production.ports import (
+    AttemptRow,
+    GateOutcome,
+    IssueRecord,
+    ModelProfile,
+    NewAttempt,
+    RunIssue,
+)
 from sf.spec.ports import (
     CheckRecord,
     DocumentRecord,
@@ -418,3 +425,143 @@ class SqliteApprovalRepository:
             "UPDATE approval SET invalidated_at = ? WHERE id = ? AND invalidated_at IS NULL",
             (invalidated_at, approval_id),
         )
+
+
+class SqliteRunRepository:
+    """실행 기록의 SQLite 구현 (T-14, ERD run·attempt·gate_result·check_result·model_profile)."""
+
+    def __init__(self, conn: sqlite3.Connection, new_id: Callable[[], str] = _new_id) -> None:
+        self._conn = conn
+        self._new_id = new_id
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        self._conn.execute("COMMIT")
+
+    def package_id(self, name: str) -> str | None:
+        row = self._conn.execute("SELECT id FROM spec_package WHERE name = ?", (name,)).fetchone()
+        return None if row is None else str(row[0])
+
+    def run_issues(self, package_id: str) -> list[RunIssue]:
+        rows = self._conn.execute(
+            "SELECT id, task_key, github_number, title, area, state, retry_count FROM issue "
+            "WHERE package_id = ? ORDER BY rowid",
+            (package_id,),
+        )
+        return [RunIssue(*row) for row in rows]
+
+    def dependencies(self, package_id: str) -> dict[str, set[str]]:
+        rows = self._conn.execute(
+            "SELECT d.issue_id, d.depends_on_id FROM issue_dependency d "
+            "JOIN issue i ON i.id = d.issue_id WHERE i.package_id = ?",
+            (package_id,),
+        )
+        deps: dict[str, set[str]] = {}
+        for issue_id, depends_on in rows:
+            deps.setdefault(str(issue_id), set()).add(str(depends_on))
+        return deps
+
+    def backend_approved(self) -> bool:
+        """유효한(무효 시각 없는) 최신 backend 결정이 승인인가 (BR-09, BR-14)."""
+        row = self._conn.execute(
+            "SELECT decision FROM approval WHERE stage = 'backend' AND invalidated_at IS NULL "
+            "ORDER BY decided_at DESC, rowid DESC LIMIT 1"
+        ).fetchone()
+        return row is not None and row[0] == "approved"
+
+    def start_run(self, run_key: str, device: str, started_at: str) -> str:
+        run_id = self._new_id()
+        self._conn.execute(
+            "INSERT INTO run (id, created_at, run_key, kind, device, started_at) "
+            "VALUES (?, ?, ?, 'run', ?, ?)",
+            (run_id, started_at, run_key, device, started_at),
+        )
+        return run_id
+
+    def finish_run(self, run_id: str, ended_at: str, verdict: str) -> None:
+        self._conn.execute(
+            "UPDATE run SET ended_at = ?, verdict = ? WHERE id = ?", (ended_at, verdict, run_id)
+        )
+
+    def profile_id(self, profile: ModelProfile, created_at: str) -> str:
+        key = (profile.model_hash, profile.quantization, profile.context_length, profile.sampling)
+        row = self._conn.execute(
+            "SELECT id FROM model_profile WHERE model_hash = ? AND quantization = ? "
+            "AND context_length = ? AND sampling = ?",
+            key,
+        ).fetchone()
+        if row is not None:
+            return str(row[0])
+        profile_id = self._new_id()
+        self._conn.execute(
+            "INSERT INTO model_profile (id, created_at, name, model_hash, quantization, "
+            "context_length, sampling, license, model_card_path) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (profile_id, created_at, profile.name, *key, profile.license, profile.model_card_path),
+        )
+        return profile_id
+
+    def attempts(self, issue_id: str) -> list[AttemptRow]:
+        rows = self._conn.execute(
+            "SELECT seq, role, author, outcome, counted, prompt_path FROM attempt "
+            "WHERE issue_id = ? ORDER BY seq",
+            (issue_id,),
+        )
+        return [
+            AttemptRow(seq, role, author,
+                       AttemptClose(outcome, bool(counted)) if outcome else None, prompt)
+            for seq, role, author, outcome, counted, prompt in rows
+        ]  # fmt: skip
+
+    def add_attempt(self, record: NewAttempt) -> str:
+        attempt_id = self._new_id()
+        self._conn.execute(
+            "INSERT INTO attempt (id, created_at, issue_id, seq, role, author, model_profile_id, "
+            "prompt_version, prompt_path, response_path, started_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (attempt_id, record.started_at, record.issue_id, record.seq, record.role,
+             record.author, record.model_profile_id, record.prompt_version, record.prompt_path,
+             record.response_path, record.started_at),
+        )  # fmt: skip
+        return attempt_id
+
+    def close_attempt(self, attempt_id: str, close: AttemptClose, ended_at: str) -> None:
+        self._conn.execute(
+            "UPDATE attempt SET outcome = ?, counted = ?, ended_at = ? WHERE id = ?",
+            (close.outcome, int(close.counted), ended_at, attempt_id),
+        )
+
+    def add_gate(
+        self, run_id: str, attempt_id: str, commit_sha: str, gate: GateOutcome, created_at: str
+    ) -> None:
+        gate_id = self._new_id()
+        self._conn.execute(
+            "INSERT INTO gate_result (id, created_at, run_id, attempt_id, gate, commit_sha, "
+            "verdict) VALUES (?, ?, ?, ?, 'issue', ?, ?)",
+            (gate_id, created_at, run_id, attempt_id, commit_sha,
+             "pass" if gate.passed else "fail"),
+        )  # fmt: skip
+        for c in gate.checks:
+            self._conn.execute(
+                "INSERT INTO check_result (id, created_at, gate_result_id, check_no, check_name, "
+                "tool, tool_version, verdict, metric, output_path) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (self._new_id(), created_at, gate_id, c.check_no, c.name, c.tool,
+                 c.tool_version, c.verdict, c.metric, c.output_path),
+            )  # fmt: skip
+
+    def set_issue(self, issue_id: str, state: str, retry_count: int, branch: str | None) -> None:
+        self._conn.execute(
+            "UPDATE issue SET state = ?, retry_count = ?, branch = coalesce(?, branch) "
+            "WHERE id = ?",
+            (state, retry_count, branch, issue_id),
+        )
+
+    def set_pr(self, issue_id: str, pr_number: int) -> None:
+        self._conn.execute("UPDATE issue SET pr_number = ? WHERE id = ?", (pr_number, issue_id))

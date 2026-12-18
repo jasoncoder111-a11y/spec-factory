@@ -1,4 +1,4 @@
-"""gh CLI 어댑터: GitHubRepos(T-07, AC-01.3, AC-01.4)·IssueTracker(T-13, F-05) 구현.
+"""gh CLI 어댑터: GitHubRepos(T-07)·IssueTracker(T-13)·PullRequests(T-14, BR-12) 구현.
 
 인증은 gh CLI 의 키체인 저장을 쓴다. 토큰을 다루지 않는다.
 """
@@ -11,7 +11,7 @@ import json
 import subprocess  # nosec B404
 from pathlib import Path
 
-from sf.adapters.process import Runner, run_command
+from sf.adapters.process import FolderRunner, Runner, run_command, run_in
 from sf.production.ports import TrackerUnavailable
 from sf.spec.ports import GitHubUnavailable
 
@@ -86,3 +86,25 @@ class GhCliIssues:
 
     def close_issue(self, number: int) -> None:
         self._gh(["close", str(number)])
+
+
+class GhCliPullRequests:
+    """gh pr create 로 PR 을 연다. 병합하는 기능은 두지 않는다 (T-14, AC-06.4, BR-12)."""
+
+    def __init__(self, root: Path, runner: FolderRunner = run_in) -> None:
+        self._root = root
+        self._run = runner
+
+    def open_pr(self, branch: str, title: str, body: str) -> int:
+        args = ["gh", "pr", "create", "--head", branch, "--title", title, "--body", body]
+        try:
+            result = self._run(args, self._root, None)
+        except OSError as exc:
+            raise TrackerUnavailable(f"gh 실행 불가: {exc}") from exc
+        if result.returncode != 0:
+            raise TrackerUnavailable(result.stderr.strip() or f"gh 종료 코드 {result.returncode}")
+        url = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
+        try:
+            return int(url.rstrip("/").rsplit("/", 1)[-1])
+        except ValueError as exc:
+            raise TrackerUnavailable(f"gh 출력에서 PR 번호를 읽지 못함: {url}") from exc

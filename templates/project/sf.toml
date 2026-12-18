@@ -8,12 +8,22 @@ name = "{{project}}"
 [protect]
 files = ["backend/.importlinter", "backend/apps/core/models.py"]
 
-# 모델 (T-11·T-31, docs/env.md). 문서 평가는 작성 모델과 다른 계열이어야 한다 (BR-06).
-# 환경 변수 SF_REVIEW_MODEL·SF_REVIEW_URL 과 sf review --model, SF_AUTHOR_URL 이 덮어쓴다.
+# 모델 (T-11·T-14·T-31, docs/env.md). 문서 평가는 작성 모델과 다른 계열이어야 한다 (BR-06).
+# 환경 변수 SF_REVIEW_MODEL·SF_REVIEW_URL·SF_AUTHOR_URL 과 sf review --model 이 덮어쓴다.
+# opencode_model 은 opencode.json 의 provider/model 이름이다 (sf run, T-14).
 [models]
 author = "qwen3.6-35b-a3b"
 author_server = "llama.cpp"
 author_url = "http://127.0.0.1:8081"
+opencode_model = "llamacpp/qwen3.6-35b-a3b"
 review = "gpt-oss-20b"
 review_server = "llama.cpp"
 review_url = "http://127.0.0.1:8082"
+
+# 생성 모델 설정 기록 (ERD model_profile). 모델 파일을 바꾸면 함께 고친다.
+[models.author_profile]
+model_hash = "file:Qwen3.6-35B-A3B-UD-IQ3_S.gguf:13676723168"
+quantization = "UD-IQ3_S"
+context_length = 16384
+license = "Apache-2.0"
+model_card = "docs/env.md"

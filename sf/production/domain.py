@@ -3,14 +3,16 @@
 T-13: 실행계획 작업(T-xx) 읽기, 이슈 제목·본문·라벨, 이슈 생성 조건(BR-05), 동기화 판정(AC-05.5).
 T-33: 영향 범위 후보 작업은 다시 대기로 시작한다 (F-18, AC-18.3).
 T-10: 시도 마감 규칙. 모델 서버 중단으로 끊긴 시도는 재시도 횟수에 넣지 않는다 (BR-10, AC-07.1).
+T-14: 이슈 실행 루프의 규칙. 브랜치 이름, 시작 조건(BR-08·BR-09, AC-06.1),
+단계 순서, 재시도 상한(BR-10).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 ISSUE_STATES = ("waiting", "ready", "in_progress", "review", "done", "needs_human")
 
@@ -25,6 +27,14 @@ REWORK_STATE = "waiting"
 
 SyncAction = Literal["close", "conflict", "none"]
 AttemptOutcome = Literal["pass", "fail", "aborted"]
+AttemptRole = Literal["test", "implement"]
+RunVerdict = Literal["pass", "fail", "needs_human", "aborted", "idle"]
+
+# 한 이슈의 단계 순서 (F-06, 7-cli-spec `sf run`). 앞 넷은 테스트 시도, 뒤 셋은 구현 시도에 남는다.
+RUN_STAGES = ("branch", "extract", "plan", "test", "implement", "gate", "pr")
+MAX_RETRY = 3
+_STARTABLE = ("waiting", "ready")
+_RERUNNABLE = ("waiting", "ready", "in_progress", "needs_human")
 
 
 class PlanNotApproved(Exception):
@@ -182,4 +192,84 @@ def close_judged(passed: bool) -> AttemptClose:
 
 def counted_failures(closes: Iterable[AttemptClose]) -> int:
     """재시도 상한과 비교할 실패 수. 세지 않는 시도는 뺀다 (BR-10)."""
-    return sum(1 for close in closes if close.counted and close.outcome == "fail")
+    return sum(1 for close in closes if counts_as_failure(close))
+
+
+class BackendNotApproved(Exception):
+    """backend 승인이 유효하지 않아 화면(fe) 이슈를 시작할 수 없다 (BR-09, AC-06.1)."""
+
+    br_id = "BR-09"
+
+
+class IssueNotRunnable(Exception):
+    """번호에 맞는 이슈가 없거나, 이미 검토 대기·완료라 실행할 수 없다 (7-cli-spec 종료 3)."""
+
+    def __init__(self, number: int, state: str | None) -> None:
+        self.number = number
+        self.state = state
+        reason = "없는 이슈" if state is None else f"상태 {state}"
+        super().__init__(f"#{number} 은 실행할 수 없습니다 ({reason})")
+
+
+class RunnableIssue(Protocol):
+    """실행 대상 판정에 필요한 이슈의 값."""
+
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def area(self) -> str: ...
+
+    @property
+    def state(self) -> str: ...
+
+
+def branch_name(number: int) -> str:
+    """이슈마다 feature-<번호> 브랜치 (F-06, AGENTS.md)."""
+    return f"feature-{number}"
+
+
+def ensure_can_start(area: str, backend_approved: bool) -> None:
+    """fe 이슈는 backend 승인이 유효할 때만 시작한다 (BR-09, AC-06.1)."""
+    if area == "fe" and not backend_approved:
+        raise BackendNotApproved("backend 승인이 유효하기 전에는 화면(fe) 이슈를 시작하지 않습니다")
+
+
+def ensure_rerunnable(number: int, state: str | None) -> None:
+    """번호로 고른 이슈는 대기·준비·진행 중·사람 필요일 때만 돌린다. 검토 대기·완료는 끝난 일."""
+    if state not in _RERUNNABLE:
+        raise IssueNotRunnable(number, state)
+
+
+def ready_issue_ids(
+    issues: Sequence[RunnableIssue], deps: Mapping[str, set[str]], backend_approved: bool
+) -> list[str]:
+    """대기·준비 중 선행 이슈가 모두 완료인 것. fe 는 backend 승인도 있어야 한다 (BR-08, BR-09)."""
+    done = {issue.id for issue in issues if issue.state == "done"}
+    return [
+        issue.id
+        for issue in issues
+        if issue.state in _STARTABLE
+        and deps.get(issue.id, set()) <= done
+        and (issue.area != "fe" or backend_approved)
+    ]
+
+
+def blocked_fe_count(
+    issues: Sequence[RunnableIssue], deps: Mapping[str, set[str]], backend_approved: bool
+) -> int:
+    """backend 승인만 없어 기다리는 fe 이슈 수 (WF-F04 "FE n건은 backend 승인 전")."""
+    if backend_approved:
+        return 0
+    area = {issue.id: issue.area for issue in issues}
+    return sum(1 for i in ready_issue_ids(issues, deps, True) if area[i] == "fe")
+
+
+def retry_exhausted(failures: int, max_retry: int) -> bool:
+    """세는 실패가 상한에 이르렀다 (BR-10)."""
+    return failures >= max_retry
+
+
+def counts_as_failure(close: AttemptClose) -> bool:
+    """재시도 횟수를 하나 늘리는 마감인가 (BR-10, AC-07.1)."""
+    return close.counted and close.outcome == "fail"

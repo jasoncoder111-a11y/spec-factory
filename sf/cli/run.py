@@ -1,0 +1,295 @@
+"""sf run: 이슈 실행 루프 조립과 출력 (T-14, F-06, AC-06.1~06.6, WF-F04, 7-cli-spec §4).
+
+설정은 sf.toml `[models]` author·author_server·author_url·opencode_model 과
+`[models.author_profile]`(model_hash·quantization·context_length·sampling·license·
+model_card)을 읽고,
+환경 변수 SF_AUTHOR_URL 이 서버 주소를 덮는다. 기본값은 docs/env.md 의 맥북 구성이다.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import sqlite3
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from sf.adapters.store import SqliteRunRepository
+from sf.cli.check import DOCS_DIR, _read_docs
+from sf.cli.output import LABELS, Item, Report, header
+from sf.cli.project import RUNS_DIR, Project, usage_error
+from sf.cli.review import DEFAULT_AUTHOR, DEFAULT_SERVER, _models_section
+from sf.production.domain import BackendNotApproved, IssueNotRunnable, parse_plan_tasks
+from sf.production.ports import (
+    CodingAgent,
+    ContextSource,
+    IssueGate,
+    ModelProfile,
+    ModelServer,
+    PullRequests,
+    RunIssue,
+    Workspace,
+)
+from sf.production.services import AttemptReport, RunOutcome, RunPorts, RunRequest, run_issue
+from sf.spec.domain import excerpt
+
+DEFAULT_AUTHOR_URL = "http://127.0.0.1:8081"
+# docs/env.md §3: 주 모델 파일과 크기. 13GB 파일을 실행마다 해시하지 않고 이름·크기로 식별한다.
+DEFAULT_PROFILE: dict[str, Any] = {
+    "model_hash": "file:Qwen3.6-35B-A3B-UD-IQ3_S.gguf:13676723168",
+    "quantization": "UD-IQ3_S",
+    "context_length": 16384,
+    "sampling": {},
+    "license": "Apache-2.0",
+    "model_card": "docs/env.md",
+}
+EXIT_FAIL, EXIT_NEEDS_HUMAN, EXIT_USAGE = 1, 2, 3
+_STAGE_TEXT = {"plan": "계획", "test": "테스트", "implement": "구현", "gate": "관문"}
+_ISSUE_WIDTH = 28
+
+
+@dataclass(frozen=True)
+class RunConfig:
+    """생성 모델 조립 값: 프로필, 서버 종류, 주소, OpenCode 모델 이름(provider/model)."""
+
+    profile: ModelProfile
+    server: str
+    url: str
+    opencode_model: str
+
+
+@dataclass(frozen=True)
+class RunAdapters:
+    """sf run 이 끼우는 바깥 어댑터 (저장소는 명령의 DB 연결로 만든다)."""
+
+    agent: CodingAgent
+    workspace: Workspace
+    gate: IssueGate
+    pulls: PullRequests
+    context: ContextSource
+    model: ModelServer
+
+
+@dataclass(frozen=True)
+class RunOptions:
+    """sf run 인자와 조립 함수."""
+
+    number: int | None
+    human: bool
+    max_retry: int
+    make_adapters: Callable[[Project, RunConfig], RunAdapters]
+    clock: Callable[[], datetime]
+
+
+class SpecExcerpt:
+    """docs/ 의 문서 8종에서 관련 ID 부분만 꺼낸다 (AC-06.2)."""
+
+    def __init__(self, docs: Mapping[str, str]) -> None:
+        self._docs = docs
+
+    def excerpt(self, keys: Sequence[str]) -> str:
+        return excerpt(self._docs, keys)
+
+
+def spec_excerpt(project: Project) -> SpecExcerpt:
+    return SpecExcerpt(_read_docs(project))
+
+
+def run_config(project: Project) -> RunConfig:
+    """sf.toml [models] 와 [models.author_profile], SF_AUTHOR_URL 로 생성 모델 설정을 만든다."""
+    models = _models_section(project)
+    raw = models.get("author_profile", {})
+    given = raw if isinstance(raw, dict) else {}
+    values = {**DEFAULT_PROFILE, **given}
+    name = str(models.get("author", DEFAULT_AUTHOR))
+    profile = ModelProfile(
+        name,
+        str(values["model_hash"]),
+        str(values["quantization"]),
+        int(values["context_length"]),
+        json.dumps(values["sampling"], ensure_ascii=False, sort_keys=True),
+        str(values["license"]),
+        str(values["model_card"]),
+    )
+    url = os.environ.get("SF_AUTHOR_URL") or models.get("author_url") or DEFAULT_AUTHOR_URL
+    opencode = models.get("opencode_model") or f"llamacpp/{name}"
+    return RunConfig(profile, str(models.get("author_server", DEFAULT_SERVER)), str(url), opencode)
+
+
+def _issue_line(issue: RunIssue) -> str:
+    return f"#{issue.github_number or issue.task_key} [{issue.area.upper()}] {issue.title}"
+
+
+def _attempt_marks(attempt: AttemptReport, gate_passed: bool | None) -> str:
+    marks = []
+    for stage, text in _STAGE_TEXT.items():
+        if stage in attempt.stages and stage != "gate":
+            mark = "✓" if attempt.outcome != "aborted" or stage != attempt.stages[-1] else "…"
+            marks.append(f"{text} {mark}")
+        elif stage == "gate" and gate_passed is not None:
+            marks.append(f"관문 {'✓' if gate_passed else '✗'}")
+    return " ".join(marks)
+
+
+def _attempt_rows(outcome: RunOutcome, max_retry: int) -> list[dict[str, Any]]:
+    rows = []
+    failures = 0
+    for attempt in outcome.attempts:
+        gate = None if "gate" not in attempt.stages else attempt.outcome == "pass"
+        if attempt.outcome == "fail":
+            failures += 1
+        rows.append(
+            {
+                "seq": attempt.seq,
+                "role": attempt.role,
+                "author": attempt.author,
+                "outcome": attempt.outcome,
+                "stages": list(attempt.stages),
+                "marks": _attempt_marks(attempt, gate),
+                "retry": f"{failures}/{max_retry}" if attempt.outcome == "fail" else "",
+                "failed": [
+                    {"check_no": c.check_no, "name": c.name, "metric": c.metric,
+                     "output": c.output_path}
+                    for c in attempt.failed_checks
+                ],
+            }
+        )  # fmt: skip
+    return rows
+
+
+def _next_step(outcome: RunOutcome, label: str) -> str:
+    if outcome.verdict == "pass":
+        return f"PR #{outcome.pr_number} 을 검토·병합한 뒤 sf sync"
+    if outcome.verdict == "needs_human":
+        return f"sf status {label}"
+    if outcome.verdict == "aborted":
+        return f"모델 서버를 띄운 뒤 다시 sf run {label} (docs/env.md §7)"
+    if outcome.pr_error:
+        return f"gh auth status 로 GitHub 연결을 확인한 뒤 다시 sf run {label}"
+    return f"고친 뒤 다시 sf run {label} --human 또는 sf status {label}"
+
+
+def _relative(project: Project, path: Path) -> str:
+    try:
+        return str(path.relative_to(project.root))
+    except ValueError:
+        return str(path)
+
+
+def _report(report: Report, issue: RunIssue, outcome: RunOutcome, options: RunOptions) -> None:
+    label = str(issue.github_number or issue.task_key)
+    report.data.update(
+        issue={"number": issue.github_number, "task": issue.task_key, "area": issue.area,
+               "title": issue.title, "line": _issue_line(issue)},
+        verdict=outcome.verdict,
+        attempts=_attempt_rows(outcome, options.max_retry),
+        pr_number=outcome.pr_number,
+        retries=outcome.retries,
+        human=options.human,
+    )  # fmt: skip
+    if outcome.verdict == "needs_human":
+        report.items.append(Item("waiting", f"#{label} 상태를 '사람 필요'로 바꿈"))
+        report.exit_code = EXIT_NEEDS_HUMAN
+    elif outcome.verdict == "aborted":
+        report.items.append(
+            Item("fail", "모델 서버가 응답하지 않아 시도를 멈췄습니다 (횟수에 넣지 않음)")
+        )
+        report.exit_code = EXIT_FAIL
+    elif outcome.verdict == "fail":
+        message = f"PR 을 열지 못했습니다: {outcome.pr_error}" if outcome.pr_error else "관문 실패"
+        report.items.append(Item("fail", message))
+        report.exit_code = EXIT_FAIL
+    report.next = _next_step(outcome, label)
+
+
+def _idle(report: Report, outcome: RunOutcome) -> None:
+    blocked = f" (fe {outcome.blocked_fe}건은 backend 승인 전)" if outcome.blocked_fe else ""
+    report.items.append(Item("waiting", f"준비된 이슈가 없습니다{blocked}"))
+    report.data.update(verdict="idle", blocked_fe=outcome.blocked_fe)
+    report.next = "sf status"
+
+
+def run_run(
+    report: Report, project: Project, conn: sqlite3.Connection, options: RunOptions
+) -> None:
+    """이슈 하나를 돌리고 결과를 report 에 넣는다. 종료 코드는 7-cli-spec §4."""
+    plan = project.root / DOCS_DIR / "8-plan.md"
+    tasks = parse_plan_tasks(plan.read_text(encoding="utf-8")) if plan.is_file() else []
+    config = run_config(project)
+    adapters = options.make_adapters(project, config)
+    ports = RunPorts(SqliteRunRepository(conn), adapters.agent, adapters.workspace,
+                     adapters.gate, adapters.pulls, adapters.context, adapters.model)  # fmt: skip
+    run_dir = project.root / RUNS_DIR / report.run_id
+    request = RunRequest(project.name, report.run_id, platform.node() or "unknown", run_dir,
+                         options.number, options.human, options.max_retry,
+                         {t.key: t for t in tasks}, config.profile)  # fmt: skip
+    report.data["model"] = {
+        "name": config.profile.name,
+        "quantization": config.profile.quantization,
+    }
+    report.data["log"] = _relative(project, run_dir) + "/"
+    try:
+        outcome = run_issue(ports, request, options.clock)
+    except BackendNotApproved as exc:
+        usage_error(report, f"{exc} (BR-09)", "sf gate backend 후 sf approve backend")
+        return
+    except IssueNotRunnable as exc:
+        usage_error(report, str(exc), "sf status")
+        return
+    if outcome.issue is None:
+        _idle(report, outcome)
+        return
+    _report(report, outcome.issue, outcome, options)
+
+
+def _attempt_lines(issue_line: str, row: dict[str, Any]) -> list[str]:
+    author = " (사람 작성)" if row["author"] == "human" else ""
+    tail = row["retry"] and f"재시도 {row['retry']}"
+    if row["outcome"] == "pass" and "gate" in row["stages"]:
+        tail = "[통과]"
+    lines = [f"{issue_line:<{_ISSUE_WIDTH}} {row['marks']}{author}  {tail}".rstrip()]
+    for failed in row["failed"]:
+        metric = f" {failed['metric']}" if failed["metric"] else ""
+        lines.append(
+            f"      실패: {failed['check_no']} {failed['name']}{metric} — {failed['output']}"
+        )
+    return lines
+
+
+def _merged_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """통과한 테스트 시도는 다음 구현 시도와 한 줄로 보인다 (WF-F04)."""
+    merged: list[dict[str, Any]] = []
+    carry = ""
+    for row in rows:
+        if row["role"] == "test" and row["outcome"] == "pass":
+            carry = row["marks"]
+            continue
+        merged.append({**row, "marks": f"{carry} {row['marks']}".strip()})
+        carry = ""
+    if carry:
+        merged.append({**rows[-1], "marks": carry})
+    return merged
+
+
+def render_run(report: Report, verbose: bool = False) -> str:
+    """WF-F04: 첫 줄에 모델, 이슈별 단계 줄, 실패 검사, 판정 줄, 로그 위치, 다음."""
+    data = report.data
+    first = header(report)
+    if "model" in data:
+        first += f" · 모델 {data['model']['name']} ({data['model']['quantization']})"
+    lines = [first, ""]
+    issue_line = data.get("issue", {}).get("line", "")
+    rows = _merged_rows(data.get("attempts", []))
+    for n, row in enumerate(rows):
+        lines.extend(_attempt_lines(issue_line, row))
+        if n == len(rows) - 1 and row["outcome"] == "pass" and data.get("pr_number"):
+            lines[len(lines) - 1 - len(row["failed"])] += f" PR #{data['pr_number']}"
+    lines.extend(f"{LABELS[i.verdict]} {i.message}" for i in report.items)
+    if "log" in data and rows:
+        lines.append(f"로그: {data['log']} (중단: Ctrl+C, 다음 실행에서 이어서 함)")
+    lines.extend(["", f"다음: {report.next or '없음'}"])
+    return "\n".join(lines)

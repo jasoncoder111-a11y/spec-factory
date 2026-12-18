@@ -1,10 +1,11 @@
-"""git CLI 어댑터: VersionControl 구현 (T-07, F-01)."""
+"""git CLI 어댑터: VersionControl(T-07, F-01)·Workspace(T-14, F-06) 구현."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from sf.adapters.process import Runner, run_command
+from sf.adapters.process import FolderRunner, Runner, run_command, run_in
+from sf.production.ports import TrackerUnavailable
 
 
 class GitCli:
@@ -22,3 +23,42 @@ class GitCli:
     def commit_all(self, target: Path, message: str) -> None:
         self._git(target, "add", "-A")
         self._git(target, "commit", "-q", "-m", message)
+
+
+class GitWorkspace:
+    """sf run 이 쓰는 대상 프로젝트의 git 작업 폴더 (T-14). 실패하면 CalledProcessError."""
+
+    def __init__(self, root: Path, runner: FolderRunner = run_in) -> None:
+        self._root = root
+        self._run = runner
+
+    def _git(self, *args: str) -> str:
+        result = self._run(["git", *args], self._root, None)
+        result.check_returncode()
+        return result.stdout.strip()
+
+    def start_branch(self, name: str) -> None:
+        """있으면 그 브랜치로, 없으면 지금 커밋에서 새로 만든다. 이미 쌓인 커밋을 버리지 않는다."""
+        exists = self._run(
+            ["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{name}"], self._root, None
+        )
+        self._git("checkout", "-q", name) if exists.returncode == 0 else self._git(
+            "checkout", "-q", "-b", name
+        )
+
+    def commit_all(self, message: str) -> str | None:
+        """실행 기록 폴더 .sf/ 는 커밋하지 않는다(공장 기록은 공장 DB 와 .sf/runs 에만 둔다)."""
+        self._git("add", "-A", "--", ".", ":(exclude).sf")
+        staged = self._run(["git", "diff", "--cached", "--quiet"], self._root, None)
+        if staged.returncode == 0:
+            return None
+        self._git("commit", "-q", "-m", message)
+        return self.head()
+
+    def head(self) -> str:
+        return self._git("rev-parse", "HEAD")
+
+    def push(self, branch: str) -> None:
+        result = self._run(["git", "push", "-q", "-u", "origin", branch], self._root, None)
+        if result.returncode != 0:
+            raise TrackerUnavailable(result.stderr.strip() or f"git push 실패: {branch}")

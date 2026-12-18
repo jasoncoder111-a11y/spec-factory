@@ -3,16 +3,20 @@
 T-13: 이슈 저장소(ERD issue·issue_dependency, spec_document·spec_check 조회)와
 이슈 추적기(GitHub, gh CLI) 경계 (F-05, AC-05.1~05.5).
 T-10: 로컬 모델 서버 경계 (아키텍처 §2.1 L·I, §8, NFR-03).
+T-14: 이슈 실행 루프 경계. 코딩 에이전트(OpenCode), 작업 폴더(git), 이슈 관문, PR,
+문서 부분, 실행 기록.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Protocol
 
-from sf.production.domain import PlanTask
+from sf.production.domain import AttemptClose, PlanTask
 
 
 class TrackerUnavailable(Exception):
@@ -97,3 +101,162 @@ class ModelServer(Protocol):
     """로컬 모델 서버. 서버가 죽으면 ModelServerDown, 요청이 거부되면 ModelRequestRejected."""
 
     def chat(self, messages: Sequence[ChatMessage], max_tokens: int) -> ChatReply: ...
+
+
+@dataclass(frozen=True)
+class AgentRun:
+    """코딩 에이전트 한 번의 결과. summary 는 화면에 남길 한 줄."""
+
+    ok: bool
+    summary: str
+
+
+class CodingAgent(Protocol):
+    """코딩 에이전트(OpenCode). transcript 에 응답 전체를 남긴다. 서버가 죽으면 ModelServerDown."""
+
+    def run(self, role: str, prompt: str, transcript: Path) -> AgentRun: ...
+
+
+class Workspace(Protocol):
+    """대상 프로젝트의 git 작업 폴더."""
+
+    def start_branch(self, name: str) -> None: ...
+
+    def commit_all(self, message: str) -> str | None:
+        """바뀐 파일을 모두 커밋하고 커밋 해시를 돌려준다. 바뀐 것이 없으면 None."""
+        ...
+
+    def head(self) -> str: ...
+
+    def push(self, branch: str) -> None: ...
+
+
+@dataclass(frozen=True)
+class CheckOutcome:
+    """관문 검사 하나 (ERD check_result, PRD §7.2 번호)."""
+
+    check_no: int
+    name: str
+    tool: str
+    tool_version: str
+    verdict: str
+    metric: str | None
+    output_path: str
+
+
+@dataclass(frozen=True)
+class GateOutcome:
+    """이슈 관문 한 번. passed 는 실패 검사가 없을 때 참이다."""
+
+    passed: bool
+    checks: tuple[CheckOutcome, ...]
+
+    @property
+    def failed(self) -> tuple[CheckOutcome, ...]:
+        return tuple(c for c in self.checks if c.verdict == "fail")
+
+
+class IssueGate(Protocol):
+    """이슈 관문 (PRD §7.2 검사 1~15, T-15). 원본 출력은 out_dir 에 남긴다."""
+
+    def check(self, out_dir: Path) -> GateOutcome: ...
+
+
+class PullRequests(Protocol):
+    """PR 을 열기만 한다. 병합하지 않는다 (BR-12). 연결이 안 되면 TrackerUnavailable."""
+
+    def open_pr(self, branch: str, title: str, body: str) -> int: ...
+
+
+class ContextSource(Protocol):
+    """관련 ID 의 문서 부분만 꺼낸다 (AC-06.2)."""
+
+    def excerpt(self, keys: Sequence[str]) -> str: ...
+
+
+@dataclass(frozen=True)
+class ModelProfile:
+    """생성 모델 설정 (ERD model_profile). sampling 은 JSON 문자열."""
+
+    name: str
+    model_hash: str
+    quantization: str
+    context_length: int
+    sampling: str
+    license: str
+    model_card_path: str
+
+
+@dataclass(frozen=True)
+class RunIssue:
+    """실행 루프가 읽는 issue 한 행."""
+
+    id: str
+    task_key: str
+    github_number: int | None
+    title: str
+    area: str
+    state: str
+    retry_count: int = 0
+
+
+@dataclass(frozen=True)
+class AttemptRow:
+    """attempt 한 행 (이어서 하기·재시도 횟수 판정용)."""
+
+    seq: int
+    role: str
+    author: str
+    close: AttemptClose | None
+    prompt_path: str | None = None
+
+
+@dataclass(frozen=True)
+class NewAttempt:
+    """새 attempt 한 행."""
+
+    issue_id: str
+    seq: int
+    role: str
+    author: str
+    model_profile_id: str | None
+    prompt_version: str | None
+    prompt_path: str | None
+    response_path: str | None
+    started_at: str
+
+
+class RunRepository(Protocol):
+    """실행 기록 (ERD run·attempt·gate_result·check_result·model_profile, issue 상태)."""
+
+    def transaction(self) -> AbstractContextManager[None]: ...
+
+    def package_id(self, name: str) -> str | None: ...
+
+    def run_issues(self, package_id: str) -> list[RunIssue]: ...
+
+    def dependencies(self, package_id: str) -> dict[str, set[str]]: ...
+
+    def backend_approved(self) -> bool: ...
+
+    def start_run(self, run_key: str, device: str, started_at: str) -> str: ...
+
+    def finish_run(self, run_id: str, ended_at: str, verdict: str) -> None: ...
+
+    def profile_id(self, profile: ModelProfile, created_at: str) -> str: ...
+
+    def attempts(self, issue_id: str) -> list[AttemptRow]: ...
+
+    def add_attempt(self, record: NewAttempt) -> str: ...
+
+    def close_attempt(self, attempt_id: str, close: AttemptClose, ended_at: str) -> None: ...
+
+    def add_gate(
+        self, run_id: str, attempt_id: str, commit_sha: str, gate: GateOutcome, created_at: str
+    ) -> None: ...
+
+    def set_issue(
+        self, issue_id: str, state: str, retry_count: int, branch: str | None
+    ) -> None: ...
+
+    def set_pr(self, issue_id: str, pr_number: int) -> None: ...

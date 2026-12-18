@@ -13,9 +13,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
-from sf.adapters.github import GhCliGitHub, GhCliIssues
+from sf.adapters.agent import OpenCodeAgent
+from sf.adapters.git import GitWorkspace
+from sf.adapters.github import GhCliGitHub, GhCliIssues, GhCliPullRequests
 from sf.adapters.model_server import OpenAICompatibleServer, ServerReviewModel
 from sf.adapters.store import SchemaVersionError, open_store
+from sf.adapters.tools import PytestGate
 from sf.cli.approve import ApproveOptions, render_approve, run_approve
 from sf.cli.check import render_check, run_check
 from sf.cli.draft import DraftOptions, run_draft
@@ -25,6 +28,7 @@ from sf.cli.output import Report, envelope, new_run_id, render_text, save_run
 from sf.cli.plan import run_plan, run_plan_from_impact
 from sf.cli.project import CommandEnv, Project, run_project_command
 from sf.cli.review import ReviewModelConfig, ReviewOptions, render_review, run_review
+from sf.cli.run import RunAdapters, RunConfig, RunOptions, render_run, run_run, spec_excerpt
 from sf.cli.status import render_status, run_status
 from sf.cli.sync import run_sync
 from sf.spec.domain import DOCUMENT_KINDS
@@ -74,6 +78,18 @@ def make_review_model(config: ReviewModelConfig) -> ReviewModel:
     return ServerReviewModel(server, config.name)
 
 
+def make_run_adapters(project: Project, config: RunConfig) -> RunAdapters:
+    """sf run 어댑터 조립 지점 (T-14): OpenCode, git, 관문, gh PR, 문서 부분, 계획용 모델 서버."""
+    return RunAdapters(
+        OpenCodeAgent(project.root, config.opencode_model, config.url),
+        GitWorkspace(project.root),
+        PytestGate(project.root),
+        GhCliPullRequests(project.root),
+        spec_excerpt(project),
+        OpenAICompatibleServer(config.server, config.profile.name, config.url),
+    )
+
+
 def make_draft_model(config: ReviewModelConfig) -> ReviewModel:
     """작성 모델 조립 지점 (T-31). 질문 하나를 보내는 경계는 평가 모델과 같다."""
     return make_review_model(config)
@@ -89,7 +105,14 @@ def _approver() -> str:
     return os.environ.get("SF_APPROVER") or getpass.getuser()
 
 
-__all__ = ["ReviewModelConfig", "ask_user", "main", "make_draft_model", "make_review_model"]
+__all__ = [
+    "ReviewModelConfig",
+    "ask_user",
+    "main",
+    "make_draft_model",
+    "make_review_model",
+    "make_run_adapters",
+]
 
 
 def _parser() -> _Parser:
@@ -112,6 +135,10 @@ def _parser() -> _Parser:
     review = commands.add_parser("review", parents=[in_project], help="문서 5개 기준 평가")
     review.add_argument("doc", choices=list(DOCUMENT_KINDS.values()))
     review.add_argument("--model", help="평가 모델 이름 (기본: 리뷰 모델)")
+    run = commands.add_parser("run", parents=[in_project], help="이슈 실행 루프")
+    run.add_argument("number", nargs="?", type=int, help="이슈 번호 (없으면 준비된 다음 이슈)")
+    run.add_argument("--human", action="store_true", help="사람이 고친 커밋을 관문에 올린다")
+    run.add_argument("--max-retry", type=int, default=3, help="재시도 상한 (기본 3, BR-10)")
     approve = commands.add_parser("approve", parents=[in_project], help="문서 승인·반려")
     approve.add_argument("stage", choices=list(DOCUMENT_KINDS.values()))
     approve.add_argument("--reject", action="store_true", help="반려한다 (사유 필수)")
@@ -181,6 +208,19 @@ def _review(args: argparse.Namespace) -> int:
         _env(args),
         lambda report, project, conn: run_review(report, project, conn, options),
         render_review,
+    )
+
+
+def _run(args: argparse.Namespace) -> int:
+    options = RunOptions(
+        args.number, args.human, args.max_retry, lambda p, c: make_run_adapters(p, c), _now
+    )
+    return run_project_command(
+        "run",
+        args.project,
+        _env(args),
+        lambda report, project, conn: run_run(report, project, conn, options),
+        render_run,
     )
 
 
@@ -268,6 +308,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "check": _check,
         "review": _review,
         "approve": _approve,
+        "run": _run,
         "plan": _plan,
         "sync": _sync,
         "status": _status,
