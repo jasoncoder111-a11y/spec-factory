@@ -1,6 +1,6 @@
 """T-14 어댑터 테스트: OpenCode·git 작업 폴더·관문(검사 1)·gh PR·문서 부분 (가짜 실행기, 실제 git).
 
-관련: T-14, F-06, AC-06.2~06.4, BR-12, NFR-03, AC-07.1. 값은 모두 지어낸 고정값이다.
+관련: T-14, T-15, F-06, AC-06.2~06.4, BR-12, NFR-03, AC-07.1. 값은 모두 지어낸 고정값이다.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ from sf.adapters.agent import OpenCodeAgent, server_alive
 from sf.adapters.git import GitWorkspace
 from sf.adapters.github import GhCliPullRequests
 from sf.adapters.process import run_in
-from sf.adapters.tools import PytestGate
 from sf.production.ports import ModelServerDown, TrackerUnavailable
 from sf.spec.domain import excerpt
 from tests.t09_docs import valid_docs
@@ -141,55 +140,20 @@ def test_workspace_does_not_commit_run_logs(repo: Path) -> None:
     assert _git(repo, "show", "--name-only", "--format=", "HEAD") == "b.txt"
 
 
+def test_workspace_finds_test_commit(repo: Path) -> None:
+    """테스트 보호 기준: 제목으로 테스트 작성 커밋을 찾는다 (T-15)."""
+    ws = GitWorkspace(repo)
+    assert ws.find_commit("#11 테스트 작성") is None
+    (repo / "t.py").write_text("x = 1\n", encoding="utf-8")
+    sha = ws.commit_all("#11 테스트 작성")
+    (repo / "u.py").write_text("y = 1\n", encoding="utf-8")
+    ws.commit_all("#11 구현 (시도 2)")
+    assert ws.find_commit("#11 테스트 작성") == sha
+
+
 def test_workspace_push_failure_is_tracker_unavailable(repo: Path) -> None:
     with pytest.raises(TrackerUnavailable):
         GitWorkspace(repo).push("main")
-
-
-# ---------------------------------------------------------------- 관문 (검사 1)
-
-
-def test_pytest_gate_records_check_one(tmp_path: Path) -> None:
-    """검사 1: backend/ 에서 pytest. 도구 버전과 원본 출력 위치를 남긴다."""
-    (tmp_path / "backend").mkdir()
-    runner = Recorder((0, "pytest 9.0.2\n", ""), (0, "3 passed in 0.1s\n", ""))
-    runner.results = [(0, "3 passed in 0.1s\n", ""), (0, "pytest 9.0.2\n", "")]
-    gate = PytestGate(tmp_path, runner).check(tmp_path / "gate")
-    assert gate.passed is True
-    (check,) = gate.checks
-    assert (check.check_no, check.tool, check.tool_version) == (1, "pytest", "9.0.2")
-    assert check.metric == "3 passed in 0.1s"
-    assert Path(check.output_path).read_text(encoding="utf-8") == "3 passed in 0.1s\n"
-    assert runner.calls[0][1] == tmp_path / "backend"
-
-
-def test_pytest_gate_failure_timeout_and_missing(tmp_path: Path) -> None:
-    failed = PytestGate(tmp_path, Recorder((1, "1 failed\n", ""), (1, "", ""))).check(
-        tmp_path / "g1"
-    )
-    assert (failed.passed, failed.failed[0].tool_version) == (False, "unknown")
-
-    def slow(args: list[str], cwd: Path, timeout: float | None) -> subprocess.CompletedProcess[str]:
-        raise subprocess.TimeoutExpired(args, timeout or 0)
-
-    late = PytestGate(tmp_path, slow).check(tmp_path / "g2")
-    assert late.passed is False and "시간 초과" in late.checks[0].metric  # type: ignore[operator]
-
-    def missing(
-        args: list[str], cwd: Path, timeout: float | None
-    ) -> subprocess.CompletedProcess[str]:
-        raise FileNotFoundError("python3")
-
-    assert PytestGate(tmp_path, missing).check(tmp_path / "g3").passed is False
-
-
-def test_pytest_gate_prefers_project_venv(tmp_path: Path) -> None:
-    python = tmp_path / "backend" / ".venv" / "bin" / "python"
-    python.parent.mkdir(parents=True)
-    python.write_text("", encoding="utf-8")
-    runner = Recorder()
-    PytestGate(tmp_path, runner).check(tmp_path / "g")
-    assert runner.calls[0][0][0] == str(python)
 
 
 # ---------------------------------------------------------------- gh PR

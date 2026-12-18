@@ -34,6 +34,7 @@ from sf.production.ports import (
     ChatReply,
     CheckOutcome,
     GateOutcome,
+    GateRequest,
     ModelProfile,
     ModelServerDown,
     TrackerUnavailable,
@@ -110,6 +111,9 @@ class FakeWorkspace:
     def head(self) -> str:
         return f"sha{self.commits}"
 
+    def find_commit(self, message: str) -> str | None:
+        return "sha-found" if self.commits else None
+
     def push(self, branch: str) -> None:
         self.events.append(f"push {branch}")
 
@@ -120,8 +124,10 @@ class FakeGate:
 
     verdicts: list[bool]
     calls: int = 0
+    requests: list[GateRequest] = field(default_factory=list)
 
-    def check(self, out_dir: Path) -> GateOutcome:
+    def check(self, out_dir: Path, request: GateRequest) -> GateOutcome:
+        self.requests.append(request)
         passed = self.verdicts[min(self.calls, len(self.verdicts) - 1)]
         self.calls += 1
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -327,6 +333,22 @@ def test_run_passes_and_records_stages_in_order(tmp_path: Path) -> None:
     ]
     assert world.workspace.events[0] == "branch feature-11"
     assert world.workspace.events[-1] == "push feature-11"
+
+
+def test_gate_gets_test_commit_as_protection_base(tmp_path: Path) -> None:
+    """T-15, BR-21: 관문의 테스트 보호 기준은 테스트 작성 커밋, 관련 ID 는 작업 번호와 관련 줄."""
+    world = _world(tmp_path, gate=[False, True])
+    run_issue(world.ports(), _request(tmp_path), _clock)
+    assert [r.base for r in world.gate.requests] == ["sha1", "sha1"]
+    assert world.gate.requests[0].related == ("T-01", "FR-01", "ENT-01")
+
+
+def test_resumed_gate_finds_test_commit(tmp_path: Path) -> None:
+    world = _world(tmp_path, gate=[True], agent=DownOnImplement())
+    run_issue(world.ports(), _request(tmp_path), _clock)
+    world.agent = FakeAgent()
+    run_issue(world.ports(), _request(tmp_path, run_key="RUN-20270112-2"), _clock)
+    assert world.gate.requests[-1].base == "sha-found"
 
 
 def test_test_writing_and_implementation_are_separate_agent_runs(tmp_path: Path) -> None:

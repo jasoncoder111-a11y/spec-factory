@@ -47,6 +47,7 @@ from sf.production.ports import (
     CodingAgent,
     ContextSource,
     GateOutcome,
+    GateRequest,
     IssueGate,
     IssueRecord,
     IssueRepository,
@@ -343,6 +344,7 @@ class _IssueRun:
     clock: Callable[[], datetime]
     outcome: RunOutcome
     plan: str = ""
+    test_commit: str | None = None
 
     @property
     def label(self) -> str:
@@ -448,7 +450,8 @@ def _plan_messages(run: _IssueRun, context: str) -> list[ChatMessage]:
 def _test_prompt(run: _IssueRun, context: str) -> str:
     return (
         f"이슈 #{run.label} {run.issue.title} 의 테스트만 작성하라. 구현 코드는 쓰지 않는다.\n"
-        f"완료 조건마다 실패하는 테스트가 하나 이상 있어야 한다.\n\n"
+        f"완료 조건마다 실패하는 테스트가 하나 이상 있어야 한다.\n"
+        f"테스트 파일 docstring 에 {run.issue.task_key} 와 관련 ID 를 적어라 (추적성 검사 11).\n\n"
         f"완료 조건:\n{_conditions(run.task)}\n\n계획:\n{run.plan}\n\n관련 문서:\n{context}\n"
     )
 
@@ -497,15 +500,22 @@ def _test_attempt(run: _IssueRun, keys: Sequence[str]) -> str | None:
         attempt.close(close_interrupted())
         return None
     attempt.stage("test", attempt.response_path)
-    committed = (
-        result.ok and run.ports.workspace.commit_all(f"#{run.label} 테스트 작성") is not None
-    )
+    run.test_commit = run.ports.workspace.commit_all(_test_message(run)) if result.ok else None
+    committed = run.test_commit is not None
     attempt.close(close_judged(committed))
     return context if committed else ""
 
 
+def _test_message(run: _IssueRun) -> str:
+    return f"#{run.label} 테스트 작성"
+
+
 def _gate(run: _IssueRun, attempt: _Attempt) -> GateOutcome:
-    gate = run.ports.gate.check(attempt.dir / "gate")
+    """이슈 관문. 테스트 보호의 기준은 테스트 작성 커밋이다 (BR-21, SC-03.2)."""
+    base = run.test_commit or run.ports.workspace.find_commit(_test_message(run))
+    task = run.task
+    related = (run.issue.task_key, *(task.related if task else ()))
+    gate = run.ports.gate.check(attempt.dir / "gate", GateRequest(base, related))
     attempt.failed = gate.failed
     attempt.stage("gate", attempt.dir / "gate")
     repo = run.ports.repo
