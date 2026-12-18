@@ -389,3 +389,26 @@ def review_blockers(docs: Mapping[str, str], filename: str) -> list[Violation]:
         document_kind,
         lambda prefix: list(check_package(prefix).violations),
     )
+
+
+def excerpt(docs: Mapping[str, str], keys: Sequence[str]) -> str:
+    """관련 ID 의 정의 블록만 문서 순서대로 모은다 (AC-06.2). 없는 ID 는 건너뛴다.
+
+    스웨거 API 는 블록이 없어 그 operation JSON 을 붙인다.
+    """
+    pkg = package_view(docs)
+    wanted = set(keys)
+    parts = []
+    for definition in pkg.defined.values():
+        if definition.key not in wanted:
+            continue
+        body = "\n".join(definition.block).strip() or _operation_json(pkg, definition.key)
+        parts.append(f"### {definition.file} · {definition.key}\n{body}")
+    return "\n\n".join(parts)
+
+
+def _operation_json(pkg: PackageView, key: str) -> str:
+    for _, op in swagger_operations(pkg.swagger):
+        if op.get("operationId") == key:
+            return json.dumps(op, ensure_ascii=False, indent=2)
+    return ""

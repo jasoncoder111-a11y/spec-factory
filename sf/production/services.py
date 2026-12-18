@@ -8,34 +8,58 @@ T-10: 모델 호출 한 단계. 서버 중단은 세지 않는 시도로 닫는�
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import json
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
+from pathlib import Path
 
 from sf.production.domain import (
     ISSUE_STATES,
     REWORK_STATE,
     AttemptClose,
+    AttemptRole,
+    IssueNotRunnable,
     PlanNotApproved,
     PlanTask,
+    RunVerdict,
+    blocked_fe_count,
+    branch_name,
     close_interrupted,
+    close_judged,
+    counts_as_failure,
     ensure_can_plan,
+    ensure_can_start,
+    ensure_rerunnable,
     initial_state,
     issue_body,
     issue_labels,
     issue_title,
     parse_plan_tasks,
+    ready_issue_ids,
+    retry_exhausted,
     sync_action,
 )
 from sf.production.ports import (
     ChatMessage,
     ChatReply,
+    CheckOutcome,
+    CodingAgent,
+    ContextSource,
+    GateOutcome,
+    IssueGate,
     IssueRecord,
     IssueRepository,
     IssueTracker,
+    ModelProfile,
     ModelServer,
     ModelServerDown,
+    NewAttempt,
+    PullRequests,
+    RunIssue,
+    RunRepository,
     TrackerUnavailable,
+    Workspace,
 )
 
 
@@ -240,3 +264,398 @@ def ask_model(server: ModelServer, messages: Sequence[ChatMessage], max_tokens: 
         return ModelStep(reply=server.chat(messages, max_tokens))
     except ModelServerDown as exc:
         return ModelStep(reply=None, close=close_interrupted(), reason=str(exc))
+
+
+# ---------------------------------------------------------------- T-14 이슈 실행 루프
+
+PROMPT_VERSION = "t14-v1"
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+PLAN_MAX_TOKENS = 2048
+_FAILURE_TAIL = 40
+
+
+@dataclass(frozen=True)
+class RunPorts:
+    """sf run 이 쓰는 바깥 경계."""
+
+    repo: RunRepository
+    agent: CodingAgent
+    workspace: Workspace
+    gate: IssueGate
+    pulls: PullRequests
+    context: ContextSource
+    model: ModelServer
+
+
+@dataclass(frozen=True)
+class RunRequest:
+    """sf run 인자와 실행 값. tasks 는 실행계획 작업(관련 ID·완료 조건)을 번호로 찾는 표."""
+
+    package: str
+    run_key: str
+    device: str
+    run_dir: Path
+    number: int | None
+    human: bool
+    max_retry: int
+    tasks: Mapping[str, PlanTask]
+    profile: ModelProfile
+
+
+@dataclass(frozen=True)
+class AttemptReport:
+    """시도 하나의 화면용 요약."""
+
+    seq: int
+    role: str
+    author: str
+    outcome: str
+    stages: tuple[str, ...]
+    failed_checks: tuple[CheckOutcome, ...] = ()
+
+
+@dataclass
+class RunOutcome:
+    """sf run 한 번의 결과."""
+
+    issue: RunIssue | None
+    verdict: RunVerdict
+    attempts: list[AttemptReport] = field(default_factory=list)
+    pr_number: int | None = None
+    pr_error: str | None = None
+    retries: int = 0
+    blocked_fe: int = 0
+
+
+@dataclass
+class _IssueRun:
+    """한 이슈를 도는 동안의 상태: 포트, 요청, 실행 id, 로그 폴더, 시계, 계획."""
+
+    ports: RunPorts
+    request: RunRequest
+    issue: RunIssue
+    run_id: str
+    clock: Callable[[], datetime]
+    outcome: RunOutcome
+    plan: str = ""
+
+    @property
+    def label(self) -> str:
+        return str(self.issue.github_number or self.issue.task_key)
+
+    @property
+    def branch(self) -> str:
+        return (
+            branch_name(self.issue.github_number or 0)
+            if self.issue.github_number
+            else (f"feature-{self.issue.task_key}")
+        )
+
+    @property
+    def issue_dir(self) -> Path:
+        return self.request.run_dir / self.label
+
+    @property
+    def task(self) -> PlanTask | None:
+        return self.request.tasks.get(self.issue.task_key)
+
+    def now(self) -> str:
+        return self.clock().isoformat()
+
+
+class _Attempt:
+    """시도 하나: attempt 행과 attempt-<n>/ 폴더, 단계 기록 (stages.jsonl)."""
+
+    def __init__(self, run: _IssueRun, role: AttemptRole, author: str) -> None:
+        repo = run.ports.repo
+        self.run = run
+        self.role = role
+        self.author = author
+        self.seq = 1 + max((a.seq for a in repo.attempts(run.issue.id)), default=0)
+        self.dir = run.issue_dir / f"attempt-{self.seq}"
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.stages: list[str] = []
+        self.failed: tuple[CheckOutcome, ...] = ()
+        profile = None if author == "human" else repo.profile_id(run.request.profile, run.now())
+        prompt, response = (self.dir / f"{role}-prompt.md", self.dir / f"{role}-response.md")
+        self.prompt_path, self.response_path = prompt, response
+        with repo.transaction():
+            self.id = repo.add_attempt(
+                NewAttempt(run.issue.id, self.seq, role, author, profile,
+                           None if author == "human" else PROMPT_VERSION,
+                           str(prompt), str(response), run.now())
+            )  # fmt: skip
+
+    def stage(self, name: str, path: Path | None = None) -> None:
+        self.stages.append(name)
+        line = {"stage": name, "seq": self.seq, "role": self.role, "at": self.run.now(),
+                "path": str(path) if path else None}  # fmt: skip
+        with (self.run.issue_dir / "stages.jsonl").open("a", encoding="utf-8") as log:
+            log.write(json.dumps(line, ensure_ascii=False) + "\n")
+
+    def close(self, close: AttemptClose) -> None:
+        repo = self.run.ports.repo
+        if counts_as_failure(close):
+            self.run.outcome.retries += 1
+        with repo.transaction():
+            repo.close_attempt(self.id, close, self.run.now())
+            repo.set_issue(self.run.issue.id, "in_progress", self.run.outcome.retries,
+                           self.run.branch)  # fmt: skip
+        self.run.outcome.attempts.append(
+            AttemptReport(self.seq, self.role, self.author, close.outcome, tuple(self.stages),
+                          self.failed)
+        )  # fmt: skip
+
+
+def _test_passed(repo: RunRepository, issue_id: str) -> bool:
+    """이어서 하기: 테스트 시도가 이미 통과했으면 구현부터 한다."""
+    return any(
+        a.role == "test" and a.close is not None and a.close.outcome == "pass"
+        for a in repo.attempts(issue_id)
+    )
+
+
+def _conditions(task: PlanTask | None) -> str:
+    if task is None:
+        return "- (실행계획에서 찾지 못함)"
+    return "\n".join(f"- {c}" for c in task.conditions) or "- (완료 조건 없음)"
+
+
+def _write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _plan_messages(run: _IssueRun, context: str) -> list[ChatMessage]:
+    return [
+        ChatMessage(
+            "system", "너는 이슈 하나의 작업 계획을 짧은 번호 목록으로 쓴다. 코드는 쓰지 않는다."
+        ),
+        ChatMessage(
+            "user",
+            f"이슈: {run.issue.title}\n\n완료 조건:\n{_conditions(run.task)}\n\n"
+            f"관련 문서:\n{context}",
+        ),
+    ]
+
+
+def _test_prompt(run: _IssueRun, context: str) -> str:
+    return (
+        f"이슈 #{run.label} {run.issue.title} 의 테스트만 작성하라. 구현 코드는 쓰지 않는다.\n"
+        f"완료 조건마다 실패하는 테스트가 하나 이상 있어야 한다.\n\n"
+        f"완료 조건:\n{_conditions(run.task)}\n\n계획:\n{run.plan}\n\n관련 문서:\n{context}\n"
+    )
+
+
+def _implement_prompt(run: _IssueRun, context: str, failures: str) -> str:
+    retry = f"\n지난 관문 실패 출력:\n{failures}\n" if failures else ""
+    return (
+        f"이슈 #{run.label} {run.issue.title} 를 구현하라. 이미 커밋된 테스트를 모두 통과시켜라.\n"
+        f"테스트를 고치지 말고, 지우거나 건너뛰지도 마라 (BR-21).\n\n"
+        f"완료 조건:\n{_conditions(run.task)}\n\n계획:\n{run.plan}\n\n"
+        f"관련 문서:\n{context}\n{retry}"
+    )
+
+
+def _failure_text(checks: Sequence[CheckOutcome]) -> str:
+    """재시도 프롬프트에 붙일 실패 검사 이름과 원본 출력 끝부분 (SC-03.1)."""
+    parts = []
+    for check in checks:
+        path = Path(check.output_path)
+        tail = (
+            path.read_text(encoding="utf-8").splitlines()[-_FAILURE_TAIL:] if path.is_file() else []
+        )
+        parts.append(
+            f"[검사 {check.check_no} {check.name}] {check.metric or ''}\n" + "\n".join(tail)
+        )
+    return "\n\n".join(parts)
+
+
+def _test_attempt(run: _IssueRun, keys: Sequence[str]) -> str | None:
+    """브랜치 → 문서 부분 → 계획 → 테스트 작성. 통과하면 문서 부분을 돌려준다."""
+    attempt = _Attempt(run, "test", "agent")
+    run.ports.workspace.start_branch(run.branch)
+    attempt.stage("branch")
+    context = run.ports.context.excerpt(keys)
+    attempt.stage("extract", _write(attempt.dir / "context.md", context))
+    try:
+        reply = run.ports.model.chat(_plan_messages(run, context), PLAN_MAX_TOKENS)
+        run.plan = reply.content
+        attempt.stage("plan", _write(attempt.dir / "plan.md", run.plan))
+        result = run.ports.agent.run(
+            "test",
+            _write(attempt.prompt_path, _test_prompt(run, context)).read_text(encoding="utf-8"),
+            attempt.response_path,
+        )
+    except ModelServerDown:
+        attempt.close(close_interrupted())
+        return None
+    attempt.stage("test", attempt.response_path)
+    committed = (
+        result.ok and run.ports.workspace.commit_all(f"#{run.label} 테스트 작성") is not None
+    )
+    attempt.close(close_judged(committed))
+    return context if committed else ""
+
+
+def _gate(run: _IssueRun, attempt: _Attempt) -> GateOutcome:
+    gate = run.ports.gate.check(attempt.dir / "gate")
+    attempt.failed = gate.failed
+    attempt.stage("gate", attempt.dir / "gate")
+    repo = run.ports.repo
+    with repo.transaction():
+        repo.add_gate(run.run_id, attempt.id, run.ports.workspace.head(), gate, run.now())
+    return gate
+
+
+def _open_pr(run: _IssueRun, attempt: _Attempt) -> None:
+    task = run.task
+    related = ", ".join(task.related) if task else ""
+    author = "사람 작성" if attempt.author == "human" else "에이전트"
+    body = (
+        f"Closes #{run.label}\n\n관련: {related or '없음'}\n\n"
+        f"공장 실행 {run.request.run_key}, 시도 {attempt.seq}회째 ({author}).\n"
+        "공장은 PR 을 열기만 하고 병합하지 않는다 (BR-12).\n"
+    )
+    title = f"#{run.label} [{run.issue.area.upper()}] {run.issue.task_key} {run.issue.title}"
+    try:
+        run.ports.workspace.push(run.branch)
+        number = run.ports.pulls.open_pr(run.branch, title, body)
+    except TrackerUnavailable as exc:
+        run.outcome.pr_error = (str(exc).strip().splitlines() or [""])[0]
+        run.outcome.verdict = "fail"
+        return
+    attempt.stage("pr")
+    repo = run.ports.repo
+    with repo.transaction():
+        repo.set_issue(run.issue.id, "review", run.outcome.retries, run.branch)
+        repo.set_pr(run.issue.id, number)
+    run.outcome.pr_number = number
+    run.outcome.verdict = "pass"
+
+
+def _implement_attempt(run: _IssueRun, context: str, failures: str) -> GateOutcome | None:
+    """구현 → 관문. 서버가 죽으면 None."""
+    attempt = _Attempt(run, "implement", "agent")
+    if not run.outcome.attempts or run.outcome.attempts[-1].role != "test":
+        run.ports.workspace.start_branch(run.branch)
+        attempt.stage("branch")
+    prompt = _write(attempt.prompt_path, _implement_prompt(run, context, failures))
+    try:
+        run.ports.agent.run("implement", prompt.read_text(encoding="utf-8"), attempt.response_path)
+    except ModelServerDown:
+        attempt.close(close_interrupted())
+        return None
+    attempt.stage("implement", attempt.response_path)
+    run.ports.workspace.commit_all(f"#{run.label} 구현 (시도 {attempt.seq})")
+    gate = _gate(run, attempt)
+    attempt.close(close_judged(gate.passed))
+    if gate.passed:
+        _open_pr(run, attempt)
+    return gate
+
+
+def _set_state(run: _IssueRun, state: str) -> None:
+    repo = run.ports.repo
+    with repo.transaction():
+        repo.set_issue(run.issue.id, state, run.outcome.retries, run.branch)
+
+
+def _agent_loop(run: _IssueRun) -> None:
+    """테스트 시도(통과 전까지) → 구현 시도. 세는 실패가 상한에 이르면 사람 필요 (BR-10)."""
+    repo, limit = run.ports.repo, run.request.max_retry
+    task = run.task
+    keys = (run.issue.task_key, *(task.related if task else ()))
+    context, failures = "", ""
+    while not retry_exhausted(run.outcome.retries, limit):
+        if not _test_passed(repo, run.issue.id):
+            written = _test_attempt(run, keys)
+            if written is None:
+                run.outcome.verdict = "aborted"
+                return
+            context = written
+            continue
+        context = context or run.ports.context.excerpt(keys)
+        gate = _implement_attempt(run, context, failures)
+        if gate is None:
+            run.outcome.verdict = "aborted"
+            return
+        if gate.passed:
+            return
+        failures = _failure_text(gate.failed)
+    run.outcome.verdict = "needs_human"
+
+
+def _human_attempt(run: _IssueRun) -> None:
+    """사람이 고친 커밋을 같은 관문에 올린다. author=human (AC-06.6, BR-23)."""
+    attempt = _Attempt(run, "implement", "human")
+    _write(attempt.prompt_path, f"사람 작성 커밋 {run.ports.workspace.head()} 을 관문에 올림\n")
+    _write(attempt.response_path, "")
+    gate = _gate(run, attempt)
+    attempt.close(close_judged(gate.passed))
+    if gate.passed:
+        _open_pr(run, attempt)
+        return
+    run.outcome.verdict = "fail"
+    _set_state(run, "needs_human")
+
+
+def _select(repo: RunRepository, request: RunRequest, outcome: RunOutcome) -> RunIssue | None:
+    """번호가 있으면 그 이슈, 없으면 끊긴 이슈를 먼저 잇고 다음은 준비된 첫 이슈."""
+    package_id = repo.package_id(request.package)
+    issues = repo.run_issues(package_id) if package_id else []
+    approved = repo.backend_approved()
+    if request.number is not None:
+        found = next((i for i in issues if i.github_number == request.number), None)
+        if found is None:
+            raise IssueNotRunnable(request.number, None)
+        ensure_rerunnable(request.number, found.state)
+        ensure_can_start(found.area, approved)
+        return found
+    deps = repo.dependencies(package_id or "")
+    outcome.blocked_fe = blocked_fe_count(issues, deps, approved)
+    resumed = [i for i in issues if i.state == "in_progress"]
+    ready = set(ready_issue_ids(issues, deps, approved))
+    return next(iter(resumed), None) or next((i for i in issues if i.id in ready), None)
+
+
+def run_issue(
+    ports: RunPorts, request: RunRequest, clock: Callable[[], datetime] = _utc_now
+) -> RunOutcome:
+    """이슈 하나를 브랜치 → 문서 부분 → 계획 → 테스트 → 구현 → 관문 → PR 로 돈다 (F-06).
+
+    fe 이슈는 backend 승인이 유효해야 시작한다(BackendNotApproved). 끝난 이슈는 IssueNotRunnable.
+    """
+    repo = ports.repo
+    outcome = RunOutcome(None, "idle")
+    issue = _select(repo, request, outcome)
+    if issue is None:
+        return outcome
+    outcome.issue = issue
+    with repo.transaction():
+        run_id = repo.start_run(request.run_key, request.device, clock().isoformat())
+    run = _IssueRun(ports, request, issue, run_id, clock, outcome)
+    run.issue_dir.mkdir(parents=True, exist_ok=True)
+    # 사람 필요에서 다시 돌리면 시도 횟수를 처음부터 센다 (도메인정의서 §4.1, BR-23)
+    outcome.retries = 0 if issue.state == "needs_human" else issue.retry_count
+    _set_state(run, "in_progress")
+    if request.human:
+        _human_attempt(run)
+    else:
+        _agent_loop(run)
+    if outcome.verdict == "needs_human":
+        _set_state(run, "needs_human")
+    with repo.transaction():
+        repo.finish_run(run_id, clock().isoformat(), _run_verdict(outcome.verdict))
+    return outcome
+
+
+def _run_verdict(verdict: RunVerdict) -> str:
+    """run.verdict 는 pass·fail·needs_human 세 값이다. 끊김·대기 없음은 fail 로 남긴다."""
+    return verdict if verdict in ("pass", "needs_human") else "fail"
