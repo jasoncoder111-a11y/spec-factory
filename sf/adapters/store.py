@@ -15,7 +15,14 @@ from pathlib import Path
 
 from sf.production.domain import PlanTask
 from sf.production.ports import IssueRecord
-from sf.spec.ports import DocumentRecord, ItemRecord, ItemSummary, LinkRecord, TraceRef
+from sf.spec.ports import (
+    CheckRecord,
+    DocumentRecord,
+    ItemRecord,
+    ItemSummary,
+    LinkRecord,
+    TraceRef,
+)
 
 SCHEMA_VERSION = 1
 
@@ -49,11 +56,19 @@ def open_store(path: Path) -> sqlite3.Connection:
     return conn
 
 
-class SqliteSpecRepository:
-    """명세 저장소의 SQLite 구현 (T-08, ERD spec_package·spec_document·spec_item·trace_link)."""
+def _new_id() -> str:
+    return str(uuid.uuid4())
 
-    def __init__(self, conn: sqlite3.Connection) -> None:
+
+class SqliteSpecRepository:
+    """명세 저장소의 SQLite 구현 (T-08, ERD spec_package·spec_document·spec_item·trace_link).
+
+    T-09: 문서 상태 읽기와 spec_check 기록.
+    """
+
+    def __init__(self, conn: sqlite3.Connection, new_id: Callable[[], str] = _new_id) -> None:
         self._conn = conn
+        self._new_id = new_id
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
@@ -96,6 +111,29 @@ class SqliteSpecRepository:
             "ORDER BY d.created_at DESC, d.id LIMIT 1",
             package_id,
             kind,
+        )
+
+    def document_status(self, package_id: str, kind: str, version: str) -> str | None:
+        return self._one(
+            "SELECT status FROM spec_document WHERE package_id = ? AND kind = ? AND version = ?",
+            package_id,
+            kind,
+            version,
+        )
+
+    def add_check(self, record: CheckRecord) -> None:
+        self._conn.execute(
+            "INSERT INTO spec_check (id, created_at, package_id, package_hash, verdict, "
+            "violation_count, report_path) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                self._new_id(),
+                record.created_at,
+                record.package_id,
+                record.package_hash,
+                record.verdict,
+                record.violation_count,
+                record.report_path,
+            ),
         )
 
     def add_document(self, record: DocumentRecord) -> None:
@@ -188,10 +226,6 @@ class SqliteSpecRepository:
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
-
-
-def _new_id() -> str:
-    return str(uuid.uuid4())
 
 
 def _iso(moment: datetime) -> str:
