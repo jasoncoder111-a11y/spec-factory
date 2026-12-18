@@ -55,11 +55,27 @@ class GhCliIssues:
         args = ["create", "--title", title, "--body", body]
         for label in labels:
             args += ["--label", label]
-        url = self._gh(args).stdout.strip()
+        try:
+            url = self._gh(args).stdout.strip()
+        except TrackerUnavailable as exc:
+            if "label" not in str(exc).lower():
+                raise
+            self._create_labels(labels)
+            url = self._gh(args).stdout.strip()
         try:
             return int(url.rstrip("/").rsplit("/", 1)[-1])
         except ValueError as exc:
             raise TrackerUnavailable(f"gh 출력에서 이슈 번호를 읽지 못함: {url}") from exc
+
+    def _create_labels(self, labels: list[str]) -> None:
+        """저장소에 없는 라벨을 만든다. --force 라 이미 있어도 실패하지 않는다 (F-05)."""
+        for label in labels:
+            try:
+                result = self._run(["gh", "label", "create", label, "--force"])
+            except OSError as exc:
+                raise TrackerUnavailable(f"gh 실행 불가: {exc}") from exc
+            if result.returncode != 0:
+                raise TrackerUnavailable(result.stderr.strip() or f"라벨 생성 실패: {label}")
 
     def issue_state(self, number: int) -> str:
         result = self._gh(["view", str(number), "--json", "state"])
