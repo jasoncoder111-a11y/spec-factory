@@ -4,6 +4,7 @@ llama.cpp `llama-server`, Ollama, MLX `mlx_lm.server` 는 모두 OpenAI 호환
 `/v1/chat/completions` 를 연다. 서버마다 다른 것은 기본 주소뿐이라 클래스 하나와
 등록표(SERVER_KINDS)로 다룬다. 새 서버는 등록표에 항목을 더해 붙인다(개방·폐쇄).
 모델 추론은 localhost 서버로만 한다 (NFR-03).
+T-11: 문서 평가 모델(ReviewModel 포트)은 같은 서버에 질문 하나를 보내는 얇은 감싸개다.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from sf.production.ports import ChatMessage, ChatReply, ModelRequestRejected, ModelServerDown
+from sf.spec.ports import ReviewModelUnavailable
 
 # 서버 종류 → 기본 주소 (각 서버의 기본 포트).
 SERVER_KINDS: dict[str, str] = {
@@ -103,3 +105,21 @@ class OpenAICompatibleServer:
         if status >= 400:
             raise ModelRequestRejected(f"모델 서버가 요청을 거부 {status}: {body[:200]!r}")
         return _parse_reply(body)
+
+
+class ServerReviewModel:
+    """ReviewModel 포트 구현: 질문 하나를 모델 서버에 보내고 답 본문을 돌려준다 (T-11)."""
+
+    def __init__(self, server: OpenAICompatibleServer, name: str) -> None:
+        self._server = server
+        self._name = name
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    def ask(self, prompt: str, max_tokens: int) -> str:
+        try:
+            return self._server.chat([ChatMessage("user", prompt)], max_tokens).content
+        except (ModelServerDown, ModelRequestRejected) as exc:
+            raise ReviewModelUnavailable(str(exc)) from exc

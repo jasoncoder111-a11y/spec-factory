@@ -4,6 +4,7 @@ T-08: 명세 문서 파서와 ID 추출 (F-04, PRD §1.1·§6.1·§6.2, BR-22).
 T-07: 프로젝트 생성 거부 규칙 (F-01, WF-F01, 7-cli-spec `sf new`).
 T-33: 추적 링크를 따라 하류로 닿는 항목 찾기 (F-18, AC-18.1, WF-F10).
 T-09: 명세 점검 check_package (F-04, AC-04.1~04.3). 규칙 등록표는 sf.spec.rules.
+T-11: 평가를 막는 점검 위반 review_blockers (F-03). 평가 규칙은 sf.spec.review.
 순수 함수만 둔다. 표준 라이브러리 외 의존 없음.
 """
 
@@ -16,6 +17,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from sf.spec import review as _review
 from sf.spec.rules import (
     Citation,
     Definition,
@@ -376,3 +378,14 @@ def package_hash(docs: Mapping[str, str]) -> str:
     """명세 패키지 해시: 문서 8종의 (파일명, 내용 해시)를 파일명 순으로 이은 SHA-256."""
     parts = (f"{name}:{_sha256(docs[name])}" for name in sorted(docs) if document_kind(name))
     return _sha256("\n".join(parts))
+
+
+def review_blockers(docs: Mapping[str, str], filename: str) -> list[Violation]:
+    """문서 평가를 막는 이 문서의 점검 위반 (F-03, 7-cli-spec `sf review` 종료 1)."""
+    return _review.review_blockers(
+        docs,
+        filename,
+        tuple(DOCUMENT_KINDS.values()),
+        document_kind,
+        lambda prefix: list(check_package(prefix).violations),
+    )

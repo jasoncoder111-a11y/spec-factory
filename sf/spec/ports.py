@@ -4,6 +4,7 @@ T-08: 명세 반입이 쓰는 저장소 경계 (ERD spec_package·spec_document�
 T-07: 프로젝트 생성이 쓰는 파일·git·GitHub 경계 (F-01, AC-01.3, AC-01.4).
 T-33: 영향 범위 조회가 쓰는 항목·추적 링크 읽기 (F-18, AC-18.1).
 T-09: 명세 점검이 쓰는 문서 상태 읽기와 점검 기록 (F-04, ERD spec_check).
+T-11: 문서 평가가 쓰는 평가 모델 경계와 평가 기록 (F-03, ERD review).
 """
 
 from __future__ import annotations
@@ -87,6 +88,32 @@ class TraceRef:
     link_kind: str
 
 
+@dataclass(frozen=True)
+class ReviewRecord:
+    """review 한 행 (id 는 저장소가 붙인다). 기준마다 한 행."""
+
+    created_at: str
+    document_id: str
+    reviewer_model: str
+    criterion: str
+    score: int
+    finding_count: int
+    report_path: str
+
+
+class ReviewModelUnavailable(Exception):
+    """평가 모델 서버에 연결할 수 없다 (7-cli-spec `sf review` 종료 3)."""
+
+
+class ReviewModel(Protocol):
+    """문서 평가 모델. name 은 기록에 남는 모델 이름. 서버가 없으면 ReviewModelUnavailable."""
+
+    @property
+    def name(self) -> str: ...
+
+    def ask(self, prompt: str, max_tokens: int) -> str: ...
+
+
 class SpecRepository(Protocol):
     """명세 저장소. 어댑터가 트랜잭션 경계를 제공한다."""
 
@@ -118,6 +145,14 @@ class SpecRepository(Protocol):
 
     def trace_refs(self, package_id: str) -> list[TraceRef]:
         """패키지 항목에서 나가는 모든 추적 링크 (항목 간·코드·테스트)."""
+        ...
+
+    def document_id(self, package_id: str, kind: str, version: str) -> str | None: ...
+
+    def add_review(self, record: ReviewRecord) -> None: ...
+
+    def mark_reviewed(self, document_id: str) -> None:
+        """초안(draft) 문서만 평가완료(reviewed)로 바꾼다. 다른 상태는 그대로 둔다."""
         ...
 
 

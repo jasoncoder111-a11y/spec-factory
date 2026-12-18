@@ -46,8 +46,8 @@
 # 주 모델 (포트 8081)
 llama-server -m ~/models/Qwen3.6-35B-A3B-UD-IQ3_S.gguf -ngl 99 -c 16384 --host 127.0.0.1 --port 8081 --jinja
 
-# 리뷰 모델 (포트 8082)
-llama-server -m ~/models/gpt-oss-20b-MXFP4.gguf -ngl 99 -c 16384 --host 127.0.0.1 --port 8082 --jinja
+# 리뷰 모델 (포트 8082). 문서 평가(sf review)는 큰 문서(스웨거 약 40KB)를 통째로 넣으므로 문맥 32K
+llama-server -m ~/models/gpt-oss-20b-MXFP4.gguf -ngl 99 -c 32768 --host 127.0.0.1 --port 8082 --jinja
 ```
 
 응답 확인:
@@ -57,7 +57,7 @@ curl -s http://127.0.0.1:8081/v1/chat/completions -H 'Content-Type: application/
   -d '{"messages":[{"role":"user","content":"Say OK."}],"max_tokens":64}'
 ```
 
-`-ngl 99`는 모든 층을 GPU(Metal)에 올린다. 문맥 길이는 측정 기준으로 16,384 토큰을 썼다.
+`-ngl 99`는 모든 층을 GPU(Metal)에 올린다. §5 측정은 문맥 16,384 토큰 기준이다. `sf review`의 기본 평가 모델 주소는 `http://127.0.0.1:8082`(프로젝트 `sf.toml`의 `[models]`)다.
 
 ## 5. 측정값 (모델 하나씩 단독 구동)
 
