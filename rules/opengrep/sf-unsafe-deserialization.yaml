@@ -1,0 +1,13 @@
+rules:
+  - id: sf-unsafe-deserialization
+    languages: [python]
+    severity: ERROR
+    message: 신뢰할 수 없는 데이터를 객체로 복원하지 않는다(OWASP A08). json 이나 yaml.safe_load 를 쓴다.
+    metadata: {owasp: "A08:2021", ref: "NFR-07"}
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: marshal.loads(...)
+      - patterns:
+          - pattern: yaml.load(...)
+          - pattern-not: yaml.load(..., Loader=yaml.SafeLoader, ...)

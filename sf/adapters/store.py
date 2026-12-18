@@ -15,6 +15,7 @@ from pathlib import Path
 
 from sf.approval.domain import FindingAnswer
 from sf.approval.ports import ApprovalRecord, NewApproval
+from sf.gate.backend import BackendChecks
 from sf.production.domain import AttemptClose, PlanTask
 from sf.production.ports import (
     AttemptRow,
@@ -565,3 +566,55 @@ class SqliteRunRepository:
 
     def set_pr(self, issue_id: str, pr_number: int) -> None:
         self._conn.execute("UPDATE issue SET pr_number = ? WHERE id = ?", (pr_number, issue_id))
+
+
+class SqliteGateRepository:
+    """관문 기록의 SQLite 구현 (T-19, ERD run·gate_result·check_result). gate=backend."""
+
+    def __init__(self, conn: sqlite3.Connection, new_id: Callable[[], str] = _new_id) -> None:
+        self._conn = conn
+        self._new_id = new_id
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        self._conn.execute("COMMIT")
+
+    def start_gate_run(self, run_key: str, device: str, commit_sha: str, started_at: str) -> str:
+        run_id = self._new_id()
+        self._conn.execute(
+            "INSERT INTO run (id, created_at, run_key, kind, device, commit_sha, started_at) "
+            "VALUES (?, ?, ?, 'gate', ?, ?, ?)",
+            (run_id, started_at, run_key, device, commit_sha, started_at),
+        )
+        return run_id
+
+    def add_backend_gate(
+        self, run_id: str, commit_sha: str, result: BackendChecks, created_at: str
+    ) -> str:
+        gate_id = self._new_id()
+        verdict = "fail" if result.failed else "pass"
+        self._conn.execute(
+            "INSERT INTO gate_result (id, created_at, run_id, attempt_id, gate, commit_sha, "
+            "verdict) VALUES (?, ?, ?, NULL, 'backend', ?, ?)",
+            (gate_id, created_at, run_id, commit_sha, verdict),
+        )
+        for c in result.checks:
+            self._conn.execute(
+                "INSERT INTO check_result (id, created_at, gate_result_id, check_no, check_name, "
+                "tool, tool_version, verdict, metric, output_path) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (self._new_id(), created_at, gate_id, c.check_no, c.name, c.tool,
+                 c.tool_version, c.verdict, c.metric, c.output_path),
+            )  # fmt: skip
+        return gate_id
+
+    def finish_run(self, run_id: str, ended_at: str, verdict: str) -> None:
+        self._conn.execute(
+            "UPDATE run SET ended_at = ?, verdict = ? WHERE id = ?", (ended_at, verdict, run_id)
+        )

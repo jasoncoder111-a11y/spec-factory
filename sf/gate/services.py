@@ -1,13 +1,27 @@
 """검증 컨텍스트 유스케이스 (아키텍처 §3.2).
 
 T-18: 문서-코드 동기화 검사 (F-08, AC-08.1~08.3, ERD §7, PRD §7.2 검사 11·12, BR-22).
+T-19: 백엔드 마감 관문 (F-07, PRD §7.2, AC-09.7, BR-28).
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 
+from sf.gate.backend import (
+    GUIDE_PATH,
+    BackendChecks,
+    ReviewNote,
+    backend_exit,
+    parse_review_notes,
+    render_integration_guide,
+    render_review,
+    review_prompt,
+)
 from sf.gate.domain import (
     CHECK_DOC_SYNC,
     DocSyncReport,
@@ -18,11 +32,18 @@ from sf.gate.domain import (
     compare_schema,
     parse_schema_sql,
 )
-from sf.gate.ports import BackendInspector
+from sf.gate.ports import (
+    BackendInspector,
+    BackendProject,
+    GateRepository,
+    Reviewer,
+    ReviewerUnavailable,
+)
 
 SWAGGER_DOC = "7-swagger.json"
 SCHEMA_DOC = "schema.sql"
 ERD_DOC = "6-erd.md"
+REVIEW_JSON = "review.json"  # sf approve backend 가 확인 항목으로 읽는다 (AC-09.7)
 
 
 def _missing(name: str) -> SyncFinding:
@@ -65,3 +86,87 @@ def check_doc_sync(
         findings += compare_erd_tables(erd, [m.db_table for m in backend.models()])
     findings += check_ent_trace(backend.models(), spec_ent_ids)
     return DocSyncReport(findings=tuple(findings))
+
+
+# ---------------------------------------------------------------- T-19 백엔드 마감 관문
+
+REVIEW_BUDGET = 60_000  # 검토 모델(문맥 32K)에 넣는 코드 글자 수 상한
+REVIEW_MAX_TOKENS = 8192  # gpt-oss 는 생각 과정이 먼저 나와 넉넉히 준다 (T-11 과 같음)
+
+
+@dataclass(frozen=True)
+class BackendGatePorts:
+    repo: GateRepository
+    project: BackendProject
+    reviewer: Reviewer | None  # None 이면 검토 의견 생략 (--skip-review)
+
+
+@dataclass(frozen=True)
+class BackendGateRequest:
+    project_name: str
+    run_key: str
+    device: str
+    out_dir: Path  # .sf/runs/<RUN-ID>/backend
+
+
+@dataclass(frozen=True)
+class BackendGateOutcome:
+    commit: str
+    result: BackendChecks
+    verdict: str
+    exit_code: int
+    notes: tuple[ReviewNote, ...]
+    review_path: str | None
+    review_error: str | None
+    guide_path: str | None
+
+
+def _review(ports: BackendGatePorts, out_dir: Path, commit: str
+            ) -> tuple[tuple[ReviewNote, ...], str | None, str | None]:  # fmt: skip
+    """검토 모델 의견을 받아 기록한다. 판정과 무관하다 (AC-09.7)."""
+    reviewer = ports.reviewer
+    if reviewer is None:
+        return (), None, None
+    prompt, files = review_prompt(ports.project.sources(), REVIEW_BUDGET)
+    try:
+        answer = reviewer.ask(prompt, REVIEW_MAX_TOKENS)
+    except ReviewerUnavailable as exc:
+        return (), None, str(exc)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "review-prompt.md").write_text(prompt, encoding="utf-8")
+    if not answer.strip():
+        return (), None, "검토 모델이 빈 답을 냈습니다 (출력 상한 안에 끝내지 못함)"
+    notes = parse_review_notes(answer)
+    (out_dir / "review-answer.md").write_text(answer, encoding="utf-8")
+    data = {
+        "commit": commit,
+        "model": reviewer.name,
+        "notes": [{"area": n.area, "location": n.location, "text": n.text} for n in notes],
+    }
+    (out_dir / REVIEW_JSON).write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
+    review = out_dir / "review.md"
+    review.write_text(render_review(notes, reviewer.name, commit, files), encoding="utf-8")
+    return notes, str(review), None
+
+
+def run_backend_gate(
+    ports: BackendGatePorts, request: BackendGateRequest, clock: Callable[[], datetime]
+) -> BackendGateOutcome:
+    """백엔드 마감 관문 (T-19, F-07, PRD §7.2). 통과하면 통합 가이드를 만든다 (F-13)."""
+    commit = ports.project.head()
+    started = clock().isoformat()
+    with ports.repo.transaction():
+        run_id = ports.repo.start_gate_run(request.run_key, request.device, commit, started)
+    result = ports.project.check(request.out_dir)
+    verdict, exit_code = backend_exit(result)
+    with ports.repo.transaction():
+        ports.repo.add_backend_gate(run_id, commit, result, clock().isoformat())
+    notes, review_path, review_error = _review(ports, request.out_dir, commit)
+    guide = None
+    if verdict == "pass":
+        text = render_integration_guide(request.project_name, ports.project.openapi(), commit)
+        guide = ports.project.write(GUIDE_PATH, text)
+    with ports.repo.transaction():
+        ports.repo.finish_run(run_id, clock().isoformat(), verdict)
+    return BackendGateOutcome(commit, result, verdict, exit_code, notes, review_path,
+                              review_error, guide)  # fmt: skip

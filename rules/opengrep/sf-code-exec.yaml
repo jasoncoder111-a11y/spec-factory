@@ -1,0 +1,12 @@
+rules:
+  - id: sf-code-exec
+    languages: [python]
+    severity: ERROR
+    message: 문자열을 코드나 셸 명령으로 실행하지 않는다(OWASP A03 명령 주입).
+    metadata: {owasp: "A03:2021", ref: "NFR-07"}
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+      - pattern: subprocess.$F(..., shell=True, ...)

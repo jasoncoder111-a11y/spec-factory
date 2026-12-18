@@ -1,13 +1,17 @@
 """검증 컨텍스트 포트: 외부 경계 Protocol (아키텍처 §3.2).
 
 T-18: 생성 시스템 백엔드 조회 포트 (F-08, ERD §7).
+T-19: 백엔드 마감 관문 포트 (F-07, AC-09.7).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import AbstractContextManager
+from pathlib import Path
 from typing import Any, Protocol
 
+from sf.gate.backend import BackendChecks
 from sf.gate.domain import ModelInfo, SchemaEntry
 
 
@@ -25,3 +29,62 @@ class BackendInspector(Protocol):
     def models(self) -> list[ModelInfo]:
         """생성 시스템 앱(apps.*) 모델 정보."""
         ...
+
+
+# ---------------------------------------------------------------- T-19 백엔드 마감 관문
+
+
+class ReviewerUnavailable(Exception):
+    """검토 모델 서버에 연결할 수 없다. 관문 판정에는 영향이 없다 (AC-09.7)."""
+
+
+class Reviewer(Protocol):
+    """검토 모델 (구현에 쓰지 않은 모델, BR-06). name 은 기록에 남는 모델 이름."""
+
+    @property
+    def name(self) -> str: ...
+
+    def ask(self, prompt: str, max_tokens: int) -> str:
+        """질문 하나에 답 본문. 서버가 없으면 ReviewerUnavailable."""
+        ...
+
+
+class BackendProject(Protocol):
+    """생성 시스템 저장소: 마감 관문 검사, 현재 커밋, 검토할 코드, OpenAPI, 파일 쓰기 (T-19)."""
+
+    def head(self) -> str:
+        """현재 커밋 해시."""
+        ...
+
+    def check(self, out_dir: Path) -> BackendChecks:
+        """PRD §7.2 마감 관문 검사(1·5·7·8·10·12·14). 원본 출력은 out_dir 에."""
+        ...
+
+    def sources(self) -> dict[str, str]:
+        """검토 모델이 읽을 업무 코드 (backend 기준 경로 → 내용, 마이그레이션·테스트 제외)."""
+        ...
+
+    def openapi(self) -> Mapping[str, Any]:
+        """구현에서 다시 뽑은 OpenAPI."""
+        ...
+
+    def write(self, rel_path: str, text: str) -> str:
+        """프로젝트 기준 경로에 쓰고 그 경로를 돌려준다."""
+        ...
+
+
+class GateRepository(Protocol):
+    """관문 기록 저장소 (ERD run·gate_result·check_result). 어댑터가 트랜잭션을 준다."""
+
+    def transaction(self) -> AbstractContextManager[None]: ...
+
+    def start_gate_run(self, run_key: str, device: str, commit_sha: str, started_at: str) -> str:
+        """run(kind=gate) 을 만들고 id 를 돌려준다."""
+        ...
+
+    def add_backend_gate(self, run_id: str, commit_sha: str, result: BackendChecks,
+                         created_at: str) -> str:  # fmt: skip
+        """gate_result(gate=backend) 와 check_result 를 남기고 gate_result id 를 돌려준다."""
+        ...
+
+    def finish_run(self, run_id: str, ended_at: str, verdict: str) -> None: ...

@@ -26,6 +26,7 @@
 | Ollama | 0.40.17 | 설치되어 있으나 이 작업에서는 쓰지 않음 |
 | uv | 0.13.12 | Homebrew |
 | git | 2.50.1 (Apple Git-155) | macOS 기본 |
+| Opengrep | 2.2.0 (LGPL-2.1) | GitHub 공식 릴리스 `opengrep_osx_arm64`를 `~/.local/bin/opengrep`에 둠. SHA-256 `d7883ca8…5f26618`(릴리스 digest와 일치), sigstore 서명 인증서 확인 (2026-12-18, T-19) |
 
 모델 구동은 llama.cpp `llama-server`로 한다. OpenAI 호환 API(`/v1/chat/completions`)를 localhost에 연다.
 

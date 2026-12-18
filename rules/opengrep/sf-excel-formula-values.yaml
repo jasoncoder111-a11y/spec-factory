@@ -1,0 +1,7 @@
+rules:
+  - id: sf-excel-formula-values
+    languages: [python]
+    severity: ERROR
+    message: 엑셀 가져오기는 수식을 계산하지 않고 수식 문자열 그대로 읽는다(BR-27). data_only=True 를 쓰지 않는다.
+    metadata: {ref: "BR-27, NFR-07"}
+    pattern: load_workbook(..., data_only=True, ...)

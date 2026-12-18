@@ -23,6 +23,7 @@ from sf.gate.protection import FileChange, protection_findings
 from sf.gate.scans import (
     COVERAGE_MIN,
     ScanFinding,
+    classify_license,
     coverage_total,
     external_url_findings,
     license_findings,
@@ -41,6 +42,8 @@ STRUCTURE_LIMITS = (
     "--config", "lint.pylint.max-statements=50",
 )  # fmt: skip
 _VENVS = (Path("backend/.venv/bin"), Path(".venv/bin"))
+# 공장 자체 Opengrep 규칙 (T-19, 기획서 D-09). 공장 저장소의 rules/opengrep.
+OPENGREP_RULES = Path(__file__).resolve().parents[2] / "rules" / "opengrep"
 _DOC_FILES = {
     "7-swagger.json": "7-swagger.json",
     "schema.sql": "schema.sql",
@@ -91,7 +94,9 @@ def _command_check(ctx: _Context, head: Head, *runs: _Run) -> CheckOutcome:
     """모든 명령이 0 으로 끝나야 통과. 지표는 처음 실패한 명령(없으면 마지막)의 끝 줄."""
     failed = [run for run in runs if run.code != 0]
     text = "\n".join(run.text for run in runs)
-    metric = _last_line(failed[0].text if failed else runs[-1].text)
+    metric = _last_line(failed[0].text if failed else runs[-1].text) or (
+        "출력 없음" if failed else "이상 없음"
+    )
     return _outcome(ctx, head, "fail" if failed else "pass", metric, text)
 
 
@@ -198,10 +203,13 @@ class IssueGateTools:
         protect: tuple[str, ...] = (),
         runner: FolderRunner = run_in,
         inspect: Inspect = DjangoBackend,
+        rules: Path = OPENGREP_RULES,
     ) -> None:
         self._t = _Tools(root, runner)
         self._protect = protect
         self._inspect = inspect
+        self._rules = rules
+        self.licenses: list[tuple[str, str]] = []  # 마지막 검사 10 의 (패키지, 라이선스 분류)
 
     def _c01_tests(self, ctx: _Context) -> CheckOutcome:
         run = self._t.module("coverage", "run", "-m", "pytest", "-q")
@@ -242,9 +250,24 @@ class IssueGateTools:
         return _command_check(ctx, head, made, checked)
 
     def _c07_security(self, ctx: _Context) -> CheckOutcome:
-        run = self._t.tool("bandit", "-q", "-r", ".", "-lll", "-x", "./.venv,./node_modules")
-        head = (7, "보안 정적 분석", "bandit", self._t.tool_version("bandit"))
-        return _command_check(ctx, head, run)
+        """Bandit 높음 등급 + Opengrep 자체 규칙(Django·OWASP, 기획서 D-09)."""
+        bandit = self._t.tool("bandit", "-q", "-r", ".", "-lll", "-x", "./.venv,./node_modules")
+        opengrep = self._t.tool(
+            "opengrep",
+            "scan",
+            "--config",
+            str(self._rules),
+            "--error",
+            "--quiet",
+            "--exclude",
+            ".venv",
+            "--exclude",
+            "node_modules",
+            ".",
+        )
+        version = f"{self._t.tool_version('bandit')}+{self._t.tool_version('opengrep')}"
+        return _command_check(ctx, (7, "보안 정적 분석", "bandit+opengrep", version),
+                              bandit, opengrep)  # fmt: skip
 
     def _c08_audit(self, ctx: _Context) -> CheckOutcome:
         run = self._t.tool("pip-audit", "-r", "requirements/base.txt", "--progress-spinner", "off")
@@ -264,6 +287,7 @@ class IssueGateTools:
         if not isinstance(rows, list):
             return _outcome(ctx, head, "fail", "pip-licenses 결과 없음", run.text)
         packages = [(str(r.get("Name", "")), str(r.get("License", ""))) for r in rows]
+        self.licenses = [(name, classify_license(lic)) for name, lic in packages]
         return _scan(ctx, head, list(license_findings(packages)))
 
     def _c11_trace(self, ctx: _Context) -> CheckOutcome:
@@ -301,17 +325,31 @@ class IssueGateTools:
         findings = external_url_findings(ctx.tracked)
         return _scan(ctx, (15, "외부 연결 금지", "sf", "t15"), findings)
 
-    def check(self, out_dir: Path, request: GateRequest) -> GateOutcome:
-        out_dir.mkdir(parents=True, exist_ok=True)
-        point = _branch_point(self._t)
-        base = request.base or point
-        ctx = _Context(out_dir, request, _changes(self._t, base), _changes(self._t, point),
-                       _tracked(self._t))  # fmt: skip
+    def _steps(self) -> dict[int, Callable[[_Context], CheckOutcome]]:
         steps = (
             self._c01_tests, self._c02_coverage, self._c03_lint, self._c04_types,
             self._c05_structure, self._c06_migrations, self._c07_security, self._c08_audit,
             self._c09_secrets, self._c10_licenses, self._c11_trace, self._c12_doc_sync,
             self._c13_protection, self._c14_excel, self._c15_offline,
         )  # fmt: skip
-        checks = tuple(step(ctx) for step in steps)
+        return dict(enumerate(steps, start=1))
+
+    def check(self, out_dir: Path, request: GateRequest) -> GateOutcome:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        point = _branch_point(self._t)
+        base = request.base or point
+        ctx = _Context(out_dir, request, _changes(self._t, base), _changes(self._t, point),
+                       _tracked(self._t))  # fmt: skip
+        checks = tuple(step(ctx) for step in self._steps().values())
         return GateOutcome(all(c.verdict != "fail" for c in checks), checks)
+
+    def run_checks(self, out_dir: Path, numbers: tuple[int, ...]) -> tuple[CheckOutcome, ...]:
+        """변경과 무관한 검사만 골라 돈다 (백엔드 마감 관문, T-19). 11·13 은 고르지 않는다."""
+        out_dir.mkdir(parents=True, exist_ok=True)
+        ctx = _Context(out_dir, GateRequest(None, ()), (), (), _tracked(self._t))
+        steps = self._steps()
+        return tuple(steps[n](ctx) for n in numbers)
+
+    @property
+    def tools(self) -> _Tools:
+        return self._t

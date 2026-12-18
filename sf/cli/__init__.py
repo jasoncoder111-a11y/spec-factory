@@ -14,14 +14,16 @@ from pathlib import Path
 from typing import NoReturn
 
 from sf.adapters.agent import OpenCodeAgent
+from sf.adapters.backend_gate import BackendGateTools
 from sf.adapters.git import GitWorkspace
 from sf.adapters.github import GhCliGitHub, GhCliIssues, GhCliPullRequests
-from sf.adapters.model_server import OpenAICompatibleServer, ServerReviewModel
+from sf.adapters.model_server import GateReviewer, OpenAICompatibleServer, ServerReviewModel
 from sf.adapters.store import SchemaVersionError, open_store
 from sf.adapters.tools import IssueGateTools
 from sf.cli.approve import ApproveOptions, render_approve, run_approve
 from sf.cli.check import render_check, run_check
 from sf.cli.draft import DraftOptions, run_draft
+from sf.cli.gate import GateOptions, render_gate, run_gate_backend
 from sf.cli.impact import render_impact, run_impact
 from sf.cli.new import NewEnv, run_new
 from sf.cli.output import Report, envelope, new_run_id, render_text, save_run
@@ -31,6 +33,7 @@ from sf.cli.review import ReviewModelConfig, ReviewOptions, render_review, run_r
 from sf.cli.run import RunAdapters, RunConfig, RunOptions, render_run, run_run, spec_excerpt
 from sf.cli.status import render_status, run_status
 from sf.cli.sync import run_sync
+from sf.gate.ports import BackendProject, Reviewer
 from sf.spec.domain import DOCUMENT_KINDS
 from sf.spec.ports import ReviewModel
 
@@ -139,6 +142,9 @@ def _parser() -> _Parser:
     run.add_argument("number", nargs="?", type=int, help="이슈 번호 (없으면 준비된 다음 이슈)")
     run.add_argument("--human", action="store_true", help="사람이 고친 커밋을 관문에 올린다")
     run.add_argument("--max-retry", type=int, default=3, help="재시도 상한 (기본 3, BR-10)")
+    gate = commands.add_parser("gate", parents=[in_project], help="백엔드 마감 관문")
+    gate.add_argument("target", choices=["backend"])
+    gate.add_argument("--skip-review", action="store_true", help="검토 모델 의견 생략")
     approve = commands.add_parser("approve", parents=[in_project], help="문서 승인·반려")
     approve.add_argument("stage", choices=list(DOCUMENT_KINDS.values()))
     approve.add_argument("--reject", action="store_true", help="반려한다 (사유 필수)")
@@ -221,6 +227,29 @@ def _run(args: argparse.Namespace) -> int:
         _env(args),
         lambda report, project, conn: run_run(report, project, conn, options),
         render_run,
+    )
+
+
+def make_backend_project(project: Project) -> BackendProject:
+    """마감 관문 어댑터 조립 지점 (T-19)."""
+    return BackendGateTools(project.root)
+
+
+def make_gate_reviewer(config: ReviewModelConfig) -> Reviewer:
+    """검토 모델 조립 지점 (T-19). 문서 평가 모델과 같은 리뷰 모델을 쓴다 (BR-06)."""
+    return GateReviewer(make_review_model(config))
+
+
+def _gate(args: argparse.Namespace) -> int:
+    options = GateOptions(
+        args.skip_review, lambda p: make_backend_project(p), lambda c: make_gate_reviewer(c), _now
+    )
+    return run_project_command(
+        "gate backend",
+        args.project,
+        _env(args),
+        lambda report, project, conn: run_gate_backend(report, project, conn, options),
+        render_gate,
     )
 
 
@@ -309,6 +338,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "review": _review,
         "approve": _approve,
         "run": _run,
+        "gate": _gate,
         "plan": _plan,
         "sync": _sync,
         "status": _status,
