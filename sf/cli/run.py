@@ -29,6 +29,7 @@ from sf.production.ports import (
     CodingAgent,
     ContextSource,
     IssueGate,
+    MockServer,
     ModelProfile,
     ModelServer,
     PullRequests,
@@ -74,6 +75,7 @@ class RunAdapters:
     pulls: PullRequests
     context: ContextSource
     model: ModelServer
+    mock: MockServer | None = None
 
 
 @dataclass(frozen=True)
@@ -200,7 +202,14 @@ def _report(report: Report, issue: RunIssue, outcome: RunOutcome, options: RunOp
         pr_number=outcome.pr_number,
         retries=outcome.retries,
         human=options.human,
+        mock_url=outcome.mock_url,
     )  # fmt: skip
+    if outcome.mock_url:
+        report.items.append(
+            Item("pass", f"스웨거 목 서버 {outcome.mock_url} (docs/7-swagger.json)")
+        )
+    elif outcome.mock_error:
+        report.items.append(Item("warn", f"목 서버를 띄우지 못함: {outcome.mock_error}"))
     if outcome.verdict == "needs_human":
         report.items.append(Item("waiting", f"#{label} 상태를 '사람 필요'로 바꿈"))
         report.exit_code = EXIT_NEEDS_HUMAN
@@ -232,7 +241,8 @@ def run_run(
     config = run_config(project)
     adapters = options.make_adapters(project, config)
     ports = RunPorts(SqliteRunRepository(conn), adapters.agent, adapters.workspace,
-                     adapters.gate, adapters.pulls, adapters.context, adapters.model)  # fmt: skip
+                     adapters.gate, adapters.pulls, adapters.context, adapters.model,
+                     adapters.mock)  # fmt: skip
     run_dir = project.root / RUNS_DIR / report.run_id
     request = RunRequest(project.name, report.run_id, platform.node() or "unknown", run_dir,
                          options.number, options.human, options.max_retry,

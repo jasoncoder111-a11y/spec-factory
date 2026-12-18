@@ -15,6 +15,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -213,6 +214,7 @@ class World:
     pulls: FakePulls
     context: FakeContext
     model: FakeModel
+    mock: Any = None
 
     def ports(self) -> RunPorts:
         return RunPorts(
@@ -223,6 +225,7 @@ class World:
             self.pulls,
             self.context,
             self.model,
+            self.mock,
         )
 
     def rows(self, sql: str) -> list[tuple[object, ...]]:

@@ -27,6 +27,7 @@
 | uv | 0.13.12 | Homebrew |
 | git | 2.50.1 (Apple Git-155) | macOS 기본 |
 | Opengrep | 2.2.0 (LGPL-2.1) | GitHub 공식 릴리스 `opengrep_osx_arm64`를 `~/.local/bin/opengrep`에 둠. SHA-256 `d7883ca8…5f26618`(릴리스 digest와 일치), sigstore 서명 인증서 확인 (2026-12-18, T-19) |
+| Prism CLI | 5.16.0 (Apache-2.0) | `npm install -g --ignore-scripts @stoplight/prism-cli@5.16.0` → `~/.local/bin/prism`. `sf run`이 `fe` 이슈에서 `127.0.0.1:4010`으로 띄움 (2026-12-19, T-25) |
 
 모델 구동은 llama.cpp `llama-server`로 한다. OpenAI 호환 API(`/v1/chat/completions`)를 localhost에 연다.
 

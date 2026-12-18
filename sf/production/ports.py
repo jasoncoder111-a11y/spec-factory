@@ -30,6 +30,10 @@ class ModelServerDown(Exception):
     """
 
 
+class MockUnavailable(Exception):
+    """스웨거 목 서버를 띄우지 못함 (T-25). 화면 이슈는 목 서버 없이 계속 돈다."""
+
+
 class ModelRequestRejected(Exception):
     """모델 서버가 요청을 거부했다(4xx: 잘못된 요청·없는 모델). 서버 중단이 아니다."""
 
@@ -178,6 +182,16 @@ class PullRequests(Protocol):
     """PR 을 열기만 한다. 병합하지 않는다 (BR-12). 연결이 안 되면 TrackerUnavailable."""
 
     def open_pr(self, branch: str, title: str, body: str) -> int: ...
+
+
+class MockServer(Protocol):
+    """docs/7-swagger.json 목 서버 (T-25, F-13, AC-13.1). localhost 에서만 연다."""
+
+    def start(self, log: Path) -> str:
+        """띄우고 기본 주소(http://127.0.0.1:<포트>)를 돌려준다. 못 띄우면 MockUnavailable."""
+        ...
+
+    def stop(self) -> None: ...
 
 
 class ContextSource(Protocol):
