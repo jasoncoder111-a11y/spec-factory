@@ -4,6 +4,7 @@ T-08: 명세 패키지 반입 (F-04, BR-22, ERD spec_package·spec_document·spe
 T-07: 프로젝트 생성 sf new (F-01, AC-01.1~01.4, WF-F01).
 T-33: 영향 범위 조회 sf impact (F-18, AC-18.1·18.2, WF-F10).
 T-09: 명세 점검 sf check (F-04, AC-04.1~04.3, BR-05, ERD spec_check).
+T-11: 문서 평가 sf review (F-03, AC-03.1~03.3, BR-06, ERD review).
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from sf.spec.domain import (
     downstream,
     package_hash,
     parse_document,
+    review_blockers,
 )
 from sf.spec.ports import (
     CheckRecord,
@@ -38,10 +40,22 @@ from sf.spec.ports import (
     ItemRecord,
     LinkRecord,
     ProjectFiles,
+    ReviewModel,
+    ReviewRecord,
     SpecRepository,
     TraceRef,
     VersionControl,
 )
+from sf.spec.review import (
+    REVIEW_CRITERIA,
+    DocumentReview,
+    ensure_different_family,
+    parse_review,
+    review_prompt,
+    review_report,
+    review_report_name,
+)
+from sf.spec.rules import Violation
 
 # 같은 입력이면 같은 id가 나오도록 결정적 UUID(uuid5)를 쓴다 (BR-22).
 _ID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "specfactory/spec")
@@ -344,3 +358,90 @@ def _approved_package(repo: SpecRepository, package_name: str, parsed: Parsed) -
     if missing:
         raise DocumentsNotApproved(missing)
     return package_id
+
+
+REVIEWS_DIR = "docs/reviews"
+# 평가 모델의 답 상한. gpt-oss 는 생각 과정도 이 안에서 쓴다.
+REVIEW_MAX_TOKENS = 8192
+
+
+@dataclass(frozen=True)
+class ReviewRequest:
+    """평가 요청: 패키지, 프로젝트 폴더, 평가할 문서 이름, docs/ 의 문서들, 작성 모델."""
+
+    package: str
+    root_path: str
+    filename: str
+    files: Mapping[str, str]
+    author_model: str
+
+
+@dataclass(frozen=True)
+class ReviewResult:
+    """평가 결과. 점검 위반이 있으면 blockers 만 있고 평가는 없다."""
+
+    filename: str
+    version: str
+    blockers: list[Violation]
+    review: DocumentReview | None = None
+    report_path: str = ""
+    report_text: str = ""
+
+
+def review_document(
+    repo: SpecRepository,
+    model: ReviewModel,
+    request: ReviewRequest,
+    clock: Callable[[], datetime] = _utc_now,
+) -> ReviewResult:
+    """작성 모델과 다른 계열의 모델로 문서를 5개 기준 평가하고 review 에 기준별로 남긴다.
+
+    같은 계열이면 SameModelFamily(BR-06), 이 문서에 점검 위반이 있으면 묻지 않고 blockers 를
+    돌려준다. 문서의 새 버전은 먼저 반입한다(같은 버전에 다른 내용이면 SpecVersionConflict).
+    서버 중단(ReviewModelUnavailable)·쓸 수 없는 답(ReviewResponseInvalid)이면 기록하지 않는다.
+    """
+    ensure_different_family(request.author_model, model.name)
+    text = request.files[request.filename]
+    version = parse_document(request.filename, text).version
+    blockers = review_blockers(request.files, request.filename)
+    if blockers:
+        return ReviewResult(request.filename, version, blockers)
+    document_id = _ingested_document(repo, request, text, clock)
+    answer = model.ask(review_prompt(request.filename, version, text), REVIEW_MAX_TOKENS)
+    review = parse_review(answer)
+    path = f"{REVIEWS_DIR}/{review_report_name(request.filename, version)}"
+    records = _review_records(document_id, model.name, review, path, clock().isoformat())
+    with repo.transaction():
+        for record in records:
+            repo.add_review(record)
+        repo.mark_reviewed(document_id)
+    report = review_report(request.filename, version, model.name, request.author_model, review)
+    return ReviewResult(request.filename, version, [], review, path, report)
+
+
+def _ingested_document(
+    repo: SpecRepository, request: ReviewRequest, text: str, clock: Callable[[], datetime]
+) -> str:
+    """평가할 문서 버전을 반입하고(이미 있으면 그대로) 그 spec_document id 를 돌려준다."""
+    ingest_package(repo, request.package, request.root_path, {request.filename: text}, clock)
+    doc = parse_document(request.filename, text)
+    package_id = repo.find_package_id(request.package) or ""
+    return repo.document_id(package_id, doc.kind, doc.version) or ""
+
+
+def _review_records(
+    document_id: str, reviewer: str, review: DocumentReview, path: str, now: str
+) -> list[ReviewRecord]:
+    """기준마다 review 한 행 (ERD review)."""
+    return [
+        ReviewRecord(
+            now,
+            document_id,
+            reviewer,
+            criterion,
+            review.scores[criterion],
+            review.finding_count(criterion),
+            path,
+        )
+        for criterion in REVIEW_CRITERIA
+    ]

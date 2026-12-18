@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from sf.adapters.github import GhCliGitHub, GhCliIssues
+from sf.adapters.model_server import OpenAICompatibleServer, ServerReviewModel
 from sf.adapters.store import SchemaVersionError, open_store
 from sf.cli.check import render_check, run_check
 from sf.cli.impact import render_impact, run_impact
@@ -20,9 +21,11 @@ from sf.cli.new import NewEnv, run_new
 from sf.cli.output import Report, envelope, new_run_id, render_text, save_run
 from sf.cli.plan import run_plan, run_plan_from_impact
 from sf.cli.project import CommandEnv, Project, run_project_command
+from sf.cli.review import ReviewModelConfig, ReviewOptions, render_review, run_review
 from sf.cli.status import render_status, run_status
 from sf.cli.sync import run_sync
 from sf.spec.domain import DOCUMENT_KINDS
+from sf.spec.ports import ReviewModel
 
 EXIT_USAGE = 3
 DEFAULT_DB = Path(".sf") / "factory.sqlite3"
@@ -62,6 +65,15 @@ def make_issue_tracker() -> GhCliIssues:
     return GhCliIssues()
 
 
+def make_review_model(config: ReviewModelConfig) -> ReviewModel:
+    """평가 모델 조립 지점 (T-11). localhost 가 아니거나 모르는 서버 종류면 ValueError."""
+    server = OpenAICompatibleServer(config.server, model=config.name, base_url=config.url)
+    return ServerReviewModel(server, config.name)
+
+
+__all__ = ["ReviewModelConfig", "main", "make_review_model"]
+
+
 def _parser() -> _Parser:
     common = _Parser(add_help=False)
     common.add_argument("--json", action="store_true", help="sf.v1 JSON 봉투로 출력")
@@ -76,6 +88,9 @@ def _parser() -> _Parser:
     new.add_argument("--no-github", action="store_true", help="로컬 저장소만 만든다")
     check = commands.add_parser("check", parents=[in_project], help="명세 ID·참조 점검")
     check.add_argument("--doc", choices=list(DOCUMENT_KINDS.values()), help="이 문서의 위반만 보기")
+    review = commands.add_parser("review", parents=[in_project], help="문서 5개 기준 평가")
+    review.add_argument("doc", choices=list(DOCUMENT_KINDS.values()))
+    review.add_argument("--model", help="평가 모델 이름 (기본: 리뷰 모델)")
     plan = commands.add_parser("plan", parents=[in_project], help="실행계획 → GitHub 이슈")
     scope = plan.add_mutually_exclusive_group()
     scope.add_argument("--dry-run", action="store_true", help="만들 이슈만 보기")
@@ -120,6 +135,17 @@ def _check(args: argparse.Namespace) -> int:
         _env(args),
         lambda report, project, conn: run_check(report, project, conn, args.doc, _now),
         render_check,
+    )
+
+
+def _review(args: argparse.Namespace) -> int:
+    options = ReviewOptions(args.doc, args.model, make_review_model, _now)
+    return run_project_command(
+        "review",
+        args.project,
+        _env(args),
+        lambda report, project, conn: run_review(report, project, conn, options),
+        render_review,
     )
 
 
@@ -191,6 +217,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = {
         "new": _new,
         "check": _check,
+        "review": _review,
         "plan": _plan,
         "sync": _sync,
         "status": _status,

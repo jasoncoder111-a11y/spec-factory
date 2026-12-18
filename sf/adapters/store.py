@@ -21,6 +21,7 @@ from sf.spec.ports import (
     ItemRecord,
     ItemSummary,
     LinkRecord,
+    ReviewRecord,
     TraceRef,
 )
 
@@ -64,6 +65,7 @@ class SqliteSpecRepository:
     """명세 저장소의 SQLite 구현 (T-08, ERD spec_package·spec_document·spec_item·trace_link).
 
     T-09: 문서 상태 읽기와 spec_check 기록.
+    T-11: review 기록과 문서 평가완료 표시.
     """
 
     def __init__(self, conn: sqlite3.Connection, new_id: Callable[[], str] = _new_id) -> None:
@@ -134,6 +136,36 @@ class SqliteSpecRepository:
                 record.violation_count,
                 record.report_path,
             ),
+        )
+
+    def document_id(self, package_id: str, kind: str, version: str) -> str | None:
+        return self._one(
+            "SELECT id FROM spec_document WHERE package_id = ? AND kind = ? AND version = ?",
+            package_id,
+            kind,
+            version,
+        )
+
+    def add_review(self, record: ReviewRecord) -> None:
+        self._conn.execute(
+            "INSERT INTO review (id, created_at, document_id, reviewer_model, criterion, score, "
+            "finding_count, report_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                self._new_id(),
+                record.created_at,
+                record.document_id,
+                record.reviewer_model,
+                record.criterion,
+                record.score,
+                record.finding_count,
+                record.report_path,
+            ),
+        )
+
+    def mark_reviewed(self, document_id: str) -> None:
+        self._conn.execute(
+            "UPDATE spec_document SET status = 'reviewed' WHERE id = ? AND status = 'draft'",
+            (document_id,),
         )
 
     def add_document(self, record: DocumentRecord) -> None:
