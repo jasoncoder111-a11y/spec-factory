@@ -47,7 +47,7 @@
             },
             "description": "형식·필수 값 오류 (validation_error)"
           },
-          "422": {
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -55,7 +55,17 @@
                 }
               }
             },
-            "description": "양식 이름·버전이 다름 (form_version_mismatch, BR-26)"
+            "description": "CSRF 토큰 없음·불일치 (7-cli-spec §7)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "양식 버전·이름이 다름 form_version_mismatch (BR-26, AC-16.5)"
           }
         }
       }
@@ -111,6 +121,16 @@
               }
             },
             "description": "형식 오류 (validation_error)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "CSRF 토큰 없음·불일치 (7-cli-spec §7)"
           },
           "404": {
             "content": {

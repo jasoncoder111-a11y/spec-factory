@@ -1,7 +1,8 @@
 """엑셀 교환 HTTP 뷰 (T-17, F-16, API-C06~C09, AC-16.2~16.7, BR-25~27).
 
 입력 검증·변환과 응답만 한다. 업무 규칙은 services, 조립(백업 함수·경로·시계)은 여기서 한다.
-로컬 단일 사용자 앱이라 인증은 없다(docs 7-cli-spec §7, BR-24).
+로컬 단일 사용자 앱이라 인증은 없다(docs 7-cli-spec §7, BR-24). 대신 상태를 바꾸는 요청은
+CSRF 토큰을 요구하고, 업로드는 xlsx만·크기 상한 안에서만 받는다(7-cli-spec §7 공통 규칙).
 """
 
 import platform
@@ -19,7 +20,8 @@ from django.views.decorators.http import require_GET
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from openpyxl.utils.exceptions import InvalidFileException
-from rest_framework import serializers, status
+from rest_framework import exceptions, serializers, status
+from rest_framework.authentication import SessionAuthentication
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.request import Request
@@ -28,7 +30,7 @@ from rest_framework.views import APIView
 
 from apps.core.domain import BusinessRuleViolation, ExcelForm, FormVersionMismatch, export_filename
 from apps.core.excel.registry import get_form
-from apps.core.excel.workbook import read_import, write_export, write_issues
+from apps.core.excel.workbook import has_macro, read_import, write_export, write_issues
 from apps.core.models import Backup, ImportLog
 from apps.core.selectors import find_import_log
 from apps.core.services import apply_import, create_backup, preview_import
@@ -53,6 +55,17 @@ class ImportUploadSerializer(serializers.Serializer):
 
     file = serializers.FileField()
     form = serializers.CharField(max_length=100)
+
+    def validate_file(self, value: Any) -> Any:
+        """T-17, 7-cli-spec §7: xlsx 확장자만, 크기 상한(EXCEL_UPLOAD_MAX_BYTES) 이하만."""
+        if not str(value.name).lower().endswith(".xlsx"):
+            raise serializers.ValidationError("xlsx 파일만 올릴 수 있습니다.")
+        if value.size > settings.EXCEL_UPLOAD_MAX_BYTES:
+            limit = settings.EXCEL_UPLOAD_MAX_BYTES // (1024 * 1024)
+            raise serializers.ValidationError(
+                f"파일이 너무 큽니다. {limit}MB 이하만 올릴 수 있습니다."
+            )
+        return value
 
     def validate_form(self, value: str) -> ExcelForm:
         """T-17, API-C06: 등록된 양식만 받는다."""
@@ -114,6 +127,15 @@ def _not_found() -> Response:
     return _error("not_found", "가져오기 기록이 없습니다.", 404)
 
 
+def _csrf_denied(request: Request) -> Response | None:
+    """상태를 바꾸는 요청의 CSRF 토큰 확인 (T-17, 7-cli-spec §7). 인증이 없어 직접 검사한다."""
+    try:
+        SessionAuthentication().enforce_csrf(request._request)
+    except exceptions.PermissionDenied:
+        return _error("validation_error", "보안 토큰(CSRF)이 없거나 맞지 않습니다.", 403)
+    return None
+
+
 def _stored_file(log_id: uuid.UUID) -> Path:
     """업로드 파일 보관 위치: 데이터 폴더/imports (T-17, API-C06·C07)."""
     return settings.DATA_DIR / "imports" / f"{log_id}.xlsx"
@@ -133,22 +155,32 @@ class ImportCreateView(APIView):
     @extend_schema(
         operation_id="API-C06",
         request=ImportUploadSerializer,
-        responses={201: ImportLogSerializer, 400: ErrorSerializer, 422: ErrorSerializer},
+        responses={
+            201: ImportLogSerializer,
+            400: ErrorSerializer,
+            403: ErrorSerializer,
+            409: ErrorSerializer,
+        },
         tags=["core"],
         extensions={"x-req": ["F-16"]},
     )
     def post(self, request: Request) -> Response:
         """T-17, API-C06: 반영하지 않고 미리보기 기록만 만든다."""
+        denied = _csrf_denied(request)
+        if denied is not None:
+            return denied
         given = ImportUploadSerializer(data=request.data)
         if not given.is_valid():
             return _invalid(given.errors)
         form: ExcelForm = given.validated_data["form"]
         upload = given.validated_data["file"]
         data = upload.read()
+        if has_macro(data):
+            return _invalid({"file": ["매크로가 든 파일(xlsm)은 올릴 수 없습니다."]})
         try:
             sheet = read_import(data, form)
         except FormVersionMismatch as error:
-            return _error("form_version_mismatch", str(error), 422)
+            return _error("form_version_mismatch", str(error), 409)
         except (BadZipFile, InvalidFileException, KeyError):
             return _invalid({"file": ["xlsx 파일을 읽을 수 없습니다."]})
         log = preview_import(form, sheet, upload.name)
@@ -170,6 +202,7 @@ class ImportApplyView(APIView):
         responses={
             200: ImportLogSerializer,
             400: ErrorSerializer,
+            403: ErrorSerializer,
             404: ErrorSerializer,
             422: ErrorSerializer,
         },
@@ -178,6 +211,9 @@ class ImportApplyView(APIView):
     )
     def post(self, request: Request, id: uuid.UUID) -> Response:
         """T-17, API-C07: 미리보기 상태의 기록만 한 번 반영한다(BR-27)."""
+        denied = _csrf_denied(request)
+        if denied is not None:
+            return denied
         log = find_import_log(id)
         if log is None:
             return _not_found()

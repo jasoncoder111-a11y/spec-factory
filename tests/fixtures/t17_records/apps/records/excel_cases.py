@@ -7,6 +7,7 @@ pytest 가 줍지 않도록 test_ 로 시작하지 않는다.
 import io
 import tempfile
 import uuid
+import zipfile
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -276,9 +277,77 @@ class ApiCases(ExcelCase):
         assert issues.status_code == 200
         assert issues["Content-Type"].startswith(XLSX)
 
-    def test_upload_other_version_is_422(self) -> None:
-        """T-17, AC-16.5: 버전 다른 파일은 422 form_version_mismatch."""
+    def test_upload_other_version_is_409(self) -> None:
+        """T-17, AC-16.5, 7-cli-spec §7 오류 표: 버전 다른 파일은 409 form_version_mismatch."""
         data = self.set_meta(self.export(), "form_version", 2)
         response = self.upload(APIClient(), data)
-        assert response.status_code == 422
+        assert response.status_code == 409
         assert response.json()["code"] == "form_version_mismatch"
+
+
+CSRF_SECRET = "a" * 32
+
+
+class UploadRuleCases(ExcelCase):
+    """7-cli-spec §7 공통 규칙: xlsx만, 20MB 상한(설정 가능), xlsm 거부, CSRF."""
+
+    def upload_as(self, client: APIClient, data: bytes, name: str = FILE_NAME) -> Any:
+        file = SimpleUploadedFile(name, data, content_type=XLSX)
+        return client.post("/api/v1/core/imports", {"file": file, "form": "records"})
+
+    def with_macro(self, data: bytes) -> bytes:
+        out = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(out, "w") as dst:
+            for item in src.infolist():
+                dst.writestr(item, src.read(item.filename))
+            dst.writestr("xl/vbaProject.bin", b"\x00macro")
+        return out.getvalue()
+
+    def test_upload_over_size_limit_is_400(self) -> None:
+        """T-17, API-C06, 7-cli-spec §7: 상한을 넘는 파일은 400 validation_error."""
+        with override_settings(EXCEL_UPLOAD_MAX_BYTES=100):
+            response = self.upload_as(APIClient(), self.export())
+        assert response.status_code == 400
+        assert response.json()["code"] == "validation_error"
+        assert "file" in response.json()["fields"]
+        assert ImportLog.objects.count() == 0
+
+    def test_default_size_limit_is_20mb(self) -> None:
+        """T-17, 7-cli-spec §7: 기본 상한 20MB."""
+        from django.conf import settings
+
+        assert settings.EXCEL_UPLOAD_MAX_BYTES == 20 * 1024 * 1024
+
+    def test_xlsm_extension_is_400(self) -> None:
+        """T-17, 7-cli-spec §7: xlsm 확장자는 거부."""
+        response = self.upload_as(APIClient(), self.export(), "수강기록.xlsm")
+        assert response.status_code == 400
+        assert response.json()["code"] == "validation_error"
+
+    def test_macro_inside_xlsx_is_400(self) -> None:
+        """T-17, 7-cli-spec §7: 이름이 xlsx여도 매크로(vbaProject.bin)가 들었으면 거부."""
+        response = self.upload_as(APIClient(), self.with_macro(self.export()))
+        assert response.status_code == 400
+        assert ImportLog.objects.count() == 0
+
+    def test_upload_without_csrf_token_is_403(self) -> None:
+        """T-17, 7-cli-spec §7: 상태를 바꾸는 요청은 CSRF 토큰이 필요하다."""
+        response = self.upload_as(APIClient(enforce_csrf_checks=True), self.export())
+        assert response.status_code == 403
+        assert set(response.json()) >= {"code", "message"}
+        assert ImportLog.objects.count() == 0
+
+    def test_upload_with_csrf_token_is_201(self) -> None:
+        """T-17, 7-cli-spec §7: 쿠키와 같은 토큰을 헤더로 보내면 통과."""
+        client = APIClient(enforce_csrf_checks=True)
+        client.cookies["csrftoken"] = CSRF_SECRET
+        client.credentials(HTTP_X_CSRFTOKEN=CSRF_SECRET)
+        assert self.upload_as(client, self.export()).status_code == 201
+
+    def test_apply_without_csrf_token_is_403(self) -> None:
+        """T-17, API-C07, 7-cli-spec §7: 반영도 CSRF 토큰이 필요하다."""
+        created = self.upload_as(APIClient(), self.export()).json()
+        client = APIClient(enforce_csrf_checks=True)
+        response = client.post(f"/api/v1/core/imports/{created['id']}/apply", {}, format="json")
+        assert response.status_code == 403
+        assert ImportLog.objects.get(id=created["id"]).status == "preview"

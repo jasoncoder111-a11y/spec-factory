@@ -10,6 +10,9 @@ REPO_DIR = BASE_DIR.parent
 # 앱 버전: 백업 파일명·앱 정보에 쓴다 (T-17, ERD §5.3)
 APP_VERSION = "0.1.0"
 
+# 엑셀 업로드 크기 상한 (T-17, 7-cli-spec §7: 기본 20MB, 설정 가능).
+EXCEL_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
+
 
 def database(data_dir: Path) -> dict[str, dict[str, Any]]:
     """데이터 폴더 안 SQLite 파일 설정."""
