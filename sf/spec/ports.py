@@ -5,6 +5,7 @@ T-07: 프로젝트 생성이 쓰는 파일·git·GitHub 경계 (F-01, AC-01.3, A
 T-33: 영향 범위 조회가 쓰는 항목·추적 링크 읽기 (F-18, AC-18.1).
 T-09: 명세 점검이 쓰는 문서 상태 읽기와 점검 기록 (F-04, ERD spec_check).
 T-11: 문서 평가가 쓰는 평가 모델 경계와 평가 기록 (F-03, ERD review).
+T-12: 문서 승인이 읽는 최신 평가와 승인 표시 (F-09, AC-09.5).
 """
 
 from __future__ import annotations
@@ -101,6 +102,17 @@ class ReviewRecord:
     report_path: str
 
 
+@dataclass(frozen=True)
+class ReviewRow:
+    """review 한 행 (승인이 읽는 열, T-12)."""
+
+    id: str
+    created_at: str
+    reviewer_model: str
+    criterion: str
+    report_path: str
+
+
 class ReviewModelUnavailable(Exception):
     """평가 모델 서버에 연결할 수 없다 (7-cli-spec `sf review` 종료 3)."""
 
@@ -150,6 +162,10 @@ class SpecRepository(Protocol):
     def document_id(self, package_id: str, kind: str, version: str) -> str | None: ...
 
     def add_review(self, record: ReviewRecord) -> None: ...
+
+    def reviews_of(self, document_id: str) -> list[ReviewRow]: ...
+
+    def mark_approved(self, document_id: str) -> None: ...
 
     def mark_reviewed(self, document_id: str) -> None:
         """초안(draft) 문서만 평가완료(reviewed)로 바꾼다. 다른 상태는 그대로 둔다."""

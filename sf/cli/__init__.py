@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import sqlite3
@@ -15,6 +16,7 @@ from typing import NoReturn
 from sf.adapters.github import GhCliGitHub, GhCliIssues
 from sf.adapters.model_server import OpenAICompatibleServer, ServerReviewModel
 from sf.adapters.store import SchemaVersionError, open_store
+from sf.cli.approve import ApproveOptions, render_approve, run_approve
 from sf.cli.check import render_check, run_check
 from sf.cli.impact import render_impact, run_impact
 from sf.cli.new import NewEnv, run_new
@@ -71,7 +73,17 @@ def make_review_model(config: ReviewModelConfig) -> ReviewModel:
     return ServerReviewModel(server, config.name)
 
 
-__all__ = ["ReviewModelConfig", "main", "make_review_model"]
+def ask_user(prompt: str) -> str:
+    """대화형 입력 조립 지점 (sf approve, T-12)."""
+    return input(prompt)
+
+
+def _approver() -> str:
+    """승인자: SF_APPROVER, 없으면 로그인 이름 (AC-09.1)."""
+    return os.environ.get("SF_APPROVER") or getpass.getuser()
+
+
+__all__ = ["ReviewModelConfig", "ask_user", "main", "make_review_model"]
 
 
 def _parser() -> _Parser:
@@ -91,6 +103,10 @@ def _parser() -> _Parser:
     review = commands.add_parser("review", parents=[in_project], help="문서 5개 기준 평가")
     review.add_argument("doc", choices=list(DOCUMENT_KINDS.values()))
     review.add_argument("--model", help="평가 모델 이름 (기본: 리뷰 모델)")
+    approve = commands.add_parser("approve", parents=[in_project], help="문서 승인·반려")
+    approve.add_argument("stage", choices=list(DOCUMENT_KINDS.values()))
+    approve.add_argument("--reject", action="store_true", help="반려한다 (사유 필수)")
+    approve.add_argument("--comment", help="의견·반려 사유")
     plan = commands.add_parser("plan", parents=[in_project], help="실행계획 → GitHub 이슈")
     scope = plan.add_mutually_exclusive_group()
     scope.add_argument("--dry-run", action="store_true", help="만들 이슈만 보기")
@@ -146,6 +162,19 @@ def _review(args: argparse.Namespace) -> int:
         _env(args),
         lambda report, project, conn: run_review(report, project, conn, options),
         render_review,
+    )
+
+
+def _approve(args: argparse.Namespace) -> int:
+    options = ApproveOptions(
+        args.stage, args.reject, args.comment, _approver(), lambda p: ask_user(p), _now
+    )
+    return run_project_command(
+        "approve",
+        args.project,
+        _env(args),
+        lambda report, project, conn: run_approve(report, project, conn, options),
+        render_approve,
     )
 
 
@@ -218,6 +247,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "new": _new,
         "check": _check,
         "review": _review,
+        "approve": _approve,
         "plan": _plan,
         "sync": _sync,
         "status": _status,

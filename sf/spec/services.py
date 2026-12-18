@@ -5,6 +5,7 @@ T-07: 프로젝트 생성 sf new (F-01, AC-01.1~01.4, WF-F01).
 T-33: 영향 범위 조회 sf impact (F-18, AC-18.1·18.2, WF-F10).
 T-09: 명세 점검 sf check (F-04, AC-04.1~04.3, BR-05, ERD spec_check).
 T-11: 문서 평가 sf review (F-03, AC-03.1~03.3, BR-06, ERD review).
+T-12: 문서 승인이 쓰는 최신 평가 조회와 승인 표시 (F-09, AC-09.5).
 """
 
 from __future__ import annotations
@@ -445,3 +446,55 @@ def _review_records(
         )
         for criterion in REVIEW_CRITERIA
     ]
+
+
+class NoReview(Exception):
+    """이 문서 버전의 평가가 없다 (7-cli-spec `sf approve` 종료 3)."""
+
+    def __init__(self, filename: str, version: str) -> None:
+        self.filename = filename
+        self.version = version
+        super().__init__(f"{filename} {version} 의 평가가 없습니다. 먼저 sf review 를 하세요")
+
+
+@dataclass(frozen=True)
+class LatestReview:
+    """문서 버전의 최신 평가: 평가 모델, 보고서 위치, 기준별 review id, 문서 해시."""
+
+    filename: str
+    version: str
+    content_hash: str
+    reviewer_model: str
+    report_path: str
+    review_ids: dict[str, str]
+
+
+def latest_review(repo: SpecRepository, package: str, filename: str, text: str) -> LatestReview:
+    """docs/ 의 문서 내용과 같은 버전의 가장 최근 평가. 없거나 내용이 바뀌었으면 NoReview."""
+    doc = parse_document(filename, text)
+    package_id = repo.find_package_id(package)
+    document_id = repo.document_id(package_id, doc.kind, doc.version) if package_id else None
+    stored = repo.find_document_hash(package_id or "", doc.kind, doc.version)
+    rows = repo.reviews_of(document_id) if document_id and stored == doc.content_hash else []
+    if not rows:
+        raise NoReview(filename, doc.version)
+    last = rows[-1]
+    same_run = [
+        r for r in rows if (r.created_at, r.report_path) == (last.created_at, last.report_path)
+    ]
+    return LatestReview(
+        filename,
+        doc.version,
+        doc.content_hash,
+        last.reviewer_model,
+        last.report_path,
+        {r.criterion: r.id for r in same_run},
+    )
+
+
+def mark_document_approved(repo: SpecRepository, package: str, filename: str, version: str) -> None:
+    """승인된 문서 버전의 상태를 approved 로 (ERD §1.3)."""
+    package_id = repo.find_package_id(package) or ""
+    kind = document_kind(filename) or ""
+    with repo.transaction():
+        repo.mark_approved(repo.document_id(package_id, kind, version) or "")

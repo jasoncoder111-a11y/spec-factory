@@ -26,6 +26,10 @@ REVIEW_CRITERIA: dict[str, str] = {
 _FINDING_KEYS = ("criterion", "location", "problem", "fix")
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 _FAMILY_RE = re.compile(r"[a-z]+")
+# review_report 의 지적 줄: "<n>. [<기준 이름>] <위치>: <문제> → <고칠 방향>"
+_REPORT_FINDING_RE = re.compile(
+    r"^\d+\. \[(?P<label>[^\]]+)\] (?P<loc>.+?): (?P<problem>.+) → (?P<fix>.+)$"
+)
 
 # 뒤 문서가 있어야 채워지는 규칙: 규칙 → 필요한 문서 종류 (R-03 US→SC, R-06 ENT→API).
 _NEEDS_LATER_DOC: dict[str, str] = {"R-03": "scenario", "R-06": "swagger"}
@@ -211,3 +215,18 @@ def _needed_doc(violation: Violation) -> str | None:
     if violation.rule == "R-01" and violation.ref:
         return _ID_HOME.get(violation.ref.split("-", 1)[0])
     return None
+
+
+def parse_report_findings(report: str) -> tuple[ReviewFinding, ...]:
+    """review_report 가 쓴 보고서에서 지적을 다시 읽는다 (문서 승인, T-12, AC-09.5)."""
+    criteria = {label: key for key, label in REVIEW_CRITERIA.items()}
+    findings = []
+    for line in report.splitlines():
+        match = _REPORT_FINDING_RE.match(line)
+        if match and match["label"] in criteria:
+            findings.append(
+                ReviewFinding(
+                    criteria[match["label"]], match["loc"], match["problem"], match["fix"]
+                )
+            )
+    return tuple(findings)

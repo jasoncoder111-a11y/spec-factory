@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
 
+from sf.approval.domain import FindingAnswer
+from sf.approval.ports import ApprovalRecord, NewApproval
 from sf.production.domain import PlanTask
 from sf.production.ports import IssueRecord
 from sf.spec.ports import (
@@ -22,6 +24,7 @@ from sf.spec.ports import (
     ItemSummary,
     LinkRecord,
     ReviewRecord,
+    ReviewRow,
     TraceRef,
 )
 
@@ -160,6 +163,19 @@ class SqliteSpecRepository:
                 record.finding_count,
                 record.report_path,
             ),
+        )
+
+    def reviews_of(self, document_id: str) -> list[ReviewRow]:
+        rows = self._conn.execute(
+            "SELECT id, created_at, reviewer_model, criterion, report_path FROM review "
+            "WHERE document_id = ? ORDER BY created_at, id",
+            (document_id,),
+        ).fetchall()
+        return [ReviewRow(*(str(v) for v in row)) for row in rows]
+
+    def mark_approved(self, document_id: str) -> None:
+        self._conn.execute(
+            "UPDATE spec_document SET status = 'approved' WHERE id = ?", (document_id,)
         )
 
     def mark_reviewed(self, document_id: str) -> None:
@@ -334,4 +350,71 @@ class SqliteIssueRepository:
     def set_synced_at(self, issue_id: str, synced_at: datetime) -> None:
         self._conn.execute(
             "UPDATE issue SET synced_at = ? WHERE id = ?", (_iso(synced_at), issue_id)
+        )
+
+
+class SqliteApprovalRepository:
+    """승인 저장소의 SQLite 구현 (T-12, ERD approval·approval_finding, BR-20)."""
+
+    def __init__(self, conn: sqlite3.Connection, new_id: Callable[[], str] = _new_id) -> None:
+        self._conn = conn
+        self._new_id = new_id
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        self._conn.execute("COMMIT")
+
+    def add_approval(self, record: NewApproval) -> str:
+        approval_id = self._new_id()
+        self._conn.execute(
+            "INSERT INTO approval (id, created_at, stage, target_kind, target_ref, target_hash, "
+            "approver, decision, comment, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                approval_id,
+                record.created_at,
+                record.stage,
+                record.target_kind,
+                record.target_ref,
+                record.target_hash,
+                record.approver,
+                record.decision,
+                record.comment,
+                record.created_at,
+            ),
+        )
+        return approval_id
+
+    def add_finding(self, approval_id: str, answer: FindingAnswer, created_at: str) -> None:
+        self._conn.execute(
+            "INSERT INTO approval_finding (id, created_at, approval_id, review_id, finding_text, "
+            "decision, reason) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                self._new_id(),
+                created_at,
+                approval_id,
+                answer.review_id,
+                answer.finding_text,
+                answer.decision,
+                answer.reason,
+            ),
+        )
+
+    def approvals(self, target_kind: str) -> list[ApprovalRecord]:
+        rows = self._conn.execute(
+            "SELECT id, stage, target_kind, target_ref, target_hash, decision, invalidated_at "
+            "FROM approval WHERE target_kind = ? ORDER BY decided_at, id",
+            (target_kind,),
+        ).fetchall()
+        return [ApprovalRecord(*row) for row in rows]
+
+    def invalidate(self, approval_id: str, invalidated_at: str) -> None:
+        self._conn.execute(
+            "UPDATE approval SET invalidated_at = ? WHERE id = ? AND invalidated_at IS NULL",
+            (invalidated_at, approval_id),
         )
