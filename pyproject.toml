@@ -39,6 +39,10 @@ extend-exclude = ["docs", "bench"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM", "C901", "PLR0913", "PLR0915"]
 
+[tool.ruff.lint.isort]
+# apps·config 는 생성 시스템 템플릿(templates/project/backend)의 최상위 패키지다 (T-16).
+known-first-party = ["sf", "apps", "config"]
+
 [tool.ruff.lint.mccabe]
 max-complexity = 10
 
@@ -49,6 +53,8 @@ max-statements = 50
 [tool.mypy]
 strict = true
 files = ["sf", "tests"]
+# templates/ 는 생성 시스템 원본(Django, 스텁 없음)이라 공장 mypy 대상이 아니다 (T-16).
+exclude = ["^templates/"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

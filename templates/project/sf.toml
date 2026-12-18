@@ -3,3 +3,7 @@
 
 [project]
 name = "{{project}}"
+
+# 보호 파일: 테스트 보호와 같은 보호 대상이다 (아키텍처 §3.3, BR-21).
+[protect]
+files = ["backend/.importlinter", "backend/apps/core/models.py"]

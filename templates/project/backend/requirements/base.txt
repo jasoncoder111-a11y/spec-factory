@@ -1,0 +1,15 @@
+# {{project}} 실행 의존성 (정확한 버전 고정, T-16).
+# 해시 고정은 빌드 묶음 작업(T-27)에서 더한다.
+Django==6.1.4
+asgiref==3.14.0
+sqlparse==0.6.1
+djangorestframework==3.18.3
+drf-spectacular==0.30.0
+inflection==0.6.1
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+referencing==0.37.0
+rpds-py==2026.6.3
+attrs==26.1.0
+PyYAML==6.0.3
+uritemplate==4.2.0

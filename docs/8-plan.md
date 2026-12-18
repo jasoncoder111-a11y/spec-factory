@@ -157,11 +157,11 @@ gantt
 
 1단계 뒷부분은 공장이 만들어 낼 Django 프로젝트의 뼈대와 백엔드 마감 관문입니다. T-21에서 시범 패키지의 백엔드가 관문을 모두 통과하고 backend 승인을 받으면 v0.1이 끝납니다(2027년 2월 목표).
 
-- [ ] T-16 생성 시스템 프로젝트 템플릿 (백엔드)
+- [x] T-16 생성 시스템 프로젝트 템플릿 (백엔드)
   관련: F-01, 아키텍처 §3.1·§3.3·§7.2, ERD §5~§6, NFR-14, NFR-16, BR-29 · 의존: T-07 · 영역: be · 복잡도: 상
-  - [ ] `apps/core`에 BaseRecord와 공통 테이블 4개(`core_app_info`, `core_import_log`, `core_import_issue`, `core_backup`)가 있고 마이그레이션이 통과한다
-  - [ ] 앱 레이어 import-linter 계약(views·api·excel·admin → services·selectors → domain → models)이 템플릿에 들어 있고, 에이전트가 고칠 수 없는 보호 파일로 등록된다
-  - [ ] DRF + drf-spectacular 설정, `settings/packaged.py`에서 127.0.0.1만 열고 외부 주소 없음 (BR-24)
+  - [x] `apps/core`에 BaseRecord와 공통 테이블 4개(`core_app_info`, `core_import_log`, `core_import_issue`, `core_backup`)가 있고 마이그레이션이 통과한다
+  - [x] 앱 레이어 import-linter 계약(views·api·excel·admin → services·selectors → domain → models)이 템플릿에 들어 있고, 에이전트가 고칠 수 없는 보호 파일로 등록된다
+  - [x] DRF + drf-spectacular 설정, `settings/packaged.py`에서 127.0.0.1만 열고 외부 주소 없음 (BR-24)
 - [ ] T-17 엑셀 교환 모듈 (템플릿)
   관련: F-16, AC-16.1~16.8, API-C06~C09, ERD §5.2·§6, BR-25, BR-26 · 의존: T-16 · 영역: be · 복잡도: 상
   - [ ] 양식 정의 하나로 내보내기·미리보기·검증·반영이 동작하고, 왕복 시험에서 데이터 차이 0 (검사 14)

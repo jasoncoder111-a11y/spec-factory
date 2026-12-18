@@ -10,8 +10,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from sf.adapters.github import GhCliGitHub
 
+from sf.adapters.github import GhCliGitHub
 from sf.spec.ports import GitHubUnavailable
 
 URL = "https://github.com/example-org/edu-record"
