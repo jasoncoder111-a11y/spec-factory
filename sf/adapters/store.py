@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
 
-from sf.approval.domain import FindingAnswer
+from sf.approval.domain import CheckAnswer, FindingAnswer
 from sf.approval.ports import ApprovalRecord, NewApproval
 from sf.gate.backend import BackendChecks
 from sf.production.domain import AttemptClose, PlanTask
@@ -427,6 +427,16 @@ class SqliteApprovalRepository:
             (invalidated_at, approval_id),
         )
 
+    def add_check_item(
+        self, approval_id: str, answer: CheckAnswer, issue_id: str | None, created_at: str
+    ) -> None:
+        self._conn.execute(
+            "INSERT INTO approval_check_item (id, created_at, approval_id, item_no, item_text, "
+            "result, comment, created_issue_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (self._new_id(), created_at, approval_id, answer.item_no, answer.item_text,
+             answer.result, answer.comment, issue_id),
+        )  # fmt: skip
+
 
 class SqliteRunRepository:
     """실행 기록의 SQLite 구현 (T-14, ERD run·attempt·gate_result·check_result·model_profile)."""
@@ -618,3 +628,13 @@ class SqliteGateRepository:
         self._conn.execute(
             "UPDATE run SET ended_at = ?, verdict = ? WHERE id = ?", (ended_at, verdict, run_id)
         )
+
+    def latest_backend_gate(self, commit_sha: str) -> tuple[str, str] | None:
+        """이 커밋의 가장 최근 마감 관문 (판정, 실행 ID). 없으면 None (sf approve backend)."""
+        row = self._conn.execute(
+            "SELECT g.verdict, r.run_key FROM gate_result g JOIN run r ON r.id = g.run_id "
+            "WHERE g.gate = 'backend' AND g.commit_sha = ? "
+            "ORDER BY g.created_at DESC, g.rowid DESC LIMIT 1",
+            (commit_sha,),
+        ).fetchone()
+        return None if row is None else (str(row[0]), str(row[1]))

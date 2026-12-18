@@ -9,7 +9,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
-from sf.approval.domain import FindingAnswer
+from sf.approval.domain import CheckAnswer, FindingAnswer
 
 
 @dataclass(frozen=True)
@@ -51,3 +51,9 @@ class ApprovalRepository(Protocol):
     def approvals(self, target_kind: str) -> list[ApprovalRecord]: ...
 
     def invalidate(self, approval_id: str, invalidated_at: str) -> None: ...
+
+    def add_check_item(
+        self, approval_id: str, answer: CheckAnswer, issue_id: str | None, created_at: str
+    ) -> None:
+        """확인 항목 답 한 줄 (T-12, ERD approval_check_item). issue_id 는 실패 항목의 새 이슈."""
+        ...

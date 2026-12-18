@@ -21,6 +21,7 @@ from sf.adapters.model_server import GateReviewer, OpenAICompatibleServer, Serve
 from sf.adapters.store import SchemaVersionError, open_store
 from sf.adapters.tools import IssueGateTools
 from sf.cli.approve import ApproveOptions, render_approve, run_approve
+from sf.cli.approve_backend import render_approve_backend, run_approve_backend
 from sf.cli.check import render_check, run_check
 from sf.cli.draft import DraftOptions, run_draft
 from sf.cli.gate import GateOptions, render_gate, run_gate_backend
@@ -145,8 +146,8 @@ def _parser() -> _Parser:
     gate = commands.add_parser("gate", parents=[in_project], help="백엔드 마감 관문")
     gate.add_argument("target", choices=["backend"])
     gate.add_argument("--skip-review", action="store_true", help="검토 모델 의견 생략")
-    approve = commands.add_parser("approve", parents=[in_project], help="문서 승인·반려")
-    approve.add_argument("stage", choices=list(DOCUMENT_KINDS.values()))
+    approve = commands.add_parser("approve", parents=[in_project], help="문서·backend 승인·반려")
+    approve.add_argument("stage", choices=[*DOCUMENT_KINDS.values(), "backend"])
     approve.add_argument("--reject", action="store_true", help="반려한다 (사유 필수)")
     approve.add_argument("--comment", help="의견·반려 사유")
     plan = commands.add_parser("plan", parents=[in_project], help="실행계획 → GitHub 이슈")
@@ -257,6 +258,16 @@ def _approve(args: argparse.Namespace) -> int:
     options = ApproveOptions(
         args.stage, args.reject, args.comment, _approver(), lambda p: ask_user(p), _now
     )
+    if args.stage == "backend":
+        return run_project_command(
+            "approve backend",
+            args.project,
+            _env(args),
+            lambda report, project, conn: run_approve_backend(
+                report, project, conn, options, lambda: make_issue_tracker()
+            ),
+            render_approve_backend,
+        )
     return run_project_command(
         "approve",
         args.project,

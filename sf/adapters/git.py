@@ -71,3 +71,16 @@ class GitWorkspace:
         result = self._run(["git", "push", "-q", "-u", "origin", branch], self._root, None)
         if result.returncode != 0:
             raise TrackerUnavailable(result.stderr.strip() or f"git push 실패: {branch}")
+
+
+def backend_target(root: Path, runner: FolderRunner = run_in) -> tuple[str, str] | None:
+    """backend 승인 대상: (HEAD 커밋, backend 트리 해시). git 저장소가 아니면 None (T-12).
+
+    트리 해시는 backend/ 가 바뀔 때만 바뀌어, 화면 작업 커밋이 backend 승인을 무효로 하지 않는다.
+    """
+    commit = runner(["git", "rev-parse", "HEAD"], root, None)
+    tree = runner(["git", "rev-parse", "HEAD:backend"], root, None)
+    if commit.returncode != 0:
+        return None
+    tree_hash = tree.stdout.strip() if tree.returncode == 0 else commit.stdout.strip()
+    return commit.stdout.strip(), tree_hash

@@ -1,6 +1,7 @@
 """승인 컨텍스트 유스케이스 (아키텍처 §3.2).
 
 T-12: 문서 승인 sf approve <문서> (F-09, AC-09.1·09.2·09.3·09.5, BR-14, BR-15).
+T-12·T-19: backend 승인 sf approve backend (AC-09.6·09.7, BR-16).
 """
 
 from __future__ import annotations
@@ -10,6 +11,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sf.approval.domain import (
+    STAGE_BACKEND,
+    CheckAnswer,
     Decision,
     FindingAnswer,
     ensure_decision,
@@ -77,3 +80,63 @@ def invalidate_changed(
         for approval_id in stale:
             repo.invalidate(approval_id, now)
     return [records[approval_id].stage for approval_id in stale]
+
+
+# ---------------------------------------------------------------- backend 승인 (T-12·T-19)
+
+
+@dataclass(frozen=True)
+class BackendApproval:
+    """backend 승인 요청: 대상 커밋과 backend 트리 해시, 승인자, 결정, 의견, 항목별 답."""
+
+    commit: str
+    tree_hash: str
+    approver: str
+    decision: Decision
+    comment: str | None
+    answers: Sequence[CheckAnswer]
+
+
+@dataclass(frozen=True)
+class BackendApprovalResult:
+    approval_id: str
+    issues: dict[int, str]  # 실패 항목 번호 → 새 이슈 표시(번호 또는 작업 키)
+    invalidated: int
+
+
+def approve_backend(
+    repo: ApprovalRepository,
+    request: BackendApproval,
+    open_issue: Callable[[CheckAnswer, str], tuple[str, str]],
+    clock: Callable[[], datetime] = _utc_now,
+) -> BackendApprovalResult:
+    """backend 승인·반려와 확인 항목을 남긴다 (F-09, AC-09.1·09.6·09.7, BR-14·BR-16).
+
+    backend 가 바뀐(트리 해시가 다른) 이전 backend 승인은 무효로 한다. 실패 항목마다
+    open_issue(답, 시각) 로 새 이슈를 만들어 (issue id, 표시) 를 받고 항목에 잇는다.
+    """
+    ensure_decision(request.decision, request.comment)
+    now = clock().isoformat()
+    stale = [
+        r.id
+        for r in repo.approvals("commit")
+        if r.stage == STAGE_BACKEND
+        and r.invalidated_at is None
+        and r.target_hash != request.tree_hash
+    ]
+    with repo.transaction():
+        for approval_id in stale:
+            repo.invalidate(approval_id, now)
+        approval_id = repo.add_approval(
+            NewApproval(now, STAGE_BACKEND, "commit", request.commit, request.tree_hash,
+                        request.approver, request.decision,
+                        (request.comment or "").strip() or None)
+        )  # fmt: skip
+        issues: dict[int, str] = {}
+        for answer in request.answers:
+            issue_id = None
+            if answer.result == "fail":
+                issue_id, label = open_issue(answer, now)
+                issues[answer.item_no] = label
+            repo.add_check_item(approval_id, answer, issue_id, now)
+    return BackendApprovalResult(approval_id, issues, len(stale))
