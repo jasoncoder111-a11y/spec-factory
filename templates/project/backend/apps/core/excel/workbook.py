@@ -5,6 +5,7 @@
 
 import io
 import uuid
+import zipfile
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -148,3 +149,12 @@ def write_issues(log: ImportLog) -> bytes:
         values = [issue.row_number, record_id, issue.kind, issue.br_id, issue.message]
         sheet.append([_cell_value(v) for v in values])
     return _to_bytes(book)
+
+
+def has_macro(data: bytes) -> bool:
+    """매크로(vbaProject.bin)가 든 통합 문서인지 본다 (T-17, 7-cli-spec §7: xlsm 거부)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return any(name.lower().endswith("vbaproject.bin") for name in archive.namelist())
+    except zipfile.BadZipFile:
+        return False
