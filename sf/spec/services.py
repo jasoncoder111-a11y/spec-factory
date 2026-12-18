@@ -6,6 +6,7 @@ T-33: 영향 범위 조회 sf impact (F-18, AC-18.1·18.2, WF-F10).
 T-09: 명세 점검 sf check (F-04, AC-04.1~04.3, BR-05, ERD spec_check).
 T-11: 문서 평가 sf review (F-03, AC-03.1~03.3, BR-06, ERD review).
 T-12: 문서 승인이 쓰는 최신 평가 조회와 승인 표시 (F-09, AC-09.5).
+T-31: 문서 초안 보조 sf draft (F-02, AC-02.1~02.3, BR-03).
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from sf.spec.domain import (
+    DEFAULT_VERSION,
+    DOCUMENT_FILES,
     DOCUMENT_KINDS,
     CheckReport,
     DocumentsNotApproved,
@@ -32,6 +35,15 @@ from sf.spec.domain import (
     package_hash,
     parse_document,
     review_blockers,
+)
+from sf.spec.draft import (
+    DraftQuestion,
+    draft_prompt,
+    next_version,
+    parse_draft,
+    question_topics,
+    questions_report,
+    template_sections,
 )
 from sf.spec.ports import (
     CheckRecord,
@@ -498,3 +510,110 @@ def mark_document_approved(repo: SpecRepository, package: str, filename: str, ve
     kind = document_kind(filename) or ""
     with repo.transaction():
         repo.mark_approved(repo.document_id(package_id, kind, version) or "")
+
+
+QUESTIONS_DIR = "docs/questions"
+# 작성 모델의 답 상한 (주 모델 문맥 16K, docs/env.md).
+DRAFT_MAX_TOKENS = 8192
+
+
+class DraftNeedsApproval(Exception):
+    """앞 단계 문서가 승인 전이라 초안을 쓰지 않는다 (BR-03, AC-02.3, 종료 코드 3)."""
+
+    br_id = "BR-03"
+
+    def __init__(self, kinds: Sequence[str]) -> None:
+        self.kinds = tuple(kinds)
+        names = ", ".join(DOCUMENT_FILES[k] for k in self.kinds)
+        super().__init__(f"앞 단계 문서가 승인되지 않았습니다: {names} (BR-03)")
+
+
+class DraftNotesMissing(Exception):
+    """앞 단계 문서도 메모도 없어 초안을 쓸 자료가 없다 (종료 코드 3)."""
+
+
+@dataclass(frozen=True)
+class DraftRequest:
+    """초안 요청: 패키지, 프로젝트 폴더, 문서 종류, docs/ 의 문서들, 문서 템플릿, 메모."""
+
+    package: str
+    root_path: str
+    kind: str
+    files: Mapping[str, str]
+    template: str
+    notes: str
+
+
+@dataclass(frozen=True)
+class DraftResult:
+    """초안 결과: 문서·버전·본문, 질문 목록(본문·위치), 점검 위반(주의)."""
+
+    filename: str
+    version: str
+    text: str
+    questions: tuple[DraftQuestion, ...]
+    questions_path: str
+    questions_text: str
+    warnings: list[Violation]
+
+
+def _earlier_documents(repo: SpecRepository, package: str, request: DraftRequest) -> dict[str, str]:
+    """앞 단계 문서 {파일 이름: 내용}. 하나라도 그 내용 그대로 승인되지 않았으면 거부 (BR-03)."""
+    chain = tuple(DOCUMENT_KINDS.values())
+    package_id = repo.find_package_id(package)
+    earlier: dict[str, str] = {}
+    missing: list[str] = []
+    for kind in chain[: chain.index(request.kind)]:
+        filename = DOCUMENT_FILES[kind]
+        text = request.files.get(filename)
+        if text is None or package_id is None or not _approved(repo, package_id, filename, text):
+            missing.append(kind)
+        else:
+            earlier[filename] = text
+    if missing:
+        raise DraftNeedsApproval(missing)
+    return earlier
+
+
+def _approved(repo: SpecRepository, package_id: str, filename: str, text: str) -> bool:
+    doc = parse_document(filename, text)
+    stored = repo.find_document_hash(package_id, doc.kind, doc.version)
+    status = repo.document_status(package_id, doc.kind, doc.version)
+    return stored == doc.content_hash and status == "approved"
+
+
+def draft_document(
+    repo: SpecRepository,
+    model: ReviewModel,
+    request: DraftRequest,
+    clock: Callable[[], datetime] = _utc_now,
+) -> DraftResult:
+    """승인된 앞 단계 문서와 메모로 템플릿을 채운 초안을 새 버전으로 쓰고 draft 로 남긴다.
+
+    앞 단계가 승인 전이면 DraftNeedsApproval(BR-03), 자료가 없으면 DraftNotesMissing.
+    둘 다 모델에게 묻기 전에 거부한다. 서버 중단·쓸 수 없는 답이면 기록하지 않는다.
+    점검 위반은 막지 않고 warnings 로 돌려준다(초안은 sf review 에서 다시 막힌다).
+    """
+    filename = DOCUMENT_FILES[request.kind]
+    earlier = _earlier_documents(repo, request.package, request)
+    if not earlier and not request.notes.strip():
+        raise DraftNotesMissing("앞 단계 문서도 메모도 없습니다")
+    current = request.files.get(filename)
+    version = next_version(
+        parse_document(filename, current).version if current else DEFAULT_VERSION
+    )
+    topics = question_topics(filename, template_sections(filename, request.template))
+    prompt = draft_prompt(filename, request.template, earlier, request.notes, topics)
+    draft = parse_draft(model.ask(prompt, DRAFT_MAX_TOKENS), filename, request.template, version)
+    warnings = review_blockers({**earlier, filename: draft.text}, filename)
+    ingest_package(repo, request.package, request.root_path, {filename: draft.text}, clock)
+    path = f"{QUESTIONS_DIR}/{request.kind}.md"
+    return DraftResult(
+        filename,
+        version,
+        draft.text,
+        draft.questions,
+        path,
+        questions_report(filename, version, draft.questions),
+        warnings,
+    )
