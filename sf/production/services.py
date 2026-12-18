@@ -96,6 +96,7 @@ class SyncResult:
     created: int
     closed: int
     conflicts: list[str] = field(default_factory=list)
+    merged: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -240,9 +241,22 @@ def _sync_one(tracker: IssueTracker, state: str, number: int) -> str:
     return action
 
 
+def mark_merged(repo: IssueRepository, package: str, merged: Callable[[str], bool]) -> list[str]:
+    """검토 대기 이슈 중 브랜치가 main 에 병합된 것을 완료로 바꾼다 (도메인정의서 §4.1, BR-12)."""
+    package_id = repo.package_id(package)
+    if package_id is None:
+        return []
+    done = []
+    for record in repo.issues(package_id):
+        if record.state == "review" and record.branch and merged(record.branch):
+            repo.mark_done(record.id)
+            done.append(record.task_key)
+    return done
+
+
 def sync_issues(
     repo: IssueRepository,
-    tracker: IssueTracker,
+    tracker: IssueTracker | None,
     package: str,
     now: datetime,
     plan_text: str = "",
@@ -254,6 +268,8 @@ def sync_issues(
     """
     package_id = repo.package_id(package)
     if package_id is None:
+        return SyncResult(0, 0, [])
+    if tracker is None:  # 원격 없는 프로젝트: GitHub 단계 없음
         return SyncResult(0, 0, [])
     tasks = {task.key: task for task in parse_plan_tasks(plan_text)}
     created = closed = 0
@@ -367,6 +383,7 @@ class RunOutcome:
     blocked_fe: int = 0
     mock_url: str | None = None
     mock_error: str | None = None
+    branch: str | None = None  # PR 없이 검토 대기로 둔 브랜치 (원격 없는 프로젝트)
 
 
 @dataclass
@@ -580,6 +597,9 @@ def _open_pr(run: _IssueRun, attempt: _Attempt) -> None:
         "공장은 PR 을 열기만 하고 병합하지 않는다 (BR-12).\n"
     )
     title = f"#{run.label} [{run.issue.area.upper()}] {run.issue.task_key} {run.issue.title}"
+    if not run.ports.workspace.has_remote():
+        _local_review(run, attempt)
+        return
     try:
         run.ports.workspace.push(run.branch)
         number = run.ports.pulls.open_pr(run.branch, title, body)
@@ -593,6 +613,15 @@ def _open_pr(run: _IssueRun, attempt: _Attempt) -> None:
         repo.set_issue(run.issue.id, "review", run.outcome.retries, run.branch)
         repo.set_pr(run.issue.id, number)
     run.outcome.pr_number = number
+    run.outcome.verdict = "pass"
+
+
+def _local_review(run: _IssueRun, attempt: _Attempt) -> None:
+    """원격이 없는 프로젝트: PR 없이 브랜치를 검토 대기로 둔다. 병합은 사람이 한다 (BR-12)."""
+    attempt.stage("pr")
+    with run.ports.repo.transaction():
+        run.ports.repo.set_issue(run.issue.id, "review", run.outcome.retries, run.branch)
+    run.outcome.branch = run.branch
     run.outcome.verdict = "pass"
 
 

@@ -48,6 +48,7 @@ class IssueRecord:
     title: str
     area: str
     state: str
+    branch: str | None = None
 
 
 class IssueTracker(Protocol):
@@ -76,6 +77,10 @@ class IssueRepository(Protocol):
     def add_dependency(self, issue_id: str, depends_on_id: str) -> None: ...
 
     def set_github_number(self, issue_id: str, number: int) -> None: ...
+
+    def mark_done(self, issue_id: str) -> None:
+        """검토 대기 이슈를 완료로 바꾼다. 사람이 브랜치를 병합한 뒤에만 (BR-12)."""
+        ...
 
     def reopen_issue(self, issue_id: str, state: str) -> None:
         """GitHub 번호를 비우고 state 로 되돌린다 (T-33, AC-18.3)."""
@@ -137,6 +142,10 @@ class Workspace(Protocol):
         ...
 
     def push(self, branch: str) -> None: ...
+
+    def has_remote(self) -> bool:
+        """origin 원격이 있는가. `sf new --no-github` 프로젝트는 없다 (로컬 검토)."""
+        ...
 
 
 @dataclass(frozen=True)

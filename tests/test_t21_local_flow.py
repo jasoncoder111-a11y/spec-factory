@@ -1,0 +1,137 @@
+"""T-21 v0.1 마감 시험에서 드러난 빈틈: 원격 없는 프로젝트의 검토와, 병합 → 완료.
+
+관련: T-21, T-13, T-14, AC-05.5, AC-06.4, BR-12, 도메인정의서 §4.1(검토 대기 → 완료: 사람이 병합).
+값은 모두 지어낸 고정값이다.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+import sf.cli as cli
+from sf.adapters.git import GitWorkspace
+from sf.adapters.process import run_in
+from sf.adapters.store import SqliteIssueRepository, open_store
+from sf.production.services import mark_merged, run_issue
+from tests.test_t14_run import FakeWorkspace, _clock, _request, _world
+
+GIT_USER = ["-c", "user.email=sf@example.invalid", "-c", "user.name=sf"]
+
+
+# ---------------------------------------------------------------- sf run: PR 없이 검토 대기
+
+
+def test_run_without_remote_leaves_branch_for_review(tmp_path: Path) -> None:
+    """원격이 없으면 push·PR 없이 브랜치를 검토 대기로 둔다 (BR-12: 병합은 사람)."""
+    world = _world(tmp_path, gate=[True], workspace=FakeWorkspace(remote=False))
+    outcome = run_issue(world.ports(), _request(tmp_path, number=11), _clock)
+    assert (outcome.verdict, outcome.pr_number, outcome.branch) == ("pass", None, "feature-11")
+    assert world.pulls.opened == []
+    assert not any(e.startswith("push") for e in world.workspace.events)
+    assert world.rows("SELECT state, branch, pr_number FROM issue WHERE id='i1'") == [
+        ("review", "feature-11", None)
+    ]
+
+
+# ---------------------------------------------------------------- 병합 판단 (실제 git)
+
+
+def _git(root: Path, *args: str) -> str:
+    return run_in(["git", *GIT_USER, *args], root).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    root = tmp_path / "p"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    (root / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "처음")
+    _git(root, "checkout", "-qb", "feature-11")
+    (root / "b.txt").write_text("b\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "작업")
+    _git(root, "checkout", "-q", "main")
+    return root
+
+
+def test_merged_follows_main_locally(repo: Path) -> None:
+    git = GitWorkspace(repo)
+    assert not git.has_remote()
+    assert not git.merged("feature-11")
+    assert not git.merged("없는-브랜치")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "병합", "feature-11")
+    assert git.merged("feature-11")
+
+
+def test_merged_uses_origin_main_when_remote(repo: Path, tmp_path: Path) -> None:
+    origin = tmp_path / "origin.git"
+    run_in(["git", "init", "-q", "--bare", str(origin)], tmp_path)
+    _git(repo, "remote", "add", "origin", str(origin))
+    _git(repo, "push", "-q", "origin", "main", "feature-11")
+    git = GitWorkspace(repo)
+    assert git.has_remote() and not git.merged("feature-11")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "병합", "feature-11")
+    assert not git.merged("feature-11")  # 로컬 병합만으로는 아님: GitHub(origin) 기준
+    _git(repo, "push", "-q", "origin", "main")
+    assert git.merged("feature-11")
+
+
+# ---------------------------------------------------------------- 병합 → 완료 → 후행 이슈 준비
+
+
+def _seed_review(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "INSERT INTO spec_package (id, created_at, name, root_path) VALUES ('p', 't', 'pk', '/x')"
+    )
+    for issue_id, key, state, branch in (
+        ("i1", "T-01", "review", "feature-T-01"),
+        ("i2", "T-02", "review", "feature-T-02"),
+        ("i3", "T-03", "waiting", None),
+    ):
+        conn.execute(
+            "INSERT INTO issue (id, created_at, package_id, task_key, title, area, state, branch)"
+            " VALUES (?, 't', 'p', ?, '제목', 'be', ?, ?)",
+            (issue_id, key, state, branch),
+        )
+
+
+def test_mark_merged_only_touches_merged_review_issues(tmp_path: Path) -> None:
+    conn = open_store(tmp_path / "f.db")
+    _seed_review(conn)
+    repo = SqliteIssueRepository(conn)
+    assert mark_merged(repo, "pk", lambda b: b == "feature-T-01") == ["T-01"]
+    states = conn.execute("SELECT task_key, state FROM issue ORDER BY task_key").fetchall()
+    assert states == [("T-01", "done"), ("T-02", "review"), ("T-03", "waiting")]
+    assert mark_merged(repo, "pk", lambda b: b == "feature-T-01") == []  # 다시 돌려도 같다
+    assert mark_merged(repo, "없음", lambda b: True) == []
+
+
+def test_cli_sync_local_project_marks_merged_done(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """원격 없는 프로젝트: sf sync 는 GitHub 없이 병합된 브랜치만 완료로 바꾼다 (종료 0)."""
+    db = tmp_path / "state" / "f.db"
+    monkeypatch.setenv("SF_DB", str(db))
+    (repo / "sf.toml").write_text('[project]\nname = "pk"\n', encoding="utf-8")
+    monkeypatch.chdir(repo)
+    db.parent.mkdir()
+    conn = open_store(db)
+    _seed_review(conn)
+    conn.execute("UPDATE issue SET branch='feature-11' WHERE id='i1'")
+    conn.commit()
+    conn.close()
+
+    def no_tracker() -> None:
+        raise AssertionError("원격이 없으면 GitHub 를 부르지 않는다")
+
+    monkeypatch.setattr(cli, "make_issue_tracker", no_tracker)
+    _git(repo, "merge", "-q", "--no-ff", "-m", "병합", "feature-11")
+    assert cli.main(["sync"]) == 0
+    out = capsys.readouterr().out
+    assert "[통과] 병합 반영 — 완료 T-01" in out
+    assert "로컬 프로젝트 — GitHub 단계 없음" in out

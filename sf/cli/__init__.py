@@ -43,7 +43,7 @@ from sf.cli.project import CommandEnv, Project, run_project_command
 from sf.cli.review import ReviewModelConfig, ReviewOptions, render_review, run_review
 from sf.cli.run import RunAdapters, RunConfig, RunOptions, render_run, run_run, spec_excerpt
 from sf.cli.status import render_status, run_status
-from sf.cli.sync import run_sync
+from sf.cli.sync import SyncLinks, run_sync
 from sf.gate.ports import BackendProject, Reviewer
 from sf.production.ports import BenchSuite, CodingAgent
 from sf.spec.domain import DOCUMENT_KINDS
@@ -307,14 +307,14 @@ def _impact(args: argparse.Namespace) -> int:
 
 
 def _sync(args: argparse.Namespace) -> int:
-    tracker = make_issue_tracker()
     now = _now()
-    return run_project_command(
-        "sync",
-        args.project,
-        _env(args),
-        lambda report, project, conn: run_sync(report, project, conn, tracker, now),
-    )
+
+    def body(report: Report, project: Project, conn: sqlite3.Connection) -> None:
+        git = GitWorkspace(project.root)
+        tracker = make_issue_tracker() if git.has_remote() else None
+        run_sync(report, project, conn, SyncLinks(tracker, git.merged), now)
+
+    return run_project_command("sync", args.project, _env(args), body)
 
 
 def _status(args: argparse.Namespace) -> int:

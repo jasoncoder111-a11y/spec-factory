@@ -100,6 +100,7 @@ class FakeAgent:
 class FakeWorkspace:
     events: list[str] = field(default_factory=list)
     commits: int = 0
+    remote: bool = True
 
     def start_branch(self, name: str) -> None:
         self.events.append(f"branch {name}")
@@ -114,6 +115,9 @@ class FakeWorkspace:
 
     def find_commit(self, message: str) -> str | None:
         return "sha-found" if self.commits else None
+
+    def has_remote(self) -> bool:
+        return self.remote
 
     def push(self, branch: str) -> None:
         self.events.append(f"push {branch}")

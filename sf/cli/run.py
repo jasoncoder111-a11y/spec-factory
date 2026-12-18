@@ -174,6 +174,8 @@ def _attempt_rows(outcome: RunOutcome, max_retry: int) -> list[dict[str, Any]]:
 
 
 def _next_step(outcome: RunOutcome, label: str) -> str:
+    if outcome.verdict == "pass" and outcome.pr_number is None:
+        return f"브랜치 {outcome.branch} 를 검토해 main 에 병합한 뒤 sf sync"
     if outcome.verdict == "pass":
         return f"PR #{outcome.pr_number} 을 검토·병합한 뒤 sf sync"
     if outcome.verdict == "needs_human":
