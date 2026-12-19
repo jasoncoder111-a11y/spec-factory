@@ -60,13 +60,23 @@ def _check_openapi(backend: BackendInspector, text: str) -> list[SyncFinding]:
     return compare_openapi(documented, backend.openapi())
 
 
+# 이슈 관문에서는 아직 만들지 않은 항목(문서에만 있음)을 넘긴다. 마감 관문은 모두 본다.
+NOT_YET_BUILT = frozenset({"구현에 없는 엔드포인트", "마이그레이션 결과에 없음"})
+
+
 def check_doc_sync(
-    backend: BackendInspector, docs: Mapping[str, str], spec_ent_ids: set[str]
+    backend: BackendInspector,
+    docs: Mapping[str, str],
+    spec_ent_ids: set[str],
+    partial: bool = False,
 ) -> DocSyncReport:
     """문서 셋(스웨거·schema.sql·ERD)과 구현, 명세 ENT 를 대조한다 (T-18, F-08, BR-22).
 
     docs 는 문서 이름(7-swagger.json·schema.sql·6-erd.md) → 내용. 없는 문서는 그 이름의 finding.
     ERD 는 core 를 포함한 모든 apps 모델의 db_table 을 대조한다 (ERD §7).
+    partial 이면(이슈 관문) 문서에만 있고 아직 구현하지 않은 엔드포인트·테이블은 넘긴다.
+    구현에 있는데 문서와 다르거나 문서에 없는 것은 그대로 실패다 (T-21에서 확인: 첫 이슈는
+    API 가 없어 차이 0 을 맞출 수 없음). 백엔드 마감 관문은 partial=False 로 차이 0 을 본다.
     """
     findings: list[SyncFinding] = []
     swagger = docs.get(SWAGGER_DOC)
@@ -85,6 +95,8 @@ def check_doc_sync(
     else:
         findings += compare_erd_tables(erd, [m.db_table for m in backend.models()])
     findings += check_ent_trace(backend.models(), spec_ent_ids)
+    if partial:
+        findings = [f for f in findings if f.problem not in NOT_YET_BUILT]
     return DocSyncReport(findings=tuple(findings))
 
 

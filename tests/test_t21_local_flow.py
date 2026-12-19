@@ -160,3 +160,49 @@ def test_run_by_task_key_reruns_needs_human_issue(tmp_path: Path) -> None:
     outcome = run_issue(world.ports(), _request(tmp_path, number="T-01"), _clock)
     assert outcome.issue is not None and outcome.issue.task_key == "T-01"
     assert outcome.verdict == "pass"
+
+
+# ---------------------------------------------------------------- 검사 12: 이슈 관문 범위와 _HASH
+
+
+def test_issue_gate_doc_sync_skips_not_yet_built_items() -> None:
+    """첫 이슈(T-01 모델)는 API 가 없어 차이 0 이 안 된다 → 이슈 관문은 아직 없는 것만 넘긴다."""
+    import json
+
+    from sf.gate.domain import SchemaEntry
+    from sf.gate.services import check_doc_sync
+    from tests.test_t18_doc_sync import TABLE_SQL, FakeBackend, _api, _model
+
+    documented = _api({"/api/records/": ["get"], "/api/items/": ["post"]}, {"Record": ["id"]})
+    built = _api({"/api/records/": ["get"]}, {"Record": ["id", "extra"]})
+    later = "CREATE TABLE records_later (id char(32) NOT NULL PRIMARY KEY)"
+    docs = {
+        "7-swagger.json": json.dumps(documented),
+        "schema.sql": f"{TABLE_SQL};\n{later};\n",
+        "6-erd.md": "`records_record` `records_later`",
+    }
+    entries = [SchemaEntry("table", "records_record", TABLE_SQL)]
+    backend = FakeBackend(built, entries, [_model("records", "Record", "ENT-02 기록.")])
+    full = {(f.target, f.problem) for f in check_doc_sync(backend, docs, {"ENT-02"}).findings}
+    part = check_doc_sync(backend, docs, {"ENT-02"}, partial=True).findings
+    assert ("POST /api/items/", "구현에 없는 엔드포인트") in full
+    assert ("table records_later", "마이그레이션 결과에 없음") in full
+    assert [(f.target, f.problem) for f in part] == [("schema Record.extra", "스키마 속성이 다름")]
+
+
+def test_schema_hash_placeholder_matches_django_index_name() -> None:
+    """schema.sql 의 인덱스 이름 _HASH 는 Django 가 붙인 8자리 해시와 같다고 본다 (시범 확인 8)."""
+    from sf.gate.domain import SchemaEntry, compare_schema
+
+    doc = [SchemaEntry("index", "loan_x_HASH", 'CREATE INDEX "loan_x_HASH" ON "loan" ("x")')]
+    act = [
+        SchemaEntry("index", "loan_x_9e326ce7", 'CREATE INDEX "loan_x_9e326ce7" ON "loan" ("x")')
+    ]
+    assert compare_schema(doc, act) == []
+    other = [
+        SchemaEntry("index", "loan_y_9e326ce7", 'CREATE INDEX "loan_y_9e326ce7" ON "loan" ("y")')
+    ]
+    assert {f.problem for f in compare_schema(doc, other)} == {
+        "schema.sql 에 없음",
+        "마이그레이션 결과에 없음",
+    }

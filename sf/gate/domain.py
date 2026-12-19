@@ -164,12 +164,28 @@ def render_schema_sql(entries: Iterable[SchemaEntry]) -> str:
     return "".join(f"{normalize_sql(e.sql)};\n" for e in ordered)
 
 
+_HASH_SUFFIX_RE = re.compile(r"_[0-9a-f]{8}$")
+HASH_PLACEHOLDER = "_HASH"
+
+
+def _hash_named(entry: SchemaEntry, doc_names: set[str]) -> SchemaEntry:
+    """Django 가 붙인 인덱스 이름 끝 해시(_1a2b3c4d)를 문서의 자리표시 _HASH 와 맞춘다.
+
+    문서에 같은 이름의 _HASH 판이 있을 때만 바꾼다 (시범 패키지 확인 8: 해시는 구현에서 정해짐).
+    """
+    placeholder = _HASH_SUFFIX_RE.sub(HASH_PLACEHOLDER, entry.name)
+    if placeholder == entry.name or placeholder not in doc_names:
+        return entry
+    return SchemaEntry(entry.type, placeholder, entry.sql.replace(entry.name, placeholder))
+
+
 def compare_schema(
     documented: Iterable[SchemaEntry], actual: Iterable[SchemaEntry]
 ) -> list[SyncFinding]:
     """docs/schema.sql 과 마이그레이션 결과를 비교한다 (T-18, F-08, AC-08.1, ERD §7, 검사 12)."""
     doc = {(e.type, e.name): normalize_sql(e.sql) for e in documented}
-    act = {(e.type, e.name): normalize_sql(e.sql) for e in actual}
+    names = {name for _, name in doc}
+    act = {(e.type, e.name): normalize_sql(e.sql) for e in (_hash_named(a, names) for a in actual)}
     findings: list[SyncFinding] = []
     for key in sorted(doc.keys() | act.keys()):
         target = f"{key[0]} {key[1]}"

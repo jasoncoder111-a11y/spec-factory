@@ -206,6 +206,8 @@ class IssueGateTools:
         rules: Path = OPENGREP_RULES,
     ) -> None:
         self._t = _Tools(root, runner)
+        # 검사 12 범위: 이슈 관문은 partial(아직 만들지 않은 것 넘김), 마감 관문은 full (T-21)
+        self.sync_scope = "partial"
         self._protect = protect
         self._inspect = inspect
         self._rules = rules
@@ -302,7 +304,8 @@ class IssueGateTools:
                 for k, f in _DOC_FILES.items() if (docs_dir / f).is_file()}  # fmt: skip
         ents = set(ENT_RE.findall(docs.get("6-erd.md", "")))
         try:
-            report = check_doc_sync(self._inspect(self._t.backend), docs, ents)
+            report = check_doc_sync(self._inspect(self._t.backend), docs, ents,
+                                    partial=self.sync_scope == "partial")  # fmt: skip
         except BackendInspectionError as exc:
             return _outcome(ctx, head, "fail", "백엔드 조회 실패", str(exc))
         findings = [ScanFinding(f.check_no, f.target, None, f.problem) for f in report.findings]
