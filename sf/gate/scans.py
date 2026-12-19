@@ -32,6 +32,8 @@ _SECRET_PATTERNS = (
     ),
 )
 _URL_RE = re.compile(r"\b(?:https?|wss?)://([^/\s\"'<>):]+)")
+# 스킴 없는 주소(//cdn.host/x): 따옴표·괄호·= 바로 뒤에서만 본다. 정수 나눗셈 a//b 는 아님 (T-22).
+_RELATIVE_URL_RE = re.compile(r"""[\"'(=]\s*//([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)""")
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "[::1]", "testserver"})  # nosec B104
 _LOCAL_SUFFIXES = (".localhost", ".test", ".invalid", ".example", "example.com", "example.org")
 _SCANNED_SUFFIXES = frozenset(
@@ -93,7 +95,10 @@ def _local(host: str) -> bool:
 
 
 def external_url_findings(files: Mapping[str, str]) -> list[ScanFinding]:
-    """외부 주소 참조 (검사 15, NFR-03·07). 주석 줄과 localhost·예시 도메인은 뺀다."""
+    """외부 주소 참조 (검사 15, NFR-03·07, AC-17.2). 스킴 없는 //호스트 도 본다.
+
+    주석 줄과 localhost·예시 도메인은 뺀다.
+    """
     found = []
     for path, text in files.items():
         if not _scanned(path):
@@ -101,7 +106,7 @@ def external_url_findings(files: Mapping[str, str]) -> list[ScanFinding]:
         for n, line in enumerate(text.splitlines(), start=1):
             if line.strip().startswith(_COMMENT_PREFIXES):
                 continue
-            for host in _URL_RE.findall(line):
+            for host in _URL_RE.findall(line) + _RELATIVE_URL_RE.findall(line):
                 if not _local(host):
                     found.append(ScanFinding(15, path, n, f"외부 주소: {host}"))
     return found
