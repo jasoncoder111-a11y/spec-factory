@@ -1,7 +1,7 @@
 """sf review: 문서 평가 조립과 출력 (T-11, F-03, AC-03.1~03.3, BR-06, WF-F03, 7-cli-spec §3).
 
 설정은 sf.toml `[models]` → 환경 변수 SF_REVIEW_MODEL·SF_REVIEW_URL → `--model` 순으로 덮는다.
-기본값은 docs/env.md 의 맥북 구성(작성 qwen3.6-35b-a3b, 평가 gpt-oss-20b, llama.cpp 8082)이다.
+기본값은 docs/env.md 의 맥북 구성(작성 qwen3.5-9b, 평가 gpt-oss-20b, llama.cpp 8082)이다.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from sf.spec.review import (
 )
 from sf.spec.services import ReviewRequest, ReviewResult, review_document
 
-DEFAULT_AUTHOR = "qwen3.6-35b-a3b"
+DEFAULT_AUTHOR = "qwen3.5-9b"
 DEFAULT_REVIEWER = "gpt-oss-20b"
 DEFAULT_SERVER = "llama.cpp"
 DEFAULT_URL = "http://127.0.0.1:8082"

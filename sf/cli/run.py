@@ -40,11 +40,11 @@ from sf.production.services import AttemptReport, RunOutcome, RunPorts, RunReque
 from sf.spec.domain import excerpt
 
 DEFAULT_AUTHOR_URL = "http://127.0.0.1:8081"
-# docs/env.md §3: 주 모델 파일과 크기. 13GB 파일을 실행마다 해시하지 않고 이름·크기로 식별한다.
+# docs/env.md §3: 주 모델 파일과 크기. 큰 파일을 실행마다 해시하지 않고 이름·크기로 식별한다.
 DEFAULT_PROFILE: dict[str, Any] = {
-    "model_hash": "file:Qwen3.6-35B-A3B-UD-IQ3_S.gguf:13676723168",
-    "quantization": "UD-IQ3_S",
-    "context_length": 16384,
+    "model_hash": "file:Qwen3.5-9B-Q4_K_M.gguf:5680522464",
+    "quantization": "Q4_K_M",
+    "context_length": 131072,
     "sampling": {},
     "license": "Apache-2.0",
     "model_card": "docs/env.md",

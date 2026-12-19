@@ -21,7 +21,7 @@ from sf.production.bench import DEFAULT_PROMPT, DEFAULT_TEMPLATE, BenchRow, rend
 from sf.production.ports import BenchSuite, CodingAgent, MemoryProbe
 from sf.production.services import BenchPorts, BenchRequest, run_bench
 
-DEFAULT_MODEL = "llamacpp/qwen3.6-35b-a3b"
+DEFAULT_MODEL = "llamacpp/qwen3.5-9b"
 DEFAULT_URL = "http://127.0.0.1:8081"
 DEFAULT_SUITE = "basic"
 

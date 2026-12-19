@@ -35,7 +35,7 @@ from tests.t09_docs import DOMAIN, PRD, SCENARIO, SWAGGER, replaced, valid_docs
 
 PKG = "demo"
 NOW = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)
-AUTHOR = "qwen3.6-35b-a3b"
+AUTHOR = "qwen3.5-9b"
 REVIEWER = "gpt-oss-20b"
 
 SCORES = {
@@ -149,7 +149,7 @@ def test_review_report_lists_scores_and_findings_with_location_and_fix() -> None
     """AC-03.2, WF-F03: 보고서에 평가 모델·작성 모델·기준별 점수·지적(위치·고칠 방향)."""
     text = review_report(DOMAIN, "v3", REVIEWER, AUTHOR, parse_review(_answer()))
     assert "gpt-oss-20b" in text
-    assert "qwen3.6-35b-a3b" in text
+    assert "qwen3.5-9b" in text
     for label in REVIEW_CRITERIA.values():
         assert label in text
     assert "§1 BR-01" in text
@@ -361,7 +361,7 @@ def test_cli_review_prints_wf_f03_and_saves_report(
     assert cli.main(["review", "domain"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith("sf review · demo · RUN-")
-    assert "평가 모델 gpt-oss-20b (작성: qwen3.6-35b-a3b)" in out[1]
+    assert "평가 모델 gpt-oss-20b (작성: qwen3.5-9b)" in out[1]
     assert "1-domain-definition.md v0.1" in out[1]
     text = "\n".join(out)
     assert "명확성" in text
@@ -487,7 +487,7 @@ def test_cli_review_version_conflict_exits_three(
 def test_cli_review_defaults_without_models_section(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """설정 기본값: 작성 qwen3.6-35b-a3b, 평가 gpt-oss-20b, 주소 127.0.0.1:8082 (docs/env.md)."""
+    """설정 기본값: 작성 qwen3.5-9b, 평가 gpt-oss-20b, 주소 127.0.0.1:8082 (docs/env.md)."""
     root = _project(tmp_path, monkeypatch, valid_docs())
     (root / "sf.toml").write_text(f'[project]\nname = "{PKG}"\n', encoding="utf-8")
     made = _use_model(monkeypatch, FakeReviewModel())

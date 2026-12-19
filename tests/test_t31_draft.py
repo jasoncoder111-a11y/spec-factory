@@ -38,7 +38,7 @@ from tests.t09_docs import DOMAIN, PRD, SWAGGER, valid_docs
 
 PKG = "demo"
 NOW = datetime(2027, 4, 2, 9, 0, tzinfo=UTC)
-AUTHOR = "qwen3.6-35b-a3b"
+AUTHOR = "qwen3.5-9b"
 TEMPLATES = Path(__file__).parents[1] / "templates" / "project" / "docs"
 NOTES = "도서관 장비 대여를 관리한다. 학생은 학번으로 구분한다."
 

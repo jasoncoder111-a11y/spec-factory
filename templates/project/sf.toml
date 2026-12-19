@@ -12,18 +12,18 @@ files = ["backend/.importlinter", "backend/apps/core/models.py"]
 # 환경 변수 SF_REVIEW_MODEL·SF_REVIEW_URL·SF_AUTHOR_URL 과 sf review --model 이 덮어쓴다.
 # opencode_model 은 opencode.json 의 provider/model 이름이다 (sf run, T-14).
 [models]
-author = "qwen3.6-35b-a3b"
+author = "qwen3.5-9b"
 author_server = "llama.cpp"
 author_url = "http://127.0.0.1:8081"
-opencode_model = "llamacpp/qwen3.6-35b-a3b"
+opencode_model = "llamacpp/qwen3.5-9b"
 review = "gpt-oss-20b"
 review_server = "llama.cpp"
 review_url = "http://127.0.0.1:8082"
 
 # 생성 모델 설정 기록 (ERD model_profile). 모델 파일을 바꾸면 함께 고친다.
 [models.author_profile]
-model_hash = "file:Qwen3.6-35B-A3B-UD-IQ3_S.gguf:13676723168"
-quantization = "UD-IQ3_S"
-context_length = 16384
+model_hash = "file:Qwen3.5-9B-Q4_K_M.gguf:5680522464"
+quantization = "Q4_K_M"
+context_length = 131072
 license = "Apache-2.0"
 model_card = "docs/env.md"

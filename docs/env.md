@@ -22,7 +22,8 @@
 | Python | 3.15.3 | Homebrew `python@3.15` (`python3.15`) |
 | gh CLI | 2.83.2 (2025-12-10) | Homebrew |
 | OpenCode | 1.1.8 | `~/.opencode/bin/opencode` |
-| llama.cpp | b8680 (15f786e65), AppleClang 21 빌드 | Homebrew `llama-server` |
+| llama.cpp | b8680 (15f786e65), AppleClang 21 빌드 | Homebrew `llama-server`. 리뷰 모델에 씀 |
+| llama.cpp (주 모델용) | b13512 | GitHub 공식 릴리스를 시범 폴더에 따로 풀어 씀. 릴리스 digest와 일치 확인 (2026-12-19, T-21) |
 | Ollama | 0.40.17 | 설치되어 있으나 이 작업에서는 쓰지 않음 |
 | uv | 0.13.12 | Homebrew |
 | git | 2.50.1 (Apple Git-155) | macOS 기본 |
@@ -37,7 +38,8 @@
 
 | 역할 | 파일 | 출처 | 크기 |
 | --- | --- | --- | --- |
-| 주 모델 | `Qwen3.6-35B-A3B-UD-IQ3_S.gguf` | `unsloth/Qwen3.6-35B-A3B-GGUF` | 13,676,723,168 바이트 (13.7GB) |
+| 주 모델 (T-21부터) | `Qwen3.5-9B-Q4_K_M.gguf` | `unsloth/Qwen3.5-9B-GGUF` (SHA-256 확인) | 5,680,522,464 바이트 (5.7GB) |
+| 이전 주 모델 (T-21에서 교체, 파일 삭제) | `Qwen3.6-35B-A3B-UD-IQ3_S.gguf` | `unsloth/Qwen3.6-35B-A3B-GGUF` | 13,676,723,168 바이트 (13.7GB) |
 | 리뷰 모델 | `gpt-oss-20b-MXFP4.gguf` | `ggml-org/gpt-oss-20b-GGUF` | 12,109,566,624 바이트 (12.1GB) |
 
 받은 파일 크기는 Hugging Face의 `x-linked-size`와 일치함을 확인했다.
@@ -45,8 +47,8 @@
 ## 4. 구동 명령
 
 ```bash
-# 주 모델 (포트 8081). sf run 은 문맥 64K (T-21. 32K 로는 이슈 하나의 대화가 넘친다)
-llama-server -m ~/models/Qwen3.6-35B-A3B-UD-IQ3_S.gguf -ngl 99 -c 65536 --host 127.0.0.1 --port 8081 --jinja
+# 주 모델 (포트 8081). sf run 은 문맥 128K (T-21. 64K 로도 이슈 하나의 대화가 넘친다). llama.cpp b13512 로 띄움
+llama-server -m ~/models/Qwen3.5-9B-Q4_K_M.gguf -ngl 99 -c 131072 --host 127.0.0.1 --port 8081 --jinja
 
 # 리뷰 모델 (포트 8082). 문서 평가(sf review)는 큰 문서(스웨거 약 40KB)를 통째로 넣으므로 문맥 32K
 llama-server -m ~/models/gpt-oss-20b-MXFP4.gguf -ngl 99 -c 32768 --host 127.0.0.1 --port 8082 --jinja
@@ -59,13 +61,15 @@ curl -s http://127.0.0.1:8081/v1/chat/completions -H 'Content-Type: application/
   -d '{"messages":[{"role":"user","content":"Say OK."}],"max_tokens":64}'
 ```
 
-`-ngl 99`는 모든 층을 GPU(Metal)에 올린다. §5 측정은 문맥 16,384 토큰 기준이다. 주 모델을 문맥 32,768로 띄우면 KV 캐시가 640MiB가 되고, 적재 직후 wired 17,018MB(구동 전 2,495MB)와 프로세스 footprint 1,032MB로 최대 메모리는 약 15.6GB다(2026-12-18, T-15). `sf run`(T-14)은 이 설정으로 시험했다. T-21부터 `sf run`은 문맥 65,536으로 돌린다. 이때 KV 캐시는 1,280MiB, 최대 메모리는 약 16.7GB다(2026-12-19, T-21). 64K에서도 T-21의 일부 시도는 문맥을 넘었다(`Context size has been exceeded`). 문맥을 더 늘리면 24GB에서 여유가 없다. `sf review`의 기본 평가 모델 주소는 `http://127.0.0.1:8082`(프로젝트 `sf.toml`의 `[models]`)다.
+`-ngl 99`는 모든 층을 GPU(Metal)에 올린다. `sf run`은 주 모델을 문맥 131,072로 돌린다. T-21의 모델 비교에서 이슈 하나(T-03)를 돌린 실측: 대화 최대 86,685토큰, 문맥 초과 없음, 시스템 wired 최대 13,777MB, 서버 rss 최대 11,890MB, 스왑 최대 5,879MB, 프롬프트 처리 103.6 tok/s, 생성 8.22 tok/s(2026-12-20).
+
+이전 주 모델(Qwen3.6-35B-A3B)은 문맥 65,536에서 KV 캐시 1,280MiB, 최대 메모리 약 16.7GB였고 일부 시도가 문맥을 넘었다(`Context size has been exceeded`, 2026-12-19, T-21). §5~§7의 주 모델 수치는 이전 주 모델을 문맥 16,384로 잰 값이다. `sf review`의 기본 평가 모델 주소는 `http://127.0.0.1:8082`(프로젝트 `sf.toml`의 `[models]`)다.
 
 ## 5. 측정값 (모델 하나씩 단독 구동)
 
 같은 질문(한국어 코드 작성 요청)을 두 번 보내고 두 번째 응답의 수치를 적었다. 생성 토큰은 800개 상한까지 냈다.
 
-| 항목 | 주 모델 Qwen3.6-35B-A3B UD-IQ3_S | 리뷰 모델 gpt-oss-20b MXFP4 |
+| 항목 | 이전 주 모델 Qwen3.6-35B-A3B UD-IQ3_S | 리뷰 모델 gpt-oss-20b MXFP4 |
 | --- | --- | --- |
 | localhost 응답 | 확인 (포트 8081) | 확인 (포트 8082) |
 | 적재 시간 (파일 캐시 있음) | 4초 | 17초 |

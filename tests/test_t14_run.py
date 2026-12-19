@@ -574,7 +574,7 @@ def test_cli_run_prints_progress_and_pr(project: World, capsys: pytest.CaptureFi
     assert cli.main(["run"]) == 0
     out = capsys.readouterr().out
     assert out.splitlines()[0].startswith("sf run · edu-record · RUN-")
-    assert "모델 qwen3.6-35b-a3b (UD-IQ3_S)" in out.splitlines()[0]
+    assert "모델 qwen3.5-9b (Q4_K_M)" in out.splitlines()[0]
     assert "#11 [DB] 교육 과정 모델" in out
     assert "계획 ✓ 테스트 ✓ 구현 ✓ 관문 ✓  [통과] PR #31" in out
     assert "로그: .sf/runs/RUN-" in out
@@ -650,7 +650,7 @@ def test_run_config_reads_models_section(tmp_path: Path, monkeypatch: pytest.Mon
     assert (config.profile.quantization, config.profile.context_length) == ("Q4_K_M", 16384)
     (tmp_path / "sf.toml").write_text('[project]\nname = "x"\n', encoding="utf-8")
     default = run_config(Project(tmp_path, "x"))
-    assert (default.profile.name, default.profile.quantization) == ("qwen3.6-35b-a3b", "UD-IQ3_S")
+    assert (default.profile.name, default.profile.quantization) == ("qwen3.5-9b", "Q4_K_M")
     assert default.url == "http://127.0.0.1:8081"
 
 
