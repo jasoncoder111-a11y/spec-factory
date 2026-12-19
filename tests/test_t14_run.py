@@ -511,6 +511,7 @@ def test_human_commit_is_gated_and_recorded_as_human(tmp_path: Path) -> None:
     ]
     assert world.rows("SELECT state, retry_count FROM issue WHERE id='i1'") == [("review", 0)]
     assert world.rows("SELECT commit_sha FROM gate_result") == [("sha0",)]
+    assert [r.human for r in world.gate.requests] == [True]  # 테스트 수정은 경고 (T-21)
 
 
 def test_human_commit_failing_gate_goes_back_to_needs_human(tmp_path: Path) -> None:

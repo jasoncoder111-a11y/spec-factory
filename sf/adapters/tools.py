@@ -62,6 +62,10 @@ class _Run:
     text: str
 
 
+# 사람 작성 시도에서 경고로 바뀌는 테스트 보호 규칙. 보호 파일·커버리지 제외는 그대로 실패다.
+HUMAN_TEST_RULES = frozenset({"테스트 삭제", "skip 추가", "단언 약화"})
+
+
 @dataclass(frozen=True)
 class _Context:
     """검사 입력. protected 는 테스트 작성 커밋 이후 바뀐 파일(검사 13),
@@ -314,7 +318,13 @@ class IssueGateTools:
     def _c13_protection(self, ctx: _Context) -> CheckOutcome:
         found = protection_findings(ctx.protected, self._protect)
         findings = [ScanFinding(13, f.path, f.line, f"{f.rule}: {f.message}") for f in found]
-        return _scan(ctx, (13, "테스트 보호", "sf", "t15"), findings)
+        head = (13, "테스트 보호", "sf", "t15")
+        human_ok = ctx.request.human and all(f.rule in HUMAN_TEST_RULES for f in found)
+        if findings and human_ok:
+            # 에이전트가 쓴 테스트가 틀렸을 때 사람만 고칠 수 있다. 실패 대신 경고로 남긴다.
+            text = "사람이 고친 테스트 (BR-21 사람 예외)\n" + _findings_text(findings)
+            return _outcome(ctx, head, "warn", f"사람이 고친 테스트 {len(findings)}건", text)
+        return _scan(ctx, head, findings)
 
     def _c14_excel(self, ctx: _Context) -> CheckOutcome:
         head = (14, "엑셀 왕복", "pytest", self._t.module_version("pytest"))

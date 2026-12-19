@@ -283,7 +283,8 @@ def _gate(root: Path, tools: Tools | None = None, **kwargs: Any) -> Any:
     base = _git(root, "log", "-1", "--format=%H", "--grep=#1 테스트 작성")
     gate = IssueGateTools(root, kwargs.get("protect", ()), tools or Tools(outputs=GOOD_TOOLS),
                           lambda backend: FakeBackend())  # fmt: skip
-    return gate.check(root / ".sf" / "gate", GateRequest(base, ("T-01", "FR-01")))
+    request = GateRequest(base, ("T-01", "FR-01"), human=kwargs.get("human", False))
+    return gate.check(root / ".sf" / "gate", request)
 
 
 SKIPPED = BASE_TEST.replace("def test_divides", "@pytest.mark.skip\ndef test_divides")
@@ -476,3 +477,21 @@ def test_template_copy_skips_tool_caches(tmp_path: Path) -> None:
     (template / "backend" / "a.py").write_text("{{project}}", encoding="utf-8")
     written = TemplateProjectFiles(template).create(tmp_path / "out", "edu")
     assert written == {"backend/a.py": "edu"}
+
+
+def test_human_attempt_may_fix_agent_tests_with_warning(project: Path) -> None:
+    """T-21: 에이전트 테스트가 틀리면 사람(--human)만 고칠 수 있다. 검사 13은 경고로 남는다."""
+    fixed = BASE_TEST.replace("== 2\n", "== 3\n", 1)
+    _commit(project, {"calc/ops.py": IMPL, "tests/test_ops.py": fixed})
+    gate = _gate(project, human=True)
+    assert 13 not in [c.check_no for c in gate.failed]
+    assert gate.checks[12].verdict == "warn"
+    assert "사람이 고친 테스트" in Path(gate.checks[12].output_path).read_text(encoding="utf-8")
+
+
+def test_human_attempt_still_fails_on_coverage_exclusion(project: Path) -> None:
+    """사람 예외는 테스트 수정만이다. 커버리지 제외 설정 변경은 사람이 해도 실패 (BR-21)."""
+    exclusion = {"pyproject.toml": "[tool.coverage.run]\nomit = ['calc/*']\n"}
+    _commit(project, {"calc/ops.py": IMPL, **exclusion})
+    gate = _gate(project, human=True)
+    assert 13 in [c.check_no for c in gate.failed]

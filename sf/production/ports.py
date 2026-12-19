@@ -179,6 +179,8 @@ class GateRequest:
 
     base: str | None
     related: tuple[str, ...]
+    # 사람 작성 시도(--human)면 테스트 수정은 경고로 남긴다 (BR-21 사람 예외, T-21)
+    human: bool = False
 
 
 class IssueGate(Protocol):

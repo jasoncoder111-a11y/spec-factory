@@ -578,7 +578,9 @@ def _gate(run: _IssueRun, attempt: _Attempt) -> GateOutcome:
     base = run.test_commit or run.ports.workspace.find_commit(_test_message(run))
     task = run.task
     related = (run.issue.task_key, *(task.related if task else ()))
-    gate = run.ports.gate.check(attempt.dir / "gate", GateRequest(base, related))
+    gate = run.ports.gate.check(
+        attempt.dir / "gate", GateRequest(base, related, human=attempt.author == "human")
+    )
     attempt.failed = gate.failed
     attempt.stage("gate", attempt.dir / "gate")
     repo = run.ports.repo
