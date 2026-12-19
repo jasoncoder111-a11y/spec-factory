@@ -42,7 +42,7 @@ from sf.cli.plan import run_plan, run_plan_from_impact
 from sf.cli.project import CommandEnv, Project, run_project_command
 from sf.cli.review import ReviewModelConfig, ReviewOptions, render_review, run_review
 from sf.cli.run import RunAdapters, RunConfig, RunOptions, render_run, run_run, spec_excerpt
-from sf.cli.status import render_status, run_status
+from sf.cli.status import render_status, run_issue_detail, run_status
 from sf.cli.sync import run_sync
 from sf.gate.ports import BackendProject, Reviewer
 from sf.production.ports import BenchSuite, CodingAgent
@@ -175,7 +175,8 @@ def _parser() -> _Parser:
     scope.add_argument("--from-impact", metavar="ID", help="영향 범위 후보 작업만 이슈로")
     plan.add_argument("--no-github", action="store_true", help="공장 DB 에만 기록한다")
     commands.add_parser("sync", parents=[in_project], help="GitHub 와 공장 DB 맞추기")
-    commands.add_parser("status", parents=[in_project], help="진행 현황")
+    status = commands.add_parser("status", parents=[in_project], help="진행 현황·이슈 상세")
+    status.add_argument("issue", nargs="?", metavar="번호", help="이슈 번호 또는 작업 번호(T-xx)")
     impact = commands.add_parser("impact", parents=[in_project], help="변경 영향 범위")
     impact.add_argument("item_key", metavar="ID")
     impact.add_argument("--depth", type=_positive, help="추적 링크를 따라갈 단계 수")
@@ -318,7 +319,9 @@ def _sync(args: argparse.Namespace) -> int:
 
 
 def _status(args: argparse.Namespace) -> int:
-    return run_project_command("status", args.project, _env(args), run_status, render_status)
+    key = args.issue
+    body = run_status if key is None else (lambda r, p, c: run_issue_detail(r, p, c, key))
+    return run_project_command("status", args.project, _env(args), body, render_status)
 
 
 def _no_command(command: str) -> int:
