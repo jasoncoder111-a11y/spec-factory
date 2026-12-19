@@ -338,3 +338,53 @@ class BenchRepository(Protocol):
     def start_bench_run(self, run_key: str, device: str, started_at: str) -> str: ...
 
     def finish_run(self, run_id: str, ended_at: str, verdict: str) -> None: ...
+
+
+@dataclass(frozen=True)
+class DetailIssue:
+    """이슈 상세용 issue 한 행 (T-32, WF-F06)."""
+
+    id: str
+    task_key: str
+    github_number: int | None
+    title: str
+    area: str
+    state: str
+    branch: str | None
+
+
+@dataclass(frozen=True)
+class FailedCheck:
+    """시도의 관문에서 실패한 검사 하나 (ERD check_result, PRD §7.2 번호)."""
+
+    check_no: int
+    name: str
+    metric: str | None
+
+
+@dataclass(frozen=True)
+class AttemptTrace:
+    """시도 하나의 결과와 기록 위치, 실패 검사 (T-32, AC-14.2)."""
+
+    seq: int
+    role: str
+    author: str
+    outcome: str | None
+    prompt_path: str | None
+    failed: tuple[FailedCheck, ...]
+
+
+class IssueDetailRepository(Protocol):
+    """이슈 상세 조회 (T-32, ERD issue·issue_dependency·attempt·gate_result·check_result)."""
+
+    def package_id(self, name: str) -> str | None: ...
+
+    def detail_issues(self, package_id: str) -> list[DetailIssue]: ...
+
+    def attempt_traces(self, issue_id: str) -> list[AttemptTrace]:
+        """시도 순서대로. 실패 검사는 그 시도의 이슈 관문 결과에서."""
+        ...
+
+    def dependents(self, issue_id: str) -> list[DetailIssue]:
+        """이 이슈에 의존하는 이슈들."""
+        ...
