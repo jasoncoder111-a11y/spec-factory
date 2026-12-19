@@ -251,7 +251,7 @@ def _world(tmp_path: Path, gate: list[bool], **changes: object) -> World:
     return World(conn, **values)  # type: ignore[arg-type]
 
 
-def _request(tmp_path: Path, number: int | None = None, **changes: object) -> RunRequest:
+def _request(tmp_path: Path, number: int | str | None = None, **changes: object) -> RunRequest:
     values: dict[str, object] = {
         "package": PKG,
         "run_key": "RUN-20270112-1",

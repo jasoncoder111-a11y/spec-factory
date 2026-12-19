@@ -143,3 +143,20 @@ def test_run_in_gives_children_empty_stdin(tmp_path: Path) -> None:
 
     code = "import sys; print(repr(sys.stdin.read()))"
     assert run_in([sys.executable, "-c", code], tmp_path).stdout.strip() == "''"
+
+
+def test_issue_ref_accepts_number_or_task_key() -> None:
+    """원격 없는 프로젝트의 이슈는 GitHub 번호가 없어 작업 번호로 고른다 (sf run T-01)."""
+    import argparse
+
+    assert (cli.issue_ref("12"), cli.issue_ref("T-01")) == (12, "T-01")
+    with pytest.raises(argparse.ArgumentTypeError):
+        cli.issue_ref("abc")
+
+
+def test_run_by_task_key_reruns_needs_human_issue(tmp_path: Path) -> None:
+    world = _world(tmp_path, gate=[True], workspace=FakeWorkspace(remote=False))
+    world.conn.execute("UPDATE issue SET state='needs_human', github_number=NULL WHERE id='i1'")
+    outcome = run_issue(world.ports(), _request(tmp_path, number="T-01"), _clock)
+    assert outcome.issue is not None and outcome.issue.task_key == "T-01"
+    assert outcome.verdict == "pass"

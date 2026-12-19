@@ -82,7 +82,7 @@ class RunAdapters:
 class RunOptions:
     """sf run 인자와 조립 함수."""
 
-    number: int | None
+    number: int | str | None
     human: bool
     max_retry: int
     make_adapters: Callable[[Project, RunConfig], RunAdapters]

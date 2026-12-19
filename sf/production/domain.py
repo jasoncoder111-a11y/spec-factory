@@ -204,7 +204,7 @@ class BackendNotApproved(Exception):
 class IssueNotRunnable(Exception):
     """번호에 맞는 이슈가 없거나, 이미 검토 대기·완료라 실행할 수 없다 (7-cli-spec 종료 3)."""
 
-    def __init__(self, number: int, state: str | None) -> None:
+    def __init__(self, number: int | str, state: str | None) -> None:
         self.number = number
         self.state = state
         reason = "없는 이슈" if state is None else f"상태 {state}"
@@ -235,7 +235,7 @@ def ensure_can_start(area: str, backend_approved: bool) -> None:
         raise BackendNotApproved("backend 승인이 유효하기 전에는 화면(fe) 이슈를 시작하지 않습니다")
 
 
-def ensure_rerunnable(number: int, state: str | None) -> None:
+def ensure_rerunnable(number: int | str, state: str | None) -> None:
     """번호로 고른 이슈는 대기·준비·진행 중·사람 필요일 때만 돌린다. 검토 대기·완료는 끝난 일."""
     if state not in _RERUNNABLE:
         raise IssueNotRunnable(number, state)

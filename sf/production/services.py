@@ -351,7 +351,7 @@ class RunRequest:
     run_key: str
     device: str
     run_dir: Path
-    number: int | None
+    number: int | str | None  # GitHub 번호, 또는 원격 없는 프로젝트의 작업 번호(T-01)
     human: bool
     max_retry: int
     tasks: Mapping[str, PlanTask]
@@ -697,7 +697,7 @@ def _select(repo: RunRepository, request: RunRequest, outcome: RunOutcome) -> Ru
     issues = repo.run_issues(package_id) if package_id else []
     approved = repo.backend_approved()
     if request.number is not None:
-        found = next((i for i in issues if i.github_number == request.number), None)
+        found = next((i for i in issues if request.number in (i.github_number, i.task_key)), None)
         if found is None:
             raise IssueNotRunnable(request.number, None)
         ensure_rerunnable(request.number, found.state)
