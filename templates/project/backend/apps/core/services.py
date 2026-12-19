@@ -33,6 +33,7 @@ class RowKind(StrEnum):
 
     ADD = "add"
     UPDATE = "update"
+    UNCHANGED = "unchanged"
     CONFLICT = "conflict"
     REJECTED = "rejected"
 
@@ -42,7 +43,10 @@ class _Rollback(Exception):
 
 
 def _classify(form: ExcelForm, row: SheetRow) -> tuple[RowKind, BaseRecord | None]:
-    """row_version 으로 행을 추가·갱신·충돌·거부로 나눈다 (T-17, AC-16.3, AC-16.4)."""
+    """row_version 으로 행을 추가·갱신·충돌·거부로 나눈다 (T-17, AC-16.3, AC-16.4).
+
+    버전도 값도 같은 행은 변화 없음이다. 반영하면 row_version 만 올라 다른 PC 와 충돌한다.
+    """
     if ROW_ERROR_KEY in row.values:
         return RowKind.REJECTED, None
     current = None
@@ -52,9 +56,11 @@ def _classify(form: ExcelForm, row: SheetRow) -> tuple[RowKind, BaseRecord | Non
         return RowKind.ADD, None
     if row.row_version is None or row.row_version > current.row_version:
         return RowKind.REJECTED, current
-    if row.row_version == current.row_version:
-        return RowKind.UPDATE, current
-    return RowKind.CONFLICT, current
+    if row.row_version < current.row_version:
+        return RowKind.CONFLICT, current
+    if all(column.holds(current, row.values[column.field]) for column in form.columns):
+        return RowKind.UNCHANGED, current
+    return RowKind.UPDATE, current
 
 
 def _target(form: ExcelForm, row: SheetRow, current: BaseRecord | None) -> BaseRecord:
@@ -101,7 +107,7 @@ def _preview_row(form: ExcelForm, log: ImportLog, row: SheetRow) -> RowKind:
         _issue(log, row, ImportIssue.Kind.REJECTED, "", reason)
     elif kind is RowKind.CONFLICT:
         _issue(log, row, ImportIssue.Kind.CONFLICT, "", "파일과 DB 양쪽에서 고친 행입니다.")
-    else:
+    elif kind is not RowKind.UNCHANGED:
         found = _check_rules(form, _target(form, row, current), row.values)
         if found is not None:
             _issue(log, row, ImportIssue.Kind.REJECTED, found.br_id, found.message)
@@ -111,7 +117,10 @@ def _preview_row(form: ExcelForm, log: ImportLog, row: SheetRow) -> RowKind:
 
 @transaction.atomic
 def preview_import(form: ExcelForm, sheet: SheetData, file_name: str) -> ImportLog:
-    """가져올 파일을 검증만 하고 미리보기 기록을 만든다 (T-17, API-C06, AC-16.2~16.5)."""
+    """가져올 파일을 검증만 하고 미리보기 기록을 만든다 (T-17, API-C06, AC-16.2~16.5).
+
+    변화 없음 행 수는 rows_total 에서 나머지 네 수를 뺀 값이다.
+    """
     log = ImportLog.objects.create(
         status=ImportLog.Status.PREVIEW,
         file_name=file_name,
@@ -132,7 +141,9 @@ def preview_import(form: ExcelForm, sheet: SheetData, file_name: str) -> ImportL
 def _apply_row(form: ExcelForm, row: SheetRow, choice: str, source: str) -> None:
     """한 행을 반영한다. 충돌은 file 선택일 때만, BR 위반은 건너뜀 (T-17, AC-16.4, AC-16.8)."""
     kind, current = _classify(form, row)
-    if kind is RowKind.REJECTED or (kind is RowKind.CONFLICT and choice != RESOLUTION_FILE):
+    if kind in (RowKind.REJECTED, RowKind.UNCHANGED):
+        return
+    if kind is RowKind.CONFLICT and choice != RESOLUTION_FILE:
         return
     instance = _target(form, row, current)
     if current is not None:

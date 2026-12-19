@@ -19,6 +19,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from apps.core.domain import (
     ROW_ERROR_KEY,
+    Column,
     ExcelForm,
     FormVersionMismatch,
     SheetData,
@@ -60,7 +61,7 @@ def write_export(
     sheet.append([*SYSTEM_HEADERS, *(c.header for c in form.columns)])
     for record in records:
         system = [record.id, record.row_version, record.updated_at]
-        fields = [getattr(record, c.field) for c in form.columns]
+        fields = [c.read(record) for c in form.columns]
         sheet.append([_cell_value(v) for v in [*system, *fields]])
     for column in sheet.iter_cols(max_col=len(SYSTEM_HEADERS)):
         for cell in column:
@@ -101,6 +102,13 @@ def _convert(field: Field | ForeignObjectRel, value: object) -> object:
     return field.to_python(value)
 
 
+def _value(form: ExcelForm, column: Column, raw: object) -> object:
+    """셀 값 하나를 write 가 받을 값으로 바꾼다 (T-17, AC-16.1)."""
+    if column.from_cell:
+        return column.from_cell(raw)
+    return _convert(form.model._meta.get_field(column.field), raw)
+
+
 def _positions(sheet: Worksheet, form: ExcelForm) -> dict[str, int]:
     """머리글 → 열 위치. 양식 열이 빠졌으면 다른 양식으로 본다 (T-17, BR-26)."""
     headers = [c.value for c in sheet[1]]
@@ -119,10 +127,7 @@ def _row(
     try:
         record_id = uuid.UUID(str(raw_id)) if raw_id not in (None, "") else None
         row_version = int(str(raw_version)) if raw_version not in (None, "") else None
-        values = {
-            c.field: _convert(form.model._meta.get_field(c.field), _raw(cells[at[c.header]]))
-            for c in form.columns
-        }
+        values = {c.field: _value(form, c, _raw(cells[at[c.header]])) for c in form.columns}
     except (ValueError, ValidationError, FieldDoesNotExist) as error:
         return SheetRow(number, None, None, {ROW_ERROR_KEY: f"값을 읽을 수 없습니다: {error}"})
     return SheetRow(number, record_id, row_version, values)

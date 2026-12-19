@@ -8,6 +8,7 @@ import io
 import tempfile
 import uuid
 import zipfile
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,7 @@ from django.test import RequestFactory, TestCase, override_settings
 from openpyxl import Workbook, load_workbook
 from rest_framework.test import APIClient
 
-from apps.core.domain import BusinessRuleViolation, FormVersionMismatch, export_filename
+from apps.core.domain import BusinessRuleViolation, Column, FormVersionMismatch, export_filename
 from apps.core.excel.views import export_view
 from apps.core.excel.workbook import read_import, write_export, write_issues
 from apps.core.models import Backup, ImportIssue, ImportLog
@@ -110,6 +111,26 @@ class RoundTripCases(ExcelCase):
         self.apply(log, sheet, {})
         assert self.snapshot() == before
 
+    def test_untouched_file_changes_nothing(self) -> None:
+        """T-17, AC-16.1: 고치지 않은 파일은 변화 없음이고 row_version·변경 출처도 그대로다."""
+        before = list(Record.objects.order_by("id").values())
+        log, sheet = self.preview(self.export())
+        counts = (log.rows_added, log.rows_updated, log.rows_rejected, log.rows_conflict)
+        assert (log.rows_total, counts) == (3, (0, 0, 0, 0))
+        self.apply(log, sheet, {})
+        assert list(Record.objects.order_by("id").values()) == before
+
+    def test_only_edited_row_is_updated(self) -> None:
+        """T-17, AC-16.1: 고친 행만 바뀐 행으로 세고 row_version 을 올린다."""
+        log, sheet = self.preview(self.set_cell(self.export(), 2, "이름", "파일수정"))
+        assert (log.rows_total, log.rows_updated) == (3, 1)
+        self.apply(log, sheet, {})
+        assert list(Record.objects.order_by("id").values_list("row_version", flat=True)) == [
+            2,
+            1,
+            1,
+        ]
+
     def test_export_formula_text_stored_as_string(self) -> None:
         """T-17, BR-27, NFR-07: = 로 시작하는 값은 '= 문자열로 저장된다."""
         ws = load_workbook(io.BytesIO(self.export())).worksheets[0]
@@ -134,6 +155,47 @@ class RoundTripCases(ExcelCase):
         assert meta["form_version"] in (1, "1")
         assert meta["source_pc"] == "PC-TEST-01"
         assert wb["_meta"].sheet_state == "hidden"
+
+
+def _read_yes_no(value: object) -> bool:
+    if value not in ("예", "아니오"):
+        raise ValueError("예 또는 아니오로 적으세요.")
+    return value == "예"
+
+
+CONVERTED_FORM = replace(
+    RECORD_FORM,
+    columns=(
+        *RECORD_FORM.columns[:-1],
+        Column("삭제", "is_deleted", lambda r: "예" if r.is_deleted else "아니오", _read_yes_no),
+    ),
+)
+
+
+class ConvertedColumnCases(ExcelCase):
+    """T-17, AC-16.1: 필드 값 그대로가 아닌 열(to_cell·from_cell)."""
+
+    def converted(self) -> bytes:
+        rows = Record.objects.order_by("employee_no")
+        return write_export(CONVERTED_FORM, rows, "PC-TEST-01", NOW)
+
+    def test_export_writes_converted_value(self) -> None:
+        ws = load_workbook(io.BytesIO(self.converted())).worksheets[0]
+        col = [c.value for c in ws[1]].index("삭제") + 1
+        assert [ws.cell(row=n, column=col).value for n in (2, 3, 4)] == ["아니오", "아니오", "예"]
+
+    def test_import_restores_field_value_and_sees_no_change(self) -> None:
+        sheet = read_import(self.converted(), CONVERTED_FORM)
+        assert [row.values["is_deleted"] for row in sheet.rows] == [False, False, True]
+        log = preview_import(CONVERTED_FORM, sheet, FILE_NAME)
+        assert (log.rows_total, log.rows_updated, log.rows_rejected) == (3, 0, 0)
+
+    def test_unreadable_value_rejects_the_row(self) -> None:
+        data = self.set_cell(self.converted(), 3, "삭제", "몰라요")
+        log = preview_import(CONVERTED_FORM, read_import(data, CONVERTED_FORM), FILE_NAME)
+        issue = ImportIssue.objects.get(import_log=log)
+        assert (log.rows_rejected, issue.row_number) == (1, 3)
+        assert "예 또는 아니오" in issue.message
 
 
 class ConflictCases(ExcelCase):
@@ -207,7 +269,10 @@ class VersionCases(ExcelCase):
 class BackupCases(ExcelCase):
     def test_apply_makes_backup_and_records_source(self) -> None:
         """T-17, AC-16.6, AC-16.8, BR-25: 반영 전 백업, 출처에 파일명."""
-        log, sheet = self.preview(self.export())
+        data = self.export()
+        for row in (2, 3, 4):
+            data = self.set_cell(data, row, "이름", "파일수정")
+        log, sheet = self.preview(data)
         applied = self.apply(log, sheet, {})
         assert applied.backup_name
         assert Backup.objects.filter(file_name=applied.backup_name, reason="import").exists()

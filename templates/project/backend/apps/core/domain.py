@@ -39,10 +39,26 @@ class FormVersionMismatch(Exception):
 
 @dataclass(frozen=True)
 class Column:
-    """엑셀 열 하나: 머리글과 모델 필드 이름 (T-17, F-16)."""
+    """엑셀 열 하나: 머리글과 모델 필드 이름 (T-17, F-16).
+
+    외래 키의 사람이 읽는 키, 선택지 표시 이름, 파생 값처럼 필드 값 그대로가 아닌 열은
+    to_cell(행 → 엑셀 값)과 from_cell(엑셀 값 → write 가 받을 값)을 준다.
+    from_cell 은 읽을 수 없는 값에 ValueError 를 낸다.
+    """
 
     header: str
     field: str
+    to_cell: Callable[[Any], object] | None = None
+    from_cell: Callable[[object], object] | None = None
+
+    def read(self, record: BaseRecord) -> object:
+        """행에서 엑셀에 쓸 값을 꺼낸다 (T-17, AC-16.1)."""
+        return self.to_cell(record) if self.to_cell else getattr(record, self.field)
+
+    def holds(self, record: BaseRecord, value: object) -> bool:
+        """파일에서 읽은 값이 행의 지금 값과 같은가 (T-17, AC-16.1)."""
+        current = self.read(record)
+        return (self.from_cell(current) if self.from_cell else current) == value
 
 
 @dataclass(frozen=True)
