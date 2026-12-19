@@ -117,6 +117,10 @@ def trace_findings(changed: Mapping[str, str], related: Sequence[str]) -> list[S
     tests = {path: text for path, text in changed.items() if is_test_file(path)}
     if not tests:
         return [ScanFinding(11, "-", None, "이 이슈에서 바뀐 테스트가 없음")]
+    # 빈 파일(테스트 패키지의 __init__.py 등)은 적을 것이 없다 (T-21 시범에서 확인)
+    tests = {path: text for path, text in tests.items() if text.strip()}
+    if not tests:
+        return [ScanFinding(11, "-", None, "이 이슈에서 바뀐 테스트가 없음")]
     keys = [k for k in related if k]
     return [
         ScanFinding(11, path, None, f"관련 ID({', '.join(keys) or '없음'})를 적지 않음")

@@ -206,3 +206,18 @@ def test_schema_hash_placeholder_matches_django_index_name() -> None:
         "schema.sql 에 없음",
         "마이그레이션 결과에 없음",
     }
+
+
+def test_trace_skips_empty_test_package_files() -> None:
+    """빈 tests/__init__.py 는 관련 ID 를 적을 곳이 없다 → 검사 11 에서 뺀다 (T-21 시범)."""
+    from sf.gate.scans import trace_findings
+
+    changed = {
+        "backend/apps/loans/tests/__init__.py": "",
+        "backend/apps/loans/tests/unit/test_a.py": '"""T-01 모델."""\n',
+    }
+    assert trace_findings(changed, ["T-01"]) == []
+    only_empty = {"backend/apps/loans/tests/__init__.py": "\n"}
+    assert [f.message for f in trace_findings(only_empty, ["T-01"])] == [
+        "이 이슈에서 바뀐 테스트가 없음"
+    ]

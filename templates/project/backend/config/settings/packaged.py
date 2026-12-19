@@ -6,7 +6,8 @@ from pathlib import Path
 from .base import *  # noqa: F403
 from .base import database, secret_key
 
-DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "{{project}}"
+_APP_DATA = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
+DATA_DIR = _APP_DATA / "{{project}}"
 
 DEBUG = False
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
