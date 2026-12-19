@@ -1,6 +1,7 @@
 """프로젝트 템플릿 파일 어댑터: ProjectFiles 구현 (T-07, 아키텍처 §7.2).
 
 원본은 공장 저장소의 templates/project/ 이고, 자리표시자 {{project}} 를 이름으로 바꾼다.
+글꼴처럼 UTF-8 이 아닌 파일은 바이트 그대로 복사한다 (T-22).
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ SKIPPED_DIRS = frozenset({".ruff_cache", ".mypy_cache", ".pytest_cache", "__pyca
 
 
 class TemplateProjectFiles:
-    """템플릿 폴더의 파일을 모두 텍스트(UTF-8)로 복사한다."""
+    """템플릿 폴더의 파일을 복사한다. 텍스트(UTF-8)만 자리표시자를 바꾸고 돌려준다."""
 
     def __init__(self, root: Path) -> None:
         self._root = root
@@ -29,9 +30,14 @@ class TemplateProjectFiles:
             rel = source.relative_to(self._root)
             if not source.is_file() or SKIPPED_DIRS & set(rel.parts):
                 continue
-            text = source.read_text(encoding="utf-8").replace(PLACEHOLDER, project)
             dest = target / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
+            data = source.read_bytes()
+            try:
+                text = data.decode("utf-8").replace(PLACEHOLDER, project)
+            except UnicodeDecodeError:
+                dest.write_bytes(data)
+                continue
             dest.write_text(text, encoding="utf-8")
             written[rel.as_posix()] = text
         return written
