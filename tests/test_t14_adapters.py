@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -198,3 +199,10 @@ def test_excerpt_returns_only_related_blocks() -> None:
     assert '"operationId": "API-01"' in text
     assert "NOPE-9" not in text
     assert "BR-01" not in text.split("### 7-swagger.json")[0].split("FR-01", 1)[0]
+
+
+def test_template_denies_question_tool() -> None:
+    """sf run 은 답할 사람이 없다. 질문 도구를 막지 않으면 제한 시간까지 멈춘다 (T-21)."""
+    template = Path(__file__).parents[1] / "templates" / "project" / "opencode.json"
+    config = json.loads(template.read_text(encoding="utf-8"))
+    assert config["permission"]["question"] == "deny"
