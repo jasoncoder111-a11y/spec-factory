@@ -6,6 +6,172 @@
     "description": "체인 7단계 스웨거. 모든 엔드포인트에 operationId(API-xx), 요청·응답 스키마, 공통 오류 형식, x-req(관련 FR·US)를 둔다."
   },
   "paths": {
+    "/api/v1/core/info": {
+      "get": {
+        "operationId": "API-C01",
+        "tags": [
+          "core"
+        ],
+        "summary": "앱 버전·커밋·반입 묶음 해시·스키마 버전·양식 버전 (core_app_info)",
+        "x-req": [
+          "F-17"
+        ],
+        "responses": {
+          "200": {
+            "description": "앱 정보",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/core/notices": {
+      "get": {
+        "operationId": "API-C02",
+        "tags": [
+          "core"
+        ],
+        "summary": "오픈소스 고지 목록",
+        "x-req": [
+          "F-17"
+        ],
+        "responses": {
+          "200": {
+            "description": "고지 목록",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notice"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/core/backups": {
+      "get": {
+        "operationId": "API-C03",
+        "tags": [
+          "core"
+        ],
+        "summary": "백업 목록 (최근 10개, core_backup)",
+        "x-req": [
+          "F-15"
+        ],
+        "responses": {
+          "200": {
+            "description": "백업 목록",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Backup"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "API-C04",
+        "tags": [
+          "core"
+        ],
+        "summary": "수동 백업",
+        "x-req": [
+          "F-15"
+        ],
+        "responses": {
+          "201": {
+            "description": "만든 백업",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Backup"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF 토큰 없음·불일치 (7-cli-spec §7)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/core/backups/{id}/restore": {
+      "post": {
+        "operationId": "API-C05",
+        "tags": [
+          "core"
+        ],
+        "summary": "되돌리기. 현재 상태를 먼저 백업",
+        "x-req": [
+          "F-15"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "백업 id (core_backup.id)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "되돌리기 전에 만든 백업",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Backup"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF 토큰 없음·불일치 (7-cli-spec §7)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "백업 없음 (not_found)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/core/imports": {
       "post": {
         "operationId": "API-C06",
@@ -347,6 +513,118 @@
           "applied",
           "cancelled"
         ]
+      },
+      "AppInfo": {
+        "type": "object",
+        "description": "앱 정보 (core_app_info)",
+        "required": [
+          "app_version",
+          "commit_sha",
+          "bundle_sha256",
+          "schema_version",
+          "form_version",
+          "installed_at"
+        ],
+        "properties": {
+          "app_version": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "commit_sha": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "bundle_sha256": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "schema_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "form_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "installed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Notice": {
+        "type": "object",
+        "description": "오픈소스 고지 한 줄. 테이블이 아니라 반입 묶음의 고지 파일에서 읽는 파생 값",
+        "required": [
+          "name",
+          "version",
+          "license"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "description": "라이선스 전문"
+          }
+        }
+      },
+      "Backup": {
+        "type": "object",
+        "description": "백업 (core_backup)",
+        "required": [
+          "id",
+          "created_at",
+          "file_name",
+          "reason",
+          "app_version",
+          "size_bytes",
+          "sha256"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "readOnly": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "readOnly": true
+          },
+          "file_name": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "migration",
+              "import",
+              "restore",
+              "manual"
+            ]
+          },
+          "app_version": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string",
+            "maxLength": 64
+          }
+        }
       }
     }
   }

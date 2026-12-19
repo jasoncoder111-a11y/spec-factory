@@ -37,6 +37,10 @@ class FormVersionMismatch(Exception):
         self.actual = actual
 
 
+class RestoreFailed(Exception):
+    """백업으로 되돌리지 못했고 지금 데이터는 그대로다 (T-21, API-C05, AC-15.7)."""
+
+
 @dataclass(frozen=True)
 class Column:
     """엑셀 열 하나: 머리글과 모델 필드 이름 (T-17, F-16).

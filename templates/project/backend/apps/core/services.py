@@ -1,27 +1,33 @@
-"""core 유스케이스: 엑셀 가져오기 미리보기·반영, 백업 (T-17, F-16, AC-15.7, AC-16.1~16.8).
+"""core 유스케이스: 엑셀 가져오기, 백업·되돌리기, 앱 정보 (T-17, T-21, F-15~F-17, AC-15.7).
 
 관련: BR-25(반영 전 백업), BR-26(양식 버전), BR-27(미리보기 후 한 번만 반영), ERD §5.3·§6.
 domain·models 만 import 한다. 파일·시계·설정·백업 함수는 인자로 받는다(의존성 역전).
 """
 
 import hashlib
+import shutil
+import sqlite3
+import tempfile
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 
+from django.core.management import call_command
 from django.db import connection, transaction
+from django.db.migrations.recorder import MigrationRecorder
 
 from apps.core.domain import (
     IMPORT_SOURCE_PREFIX,
     ROW_ERROR_KEY,
     BusinessRuleViolation,
     ExcelForm,
+    RestoreFailed,
     SheetData,
     SheetRow,
 )
-from apps.core.models import Backup, BaseRecord, ImportIssue, ImportLog
+from apps.core.models import AppInfo, Backup, BaseRecord, ImportIssue, ImportLog
 
 BACKUP_KEEP = 10
 RESOLUTION_FILE = "file"
@@ -214,3 +220,64 @@ def create_backup(reason: str, data_dir: Path, app_version: str, now: datetime) 
     )
     _prune_backups(folder)
     return item
+
+
+def _load_database(path: Path) -> None:
+    """백업 파일의 내용을 지금 DB 에 덮어쓴다 (T-21, ERD §5.3 온라인 백업)."""
+    connection.ensure_connection()
+    source = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        source.backup(connection.connection)
+    finally:
+        source.close()
+
+
+@transaction.atomic
+def _keep_history(history: list[Backup]) -> None:
+    """백업 목록은 되돌리지 않는다. 되돌리기 전 백업도 목록에 남아야 한다 (T-21, AC-15.7)."""
+    Backup.objects.all().delete()
+    for item in history:
+        # raw 저장이라 created_at 이 지금 시각으로 바뀌지 않는다.
+        item.save_base(raw=True, force_insert=True)
+
+
+def restore_backup(item: Backup, data_dir: Path, app_version: str, now: datetime) -> Backup:
+    """지금 상태를 백업한 뒤 item 으로 되돌린다 (T-21, API-C05, BR-25, AC-15.7).
+
+    돌려주는 값은 되돌리기 전에 만든 백업이다. 옛 버전 백업이면 마이그레이션까지 적용한다.
+    실패하면 지금 데이터를 그대로 두고 RestoreFailed 를 낸다.
+    """
+    folder = data_dir / "backups"
+    path = folder / item.file_name
+    if not path.is_file() or _sha256(path) != item.sha256:
+        raise RestoreFailed("백업 파일이 없거나 손상되었습니다.")
+    with tempfile.TemporaryDirectory(dir=data_dir) as temp:
+        # 아래 백업이 10개 제한으로 이 파일을 지울 수 있어 먼저 복사해 둔다.
+        target = Path(shutil.copy2(path, temp))
+        before = create_backup(Backup.Reason.RESTORE, data_dir, app_version, now)
+        history = list(Backup.objects.all())
+        try:
+            _load_database(target)
+            call_command("migrate", interactive=False, verbosity=0)
+            _keep_history(history)
+        except Exception as error:
+            _load_database(folder / before.file_name)
+            _keep_history(history)
+            raise RestoreFailed("되돌리지 못했습니다. 지금 데이터는 그대로입니다.") from error
+    return before
+
+
+def sync_app_info(build: Mapping[str, str | int], now: datetime) -> AppInfo:
+    """앱 정보 행을 지금 실행 중인 앱에 맞춘다 (T-21, API-C01, AC-17.4).
+
+    build 는 설정에서 온 app_version·commit_sha·bundle_sha256·form_version 이다.
+    schema_version 은 적용된 마이그레이션 수다. 설치 시각은 처음 값을 지킨다.
+    """
+    info = AppInfo.objects.first() or AppInfo(installed_at=now)
+    applied = len(MigrationRecorder(connection).applied_migrations())
+    values = {**build, "schema_version": applied}
+    if info._state.adding or any(getattr(info, key) != value for key, value in values.items()):
+        for key, value in values.items():
+            setattr(info, key, value)
+        info.save()
+    return info

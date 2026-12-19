@@ -20,8 +20,7 @@ from django.views.decorators.http import require_GET
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from openpyxl.utils.exceptions import InvalidFileException
-from rest_framework import exceptions, serializers, status
-from rest_framework.authentication import SessionAuthentication
+from rest_framework import serializers, status
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.request import Request
@@ -31,24 +30,13 @@ from rest_framework.views import APIView
 from apps.core.domain import BusinessRuleViolation, ExcelForm, FormVersionMismatch, export_filename
 from apps.core.excel.registry import get_form
 from apps.core.excel.workbook import has_macro, read_import, write_export, write_issues
+from apps.core.http import ErrorSerializer, csrf_denied, error_response
 from apps.core.models import Backup, ImportLog
 from apps.core.selectors import find_import_log
 from apps.core.services import apply_import, create_backup, preview_import
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 RESOLUTIONS = ("file", "mine")
-
-
-class ErrorSerializer(serializers.Serializer):
-    """공통 오류 형식 (T-17, docs 7-cli-spec §7)."""
-
-    code = serializers.CharField()
-    message = serializers.CharField()
-    br_id = serializers.CharField(allow_null=True, required=False)
-    # 오류 응답의 필드 이름이 fields 다 (7-cli-spec §7). Serializer.fields 와 이름이 겹친다.
-    fields = serializers.DictField(  # type: ignore[assignment]
-        child=serializers.ListField(child=serializers.CharField()), required=False
-    )
 
 
 class ImportUploadSerializer(serializers.Serializer):
@@ -113,29 +101,14 @@ class ImportLogSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-def _error(code: str, message: str, http_status: int, **extra: Any) -> Response:
-    """공통 오류 응답 (T-17, docs 7-cli-spec §7)."""
-    return Response({"code": code, "message": message, **extra}, status=http_status)
-
-
 def _invalid(errors: Any) -> Response:
     """400 validation_error (T-17, docs 7-cli-spec §7)."""
-    return _error("validation_error", "입력 값을 확인하세요.", 400, fields=errors)
+    return error_response("validation_error", "입력 값을 확인하세요.", 400, fields=errors)
 
 
 def _not_found() -> Response:
     """404 not_found (T-17, API-C07, API-C08)."""
-    return _error("not_found", "가져오기 기록이 없습니다.", 404)
-
-
-def _csrf_denied(request: Request) -> Response | None:
-    """상태를 바꾸는 요청의 CSRF 토큰 확인 (T-17, 7-cli-spec §7). 인증이 없어 직접 검사한다."""
-    try:
-        # DRF 스텁은 Request 를 적지만 CSRF 검사는 원래 HttpRequest 로 한다.
-        SessionAuthentication().enforce_csrf(request._request)  # type: ignore[arg-type]
-    except exceptions.PermissionDenied:
-        return _error("validation_error", "보안 토큰(CSRF)이 없거나 맞지 않습니다.", 403)
-    return None
+    return error_response("not_found", "가져오기 기록이 없습니다.", 404)
 
 
 def _stored_file(log_id: uuid.UUID) -> Path:
@@ -168,7 +141,7 @@ class ImportCreateView(APIView):
     )
     def post(self, request: Request) -> Response:
         """T-17, API-C06: 반영하지 않고 미리보기 기록만 만든다."""
-        denied = _csrf_denied(request)
+        denied = csrf_denied(request)
         if denied is not None:
             return denied
         given = ImportUploadSerializer(data=request.data)
@@ -182,7 +155,7 @@ class ImportCreateView(APIView):
         try:
             sheet = read_import(data, form)
         except FormVersionMismatch as error:
-            return _error("form_version_mismatch", str(error), 409)
+            return error_response("form_version_mismatch", str(error), 409)
         except BadZipFile, InvalidFileException, KeyError:
             return _invalid({"file": ["xlsx 파일을 읽을 수 없습니다."]})
         log = preview_import(form, sheet, upload.name)
@@ -213,7 +186,7 @@ class ImportApplyView(APIView):
     )
     def post(self, request: Request, id: uuid.UUID) -> Response:
         """T-17, API-C07: 미리보기 상태의 기록만 한 번 반영한다(BR-27)."""
-        denied = _csrf_denied(request)
+        denied = csrf_denied(request)
         if denied is not None:
             return denied
         log = find_import_log(id)
@@ -228,7 +201,7 @@ class ImportApplyView(APIView):
         try:
             applied = apply_import(log, form, sheet, resolutions, _backup)
         except BusinessRuleViolation as error:
-            return _error("business_rule_violation", error.message, 422, br_id=error.br_id)
+            return error_response("business_rule_violation", error.message, 422, br_id=error.br_id)
         return Response(ImportLogSerializer(applied).data)
 
 

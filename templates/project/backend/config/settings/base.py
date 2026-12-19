@@ -9,6 +9,12 @@ REPO_DIR = BASE_DIR.parent
 
 # 앱 버전: 백업 파일명·앱 정보에 쓴다 (T-17, ERD §5.3)
 APP_VERSION = "0.1.0"
+# 엑셀 양식 버전. 열 이름이 바뀌는 모델 변경 때 올린다 (API-C01, BR-26)
+FORM_VERSION = 1
+# 빌드 커밋·반입 묶음 해시·오픈소스 고지 파일은 반입 묶음 빌드가 채운다 (API-C01, API-C02, T-28)
+COMMIT_SHA = ""
+BUNDLE_SHA256 = ""
+NOTICES_FILE = REPO_DIR / "packaging" / "notices.json"
 
 # 엑셀 업로드 크기 상한 (T-17, 7-cli-spec §7: 기본 20MB, 설정 가능).
 EXCEL_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
@@ -100,4 +106,7 @@ SPECTACULAR_SETTINGS = {
     "TITLE": "{{project}} API",
     "VERSION": "0.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    # 기본 후처리는 선택지를 따로 빼며 이름을 지어내 스웨거 문서와 어긋난다.
+    # 문서처럼 속성 안에 그대로 둔다 (T-21, 검사 12).
+    "POSTPROCESSING_HOOKS": [],
 }
