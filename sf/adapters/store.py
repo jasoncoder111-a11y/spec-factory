@@ -19,6 +19,9 @@ from sf.gate.backend import BackendChecks
 from sf.production.domain import AttemptClose, PlanTask
 from sf.production.ports import (
     AttemptRow,
+    AttemptTrace,
+    DetailIssue,
+    FailedCheck,
     GateOutcome,
     IssueRecord,
     ModelProfile,
@@ -673,3 +676,51 @@ class SqliteBenchRepository:
         self._conn.execute(
             "UPDATE run SET ended_at = ?, verdict = ? WHERE id = ?", (ended_at, verdict, run_id)
         )
+
+
+class SqliteIssueDetailRepository:
+    """이슈 상세 조회의 SQLite 구현 (T-32, AC-14.2)."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def package_id(self, name: str) -> str | None:
+        row = self._conn.execute("SELECT id FROM spec_package WHERE name = ?", (name,)).fetchone()
+        return None if row is None else str(row[0])
+
+    def detail_issues(self, package_id: str) -> list[DetailIssue]:
+        rows = self._conn.execute(
+            "SELECT id, task_key, github_number, title, area, state, branch FROM issue "
+            "WHERE package_id = ? ORDER BY rowid",
+            (package_id,),
+        )
+        return [DetailIssue(*row) for row in rows]
+
+    def dependents(self, issue_id: str) -> list[DetailIssue]:
+        rows = self._conn.execute(
+            "SELECT i.id, i.task_key, i.github_number, i.title, i.area, i.state, i.branch "
+            "FROM issue i JOIN issue_dependency d ON d.issue_id = i.id WHERE d.depends_on_id = ? "
+            "ORDER BY i.rowid",
+            (issue_id,),
+        )
+        return [DetailIssue(*row) for row in rows]
+
+    def attempt_traces(self, issue_id: str) -> list[AttemptTrace]:
+        rows = self._conn.execute(
+            "SELECT id, seq, role, author, outcome, prompt_path FROM attempt "
+            "WHERE issue_id = ? ORDER BY seq",
+            (issue_id,),
+        ).fetchall()
+        return [
+            AttemptTrace(seq, role, author, outcome, prompt, self._failed(str(attempt_id)))
+            for attempt_id, seq, role, author, outcome, prompt in rows
+        ]
+
+    def _failed(self, attempt_id: str) -> tuple[FailedCheck, ...]:
+        rows = self._conn.execute(
+            "SELECT c.check_no, c.check_name, c.metric FROM check_result c "
+            "JOIN gate_result g ON g.id = c.gate_result_id "
+            "WHERE g.attempt_id = ? AND c.verdict = 'fail' ORDER BY g.rowid, c.check_no",
+            (attempt_id,),
+        )
+        return tuple(FailedCheck(*row) for row in rows)

@@ -104,7 +104,7 @@ sf check · edu-record · RUN-20270120-1
 | `sf sync` | 없음 | GitHub의 이슈·PR 상태와 공장 DB를 맞춘다. 여러 번 돌려도 결과가 같다(AC-05.5) | 0 완료, 1 충돌(양쪽 상태가 다름, 목록 표시) | `issue.synced_at` |
 | `sf run [번호]` | 번호 없으면 준비된 다음 이슈, `--human`(사람이 고친 커밋을 관문에, AC-06.6), `--max-retry <n>`(기본 3, BR-10) | `feature-<번호>` 브랜치 → 관련 문서 부분 추출 → 계획 → 테스트 작성 → 구현 → 이슈 관문(PRD §7.2 검사 1~15) → PR. 실패하면 실패 출력을 붙여 재시도한다. `fe` 이슈는 backend 승인이 유효해야 시작한다 | 0 PR 생성, 1 관문 실패(재시도 남음), 2 상한 초과(사람 필요), 3 backend 승인 없음 | `run`(kind=run), `attempt`, `gate_result`(gate=issue), `check_result`, `.sf/runs/<RUN-ID>/<이슈>/attempt-<n>/` |
 | `sf gate backend` | `--skip-review`(검토 모델 의견 생략) | 백엔드 마감 관문: PRD §7.2 검사 1(전체 API 테스트), 5(구조 규칙), 7·8(보안), 10(라이선스), 12(문서 동기화), 14(엑셀 왕복). 검토 모델의 SOLID·OWASP 의견은 판정에 넣지 않고 backend 수동 확인 목록에 넣는다(AC-09.7). 통과하면 통합 가이드를 만든다 | 0 통과, 1 실패, 2 라이선스 불명 | `run`(kind=gate), `gate_result`(gate=backend), `check_result`, `docs/frontend-integration.md` |
-| `sf status [번호]` | `--since <날짜>` | 번호 없으면 실행계획 체크박스·문서 승인·이슈 상태·최근 관문을 한 화면에. 번호가 있으면 시도별 프롬프트·응답·실패 출력 위치 | 0 항상(읽기 전용) | 없음(읽기만). 완료 이슈는 `8-plan.md` 체크박스에 반영(AC-14.1) |
+| `sf status [번호]` | `--since <날짜>` | 번호 없으면 실행계획 체크박스·문서 승인·이슈 상태·최근 관문을 한 화면에. 번호가 있으면 시도별 프롬프트·응답·실패 출력 위치 | 0 항상(읽기 전용). 없는 이슈 번호는 3(사용 오류) | 없음(읽기만). 완료 이슈는 `8-plan.md` 체크박스에 반영(AC-14.1) |
 | `sf impact <ID>` | `--depth <n>` | 명세 항목 하나에서 추적 링크를 따라 닿는 항목·코드·테스트를 보여 주고 다시 할 작업을 후보로 낸다 | 0 완료, 3 없는 ID | 없음(후보는 `sf plan --from-impact`로 이슈화) |
 
 **재시도 횟수 규칙.** 모델 서버가 죽거나 장비가 꺼져 끊긴 시도는 `attempt.counted = 0`으로 남고 횟수에 들어가지 않습니다(BR-10, AC-07.1). `sf run`을 다시 실행하면 그 단계부터 이어서 합니다.
@@ -186,7 +186,7 @@ sf run 42 · edu-record · RUN-20270120-3
 | --- | --- |
 | `run` | `issue`(번호), `attempt`(회차), `counted`, `branch`, `pr`(번호 또는 null), `checks`(검사 번호 → 판정) |
 | `gate backend` | `checks`(검사별 check_no, tool, tool_version, verdict, metric), `guide_path` |
-| `status` | `plan`(완료/전체), `documents`(문서별 상태), `issues`(상태별 개수), `recent`(최근 이벤트 10개) |
+| `status` | `plan`(완료/전체), `documents`(문서별 상태), `issues`(상태별 개수), `recent`(최근 이벤트 10개). 번호를 주면 `issue`(`number`·`task_key`·`label`·`title`·`area`·`state`·`branch`·`related`·`blocked`(멈춘 후행 이슈)·`attempts`(시도별 `seq`·`role`·`author`·`outcome`·`failed`(실패 검사 `check_no`·`name`·`metric`)·`folder`)·`detail`(마지막 시도 폴더와 파일)). 없는 번호는 종료 3 |
 | `build-kit` | `version`, `kit_path`, `sha256`, `components`(라이선스 판정별 개수) |
 | `evidence` | `pack_path`, `sha256`, `trace`(FR 수, 테스트에 닿은 FR 수), `diff_from`(이전 릴리스) |
 | `bench` | `rows`(조합별 pass_rate, retries, seconds, peak_mem_gb) |
