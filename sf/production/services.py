@@ -325,7 +325,7 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-PLAN_MAX_TOKENS = 2048
+PLAN_MAX_TOKENS = 8192  # Qwen3.6 은 생각 과정이 먼저 나와 2048 이면 계획이 빈다 (T-21 시범)
 _FAILURE_TAIL = 40
 
 

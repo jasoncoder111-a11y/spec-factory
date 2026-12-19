@@ -221,3 +221,10 @@ def test_trace_skips_empty_test_package_files() -> None:
     assert [f.message for f in trace_findings(only_empty, ["T-01"])] == [
         "이 이슈에서 바뀐 테스트가 없음"
     ]
+
+
+def test_plan_budget_leaves_room_after_reasoning() -> None:
+    """생각하는 모델은 2048 토큰을 생각에 다 써서 plan.md 가 비었다 (T-21 시범)."""
+    from sf.production.services import PLAN_MAX_TOKENS
+
+    assert PLAN_MAX_TOKENS >= 8192
