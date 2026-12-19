@@ -14,7 +14,11 @@
       },
       "models": {
         "qwen3.5-9b": {
-          "name": "Qwen3.5-9B Q4_K_M"
+          "name": "Qwen3.5-9B Q4_K_M",
+          "limit": {
+            "context": 131072,
+            "output": 16384
+          }
         }
       }
     }
