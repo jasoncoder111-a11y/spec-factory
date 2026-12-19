@@ -184,7 +184,7 @@ class ProjectFiles(Protocol):
         ...
 
     def create(self, target: Path, project: str) -> Mapping[str, str]:
-        """템플릿을 target 에 펼치고 {상대 경로(posix): 내용}을 돌려준다."""
+        """템플릿을 target 에 펼치고 텍스트 파일의 {상대 경로(posix): 내용}을 돌려준다."""
         ...
 
 

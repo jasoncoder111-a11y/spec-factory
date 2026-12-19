@@ -316,7 +316,7 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | 언어 | Python 3.15 (공장·생성 시스템 공통) | 기획서 D-06 "최신 안정 버전" | PSF | 유지 |
 | 웹 프레임워크 | Django 6.1 + DRF + drf-spectacular | 6.1은 LTS가 아니므로 6.2 LTS로 옮기는 시점을 실행계획에 둔다 (PRD A-08) | BSD-3-Clause | 유지 |
-| 화면 | Django 템플릿 + htmx (정적 파일 포함) | 빌드 도구 없음, CDN 없음 (D-04) | htmx 0BSD | 유지 |
+| 화면 | Django 템플릿 + htmx (정적 파일 포함) | 빌드 도구 없음, CDN 없음 (D-04) | htmx 0BSD, 글꼴 Pretendard OFL-1.1 | 유지 |
 | DB | SQLite (공장, 생성 시스템 각각) | 단일 사용자 로컬, 협업은 엑셀 | 퍼블릭 도메인 | 유지 |
 | 엑셀 | openpyxl | 값만 읽기, 수식 실행 없음 | MIT | 유지 |
 | 로컬 서버 | waitress, 127.0.0.1 | Windows에서 순수 파이썬으로 동작 | ZPL-2.1 | 유지 |

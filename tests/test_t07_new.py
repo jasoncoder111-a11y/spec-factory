@@ -199,7 +199,7 @@ def test_create_project_replaces_placeholder_with_name(
     _create(conn, target)
     for path in target.rglob("*"):
         if path.is_file() and ".git" not in path.parts:
-            assert "{{project}}" not in path.read_text(encoding="utf-8"), path
+            assert b"{{project}}" not in path.read_bytes(), path  # 글꼴 같은 바이너리도 (T-22)
     assert "edu-record" in (target / "sf.toml").read_text(encoding="utf-8")
 
 
