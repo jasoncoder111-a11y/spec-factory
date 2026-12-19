@@ -55,6 +55,12 @@ def _choose[T](ask: Callable[[str], str], prompt: str, choices: dict[str, T]) ->
             return choices[answer]
 
 
+def input_ended(report: Report, stage: str) -> None:
+    """답하는 도중 입력이 끝났다(EOF). 답을 모두 받은 뒤에 기록하므로 남은 기록은 없다."""
+    message = "입력이 끝나 승인을 기록하지 않았습니다"
+    usage_error(report, message, f"답을 끝까지 넣어 다시 sf approve {stage}")
+
+
 def _ask_findings(
     findings: tuple[ReviewFinding, ...], latest: LatestReview, ask: Callable[[str], str]
 ) -> list[FindingAnswer]:
@@ -149,6 +155,9 @@ def _record(
         approve_document(SqliteApprovalRepository(conn), request, options.clock)
     except ReasonRequired as exc:
         usage_error(report, f"{exc} (BR-15)", f"사유를 적어 다시 sf approve {options.kind}")
+        return
+    except EOFError:
+        input_ended(report, options.kind)
         return
     if decision == "approved":
         mark_document_approved(

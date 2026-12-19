@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -278,6 +279,25 @@ def test_cli_approve_backend_approve_json(
     assert data["data"]["decision"] == "approved" and data["data"]["comment"] == "확인 완료"
     assert len(data["data"]["items"]) == 12
     assert data["next"] == "sf run (화면 이슈)"
+
+
+def test_cli_approve_backend_input_ends_early_exits_three(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """T-21: 답하는 도중 입력이 끝나면(EOF) 종료 3, 승인 기록도 새 이슈도 없다."""
+    _pass_gate(world)
+    monkeypatch.setattr(cli, "ask_user", input)
+    monkeypatch.setattr("sys.stdin", io.StringIO("1\n2\n의견\n"))
+    assert cli.main(["approve", "backend"]) == 3
+    out = capsys.readouterr().out
+    assert "입력이 끝나" in out
+    assert out.splitlines()[-1] == "다음: 답을 끝까지 넣어 다시 sf approve backend"
+    assert world["tracker"].created == []
+    conn = open_store(world["db"])
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM approval").fetchone()[0] == 0
+    finally:
+        conn.close()
 
 
 def test_cli_approve_backend_outside_git(

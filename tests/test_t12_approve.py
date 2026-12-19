@@ -8,6 +8,7 @@ backend 승인(AC-09.6·09.7, approval_check_item)은 검수 모델 의견을 �
 
 from __future__ import annotations
 
+import io
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -308,6 +309,20 @@ def test_cli_not_applied_without_reason_exits_three(
     _answers(monkeypatch, ["2", ""])
     assert cli.main(["approve", "domain"]) == 3
     assert "사유" in capsys.readouterr().out
+    assert _rows(tmp_path, "SELECT COUNT(*) FROM approval_finding") == [(0,)]
+
+
+def test_cli_approve_input_ends_early_exits_three(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """T-21: 답하는 도중 입력이 끝나면(EOF) 트레이스백 없이 종료 3, 기록 없음."""
+    _project(tmp_path, monkeypatch)
+    monkeypatch.setattr("sys.stdin", io.StringIO("1\n"))
+    assert cli.main(["approve", "domain"]) == 3
+    out = capsys.readouterr().out
+    assert "입력이 끝나" in out
+    assert out.splitlines()[-1] == "다음: 답을 끝까지 넣어 다시 sf approve domain"
+    assert _rows(tmp_path, "SELECT COUNT(*) FROM approval") == [(0,)]
     assert _rows(tmp_path, "SELECT COUNT(*) FROM approval_finding") == [(0,)]
 
 

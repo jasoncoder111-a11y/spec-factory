@@ -21,7 +21,7 @@ from sf.adapters.store import (
 )
 from sf.approval.domain import CHECK_RESULTS, CheckAnswer, ReasonRequired, backend_checklist
 from sf.approval.services import BackendApproval, approve_backend
-from sf.cli.approve import _DECISION_TEXT, ApproveOptions, _choose, _decide
+from sf.cli.approve import _DECISION_TEXT, ApproveOptions, _choose, _decide, input_ended
 from sf.cli.output import LABELS, Item, Report, header
 from sf.cli.project import RUNS_DIR, Project, usage_error
 from sf.gate.backend import ReviewNote
@@ -119,6 +119,9 @@ def run_approve_backend(
                                  options.clock)  # fmt: skip
     except ReasonRequired as exc:
         usage_error(report, f"{exc} (BR-15)", "사유를 적어 다시 sf approve backend")
+        return
+    except EOFError:
+        input_ended(report, "backend")
         return
     except PlanNotApproved:
         usage_error(report, "공장 DB 에 이 프로젝트가 없습니다", "sf check 후 sf plan")
