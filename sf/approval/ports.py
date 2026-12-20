@@ -1,6 +1,7 @@
 """승인 컨텍스트 포트: 외부 경계 Protocol (아키텍처 §3.2).
 
 T-12: 승인 기록 저장소 (ERD approval·approval_finding).
+T-22: 승인한 커밋 뒤로 바뀐 파일 (git).
 """
 
 from __future__ import annotations
@@ -10,6 +11,21 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from sf.approval.domain import CheckAnswer, FindingAnswer
+
+
+class HistoryUnavailable(Exception):
+    """승인한 커밋이나 기본 브랜치를 찾을 수 없어 바뀐 파일을 알 수 없다 (T-22)."""
+
+
+class ChangeHistory(Protocol):
+    """대상 프로젝트의 커밋 기록."""
+
+    def changed_since(self, commit: str) -> tuple[str, ...]:
+        """commit 뒤로 기본 브랜치(main)에서 바뀐 파일. 이름을 바꾸면 옛 이름과 새 이름 모두.
+
+        알 수 없으면 HistoryUnavailable.
+        """
+        ...
 
 
 @dataclass(frozen=True)

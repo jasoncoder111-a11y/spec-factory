@@ -44,6 +44,7 @@ from sf.production.domain import (
     issue_title,
     parse_plan_tasks,
     ready_issue_ids,
+    resumable_issue_ids,
     retry_exhausted,
     sync_action,
 )
@@ -788,9 +789,8 @@ def _select(repo: RunRepository, request: RunRequest, outcome: RunOutcome) -> Ru
         return found
     deps = repo.dependencies(package_id or "")
     outcome.blocked_fe = blocked_fe_count(issues, deps, approved)
-    resumed = [i for i in issues if i.state == "in_progress"]
-    ready = set(ready_issue_ids(issues, deps, approved))
-    return next(iter(resumed), None) or next((i for i in issues if i.id in ready), None)
+    order = [*resumable_issue_ids(issues, approved), *ready_issue_ids(issues, deps, approved)]
+    return next((i for i in issues if order and i.id == order[0]), None)
 
 
 def run_issue(

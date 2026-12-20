@@ -224,6 +224,13 @@ def _seed(conn: sqlite3.Connection, backend_approved: bool = False) -> None:
         )
 
 
+class FakeHistory:
+    """승인한 커밋 뒤로 main 에서 바뀐 파일이 없는 저장소 (T-22)."""
+
+    def changed_since(self, commit: str) -> tuple[str, ...]:
+        return ()
+
+
 @dataclass
 class World:
     conn: sqlite3.Connection
@@ -235,6 +242,7 @@ class World:
     model: FakeModel
     mock: Any = None
     test_filter: Any = lambda files: ()
+    history: Any = field(default_factory=FakeHistory)
 
     def ports(self) -> RunPorts:
         return RunPorts(

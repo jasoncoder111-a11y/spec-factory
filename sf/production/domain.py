@@ -262,6 +262,15 @@ def ready_issue_ids(
     ]
 
 
+def resumable_issue_ids(issues: Sequence[RunnableIssue], backend_approved: bool) -> list[str]:
+    """끊긴(진행 중) 이슈. fe 는 backend 승인이 무효가 되었으면 잇지 않는다 (BR-09, BR-14)."""
+    return [
+        issue.id
+        for issue in issues
+        if issue.state == "in_progress" and (issue.area != "fe" or backend_approved)
+    ]
+
+
 def blocked_fe_count(
     issues: Sequence[RunnableIssue], deps: Mapping[str, set[str]], backend_approved: bool
 ) -> int:
@@ -269,7 +278,8 @@ def blocked_fe_count(
     if backend_approved:
         return 0
     area = {issue.id: issue.area for issue in issues}
-    return sum(1 for i in ready_issue_ids(issues, deps, True) if area[i] == "fe")
+    startable = resumable_issue_ids(issues, True) + ready_issue_ids(issues, deps, True)
+    return sum(1 for i in startable if area[i] == "fe")
 
 
 def retry_exhausted(failures: int, max_retry: int) -> bool:

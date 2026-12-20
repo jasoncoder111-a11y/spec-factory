@@ -140,7 +140,7 @@ erDiagram
 | BR-08 선행 이슈 | `issue_dependency` 자기 참조 CHECK | 순환 검사는 서비스, R-08 |
 | BR-10 재시도 상한 | `attempt.counted` | 서비스가 counted=1인 시도 수로 판단 |
 | BR-11 원본 출력 | `check_result.output_path` NOT NULL | 관문 서비스 |
-| BR-14 승인 무효 | `approval.invalidated_at` | 승인 서비스가 target_hash 비교 |
+| BR-14 승인 무효 | `approval.invalidated_at` | 승인 서비스가 target_hash 비교. backend 승인은 `target_ref` 커밋 뒤로 바뀐 파일 목록도 본다 |
 | BR-15 반려 사유 | `approval` CHECK | - |
 | BR-16 수동 확인 | `approval_check_item` 건너뜀 의견 CHECK | 승인 서비스가 항목 수 확인 |
 | BR-17 final 후 빌드 | `release.final_approval_id` NOT NULL FK | 릴리스 서비스가 유효 여부 확인 |
@@ -563,3 +563,4 @@ ERD와 코드가 어긋나면 이슈 관문이 실패합니다(F-08). 문서를 
 | --- | --- | --- |
 | v0.1 | 2026-12-17 | 최초 초안 |
 | v0.2 | 2026-12-17 | 정합성 수정: 문서 머리 표 통일, 기준 문서 버전 갱신, 파일명 `6-erd.md`·`schema.sql`과 다음 문서 순서(스웨거 → 실행계획) 반영. "집합체" → "애그리게이트", 애그리게이트 이름을 도메인정의서와 같게(이슈 → 작업, 납품 → 릴리스). **도메인정의서와 맞춤:** 문서 상태에 `needs_recheck`, 이슈 영역을 DB·BE·FE·PKG·QA로, 평가 테이블명 `spec_evaluation` → `review`, 릴리스 상태 열 추가, 시도에 역할·모델 프로필·프롬프트 버전 추가(`model_profile` 테이블 신설), 실행을 RUN-ID 단위로 바꾸고 관문 결과에 시도 연결, 수동 확인 목록 `approval_check_item` 신설(평가 지적과 분리), 명세 점검 기록 `spec_check` 신설(BR-05). BR → 제약조건 대응표와 BR-20 보존 트리거 추가. 데이터 도메인 정의와 상태 코드 대응표 추가. 공장 ERD를 mermaid erDiagram으로. trace_link 근거를 BR-05 → BR-22로 정정. 엑셀 파일 이름 규칙을 PRD와 같게. 업무 테이블 견본을 edu-record 예시로 바꾸고 BR → CheckConstraint 예 추가. 관문 검사를 PRD §7.2 번호와 연결. 본문 문체 통일, 오탈자(잏금) 수정 |
+| v0.2 (보완) | 2026-12-20 | §4.1 대응표의 BR-14 보완(T-22): backend 승인은 승인 커밋 뒤로 바뀐 파일도 본다. 표와 열은 바꾸지 않음 |

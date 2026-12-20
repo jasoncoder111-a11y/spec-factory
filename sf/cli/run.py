@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from sf.adapters.store import SqliteRunRepository
+from sf.approval.ports import ChangeHistory
+from sf.cli.approve_backend import REAPPROVE, check_backend_approval
 from sf.cli.check import DOCS_DIR, _read_docs
 from sf.cli.output import LABELS, Item, Report, header
 from sf.cli.project import CONFIG_FILE, RUNS_DIR, Project, usage_error
@@ -86,6 +88,7 @@ class RunAdapters:
     model: ModelServer
     mock: MockServer | None
     test_filter: TestFilter
+    history: ChangeHistory
 
 
 @dataclass(frozen=True)
@@ -264,11 +267,11 @@ def _report(report: Report, issue: RunIssue, outcome: RunOutcome, options: RunOp
     report.next = _next_step(outcome, label)
 
 
-def _idle(report: Report, outcome: RunOutcome) -> None:
+def _idle(report: Report, outcome: RunOutcome, invalidated: bool) -> None:
     blocked = f" (fe {outcome.blocked_fe}건은 backend 승인 전)" if outcome.blocked_fe else ""
     report.items.append(Item("waiting", f"준비된 이슈가 없습니다{blocked}"))
     report.data.update(verdict="idle", blocked_fe=outcome.blocked_fe)
-    report.next = "sf status"
+    report.next = REAPPROVE if invalidated else "sf status"
 
 
 def run_run(
@@ -296,16 +299,17 @@ def run_run(
         "quantization": config.profile.quantization,
     }
     report.data["log"] = _relative(project, run_dir) + "/"
+    invalidated = check_backend_approval(report, conn, adapters.history, options.clock)
     try:
         outcome = run_issue(ports, request, options.clock)
     except BackendNotApproved as exc:
-        usage_error(report, f"{exc} (BR-09)", "sf gate backend 후 sf approve backend")
+        usage_error(report, f"{exc} (BR-09)", REAPPROVE)
         return
     except IssueNotRunnable as exc:
         usage_error(report, str(exc), "sf status")
         return
     if outcome.issue is None:
-        _idle(report, outcome)
+        _idle(report, outcome, invalidated)
         return
     _report(report, outcome.issue, outcome, options)
 

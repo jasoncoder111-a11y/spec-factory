@@ -115,15 +115,17 @@ def make_review_model(config: ReviewModelConfig) -> ReviewModel:
 
 def make_run_adapters(project: Project, config: RunConfig) -> RunAdapters:
     """sf run 어댑터 조립 지점 (T-14·T-25): OpenCode, git, 관문, gh PR, 문서, 모델 서버, 목 서버."""
+    git = GitWorkspace(project.root)
     return RunAdapters(
         OpenCodeAgent(project.root, config.opencode_model, config.url),
-        GitWorkspace(project.root),
+        git,
         IssueGateTools(project.root, config.protect),
         GhCliPullRequests(project.root),
         spec_excerpt(project),
         OpenAICompatibleServer(config.server, config.profile.name, config.url),
         PrismMock(project.root),
         draft_filter(project),
+        git,
     )
 
 
@@ -346,7 +348,7 @@ def _sync(args: argparse.Namespace) -> int:
     def body(report: Report, project: Project, conn: sqlite3.Connection) -> None:
         git = GitWorkspace(project.root)
         tracker = make_issue_tracker() if git.has_remote() else None
-        run_sync(report, project, conn, SyncLinks(tracker, git.merged), now)
+        run_sync(report, project, conn, SyncLinks(tracker, git.merged, git), now)
 
     return run_project_command("sync", args.project, _env(args), body)
 

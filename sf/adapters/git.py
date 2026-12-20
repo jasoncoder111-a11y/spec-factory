@@ -1,10 +1,11 @@
-"""git CLI 어댑터: VersionControl(T-07, F-01)·Workspace(T-14, F-06) 구현."""
+"""git CLI 어댑터: VersionControl(T-07, F-01)·Workspace(T-14, F-06)·ChangeHistory(T-22) 구현."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 from sf.adapters.process import FolderRunner, Runner, run_command, run_in
+from sf.approval.ports import HistoryUnavailable
 from sf.gate.protection import is_test_file
 from sf.production.ports import TrackerUnavailable
 
@@ -108,6 +109,38 @@ class GitWorkspace:
             return False
         check = ["git", "merge-base", "--is-ancestor", ref, target]
         return self._run(check, self._root, None).returncode == 0
+
+    def _commit_of(self, ref: str) -> str | None:
+        args = ["git", "rev-parse", "-q", "--verify", f"{ref}^{{commit}}"]
+        found = self._run(args, self._root, None)
+        return found.stdout.strip() if found.returncode == 0 else None
+
+    def _main_tip(self) -> str | None:
+        """기본 브랜치의 끝. 원격이 있으면 받아 와서 origin/main, 아직 없으면 로컬 main."""
+        if self.has_remote():
+            self._run(["git", "fetch", "-q", "origin"], self._root, None)
+            if tip := self._commit_of("refs/remotes/origin/main"):
+                return tip
+        return self._commit_of("refs/heads/main")
+
+    def changed_since(self, commit: str) -> tuple[str, ...]:
+        """승인한 commit 과 main 끝의 차이. main 이 아직 commit 앞이면 바뀐 것이 없다 (T-22).
+
+        --no-renames 로 이름 바꾸기를 지움과 새 파일로 받아 옛 이름과 새 이름이 모두 나온다.
+        """
+        approved, tip = self._commit_of(commit), self._main_tip()
+        if approved is None:
+            raise HistoryUnavailable(f"승인한 커밋 {commit[:12]} 을 git 에서 찾을 수 없습니다")
+        if tip is None:
+            raise HistoryUnavailable("기본 브랜치 main 을 git 에서 찾을 수 없습니다")
+        ahead = ["git", "merge-base", "--is-ancestor", tip, approved]
+        if self._run(ahead, self._root, None).returncode == 0:
+            return ()
+        args = ["git", "diff-tree", "-r", "--no-renames", "--name-only", "--relative", "-z"]
+        diff = self._run([*args, approved, tip], self._root, None)
+        if diff.returncode != 0:
+            raise HistoryUnavailable(f"승인한 커밋 {commit[:12]} 과 main 을 비교하지 못했습니다")
+        return tuple(p for p in diff.stdout.split("\0") if p)
 
 
 def backend_target(root: Path, runner: FolderRunner = run_in) -> tuple[str, str] | None:
