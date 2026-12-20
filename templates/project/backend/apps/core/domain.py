@@ -4,9 +4,9 @@
 """
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from apps.core.models import BaseRecord
@@ -15,6 +15,10 @@ IMPORT_SOURCE_PREFIX = "import:"
 ROW_ERROR_KEY = "__error__"
 FORMULA_PREFIX = "="
 ESCAPE_PREFIX = "'"
+# 엑셀은 시각을 날짜 일련번호(실수)로 담는다. 왕복하면 밀리초로 반올림되어 최대 약 0.5ms
+# 어긋난다(실측).
+# 그 오차는 덮고, 사람이 따로 고친 두 시각이 우연히 들어올 틈은 거의 없도록 1ms 로 둔다.
+UPDATED_AT_TOLERANCE = timedelta(milliseconds=1)
 
 
 class BusinessRuleViolation(Exception):
@@ -79,12 +83,16 @@ class ExcelForm:
 
 @dataclass(frozen=True)
 class SheetRow:
-    """가져온 파일의 데이터 행 하나 (T-17, AC-16.2~16.4). values 키는 모델 필드 이름."""
+    """가져온 파일의 데이터 행 하나 (T-17, AC-16.2~16.4). values 키는 모델 필드 이름.
+
+    updated_at 은 시간대 있는 UTC 이고, 파일에서 비었거나 읽을 수 없으면 None 이다.
+    """
 
     row_number: int
     record_id: uuid.UUID | None
     row_version: int | None
     values: dict[str, Any]
+    updated_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -95,6 +103,20 @@ class SheetData:
     form_version: int
     source_pc: str
     rows: tuple[SheetRow, ...]
+
+
+def edited_on_both_sides(row: SheetRow, current: BaseRecord, received: Collection[str]) -> bool:
+    """버전이 같고 값이 다른 행을 양쪽에서 고친 것으로 볼지 정한다 (T-21, AC-16.4, SC-06.6).
+
+    두 PC 가 한 번씩 고치면 버전이 같아지므로 버전만으로는 알 수 없다. 파일과 같은 PC 에서
+    받은 행과, 파일의 updated_at 이 DB 와 같은 행(이 DB 가 내보낸 상태)은 양쪽 수정이 아니다.
+    received 는 파일과 같은 PC 에서만 받은 것이 확인된 updated_source 값들이다.
+    """
+    if current.updated_source in received:
+        return False
+    if row.updated_at is None:
+        return True
+    return abs(row.updated_at - current.updated_at) > UPDATED_AT_TOLERANCE
 
 
 def escape_formula(value: object) -> object:

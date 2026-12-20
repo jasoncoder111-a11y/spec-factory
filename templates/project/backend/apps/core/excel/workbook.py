@@ -119,6 +119,16 @@ def _positions(sheet: Worksheet, form: ExcelForm) -> dict[str, int]:
     return {h: headers.index(h) for h in wanted}
 
 
+def _utc(raw: object) -> datetime | None:
+    """updated_at 셀을 UTC 시각으로 읽는다. 시각이 아니면 None (T-21, AC-16.4).
+
+    행을 거부하지 않는다. 값은 읽을 수 있으니 충돌로 사용자에게 묻는다.
+    """
+    if not isinstance(raw, datetime):
+        return None
+    return raw.replace(tzinfo=UTC)  # write_export 가 tz 없는 UTC 로 쓴다
+
+
 def _row(
     form: ExcelForm, number: int, cells: Sequence[Cell | MergedCell], at: dict[str, int]
 ) -> SheetRow:
@@ -130,7 +140,8 @@ def _row(
         values = {c.field: _value(form, c, _raw(cells[at[c.header]])) for c in form.columns}
     except (ValueError, ValidationError, FieldDoesNotExist) as error:
         return SheetRow(number, None, None, {ROW_ERROR_KEY: f"값을 읽을 수 없습니다: {error}"})
-    return SheetRow(number, record_id, row_version, values)
+    updated_at = _utc(cells[at["updated_at"]].value)
+    return SheetRow(number, record_id, row_version, values, updated_at)
 
 
 def read_import(data: bytes, form: ExcelForm) -> SheetData:

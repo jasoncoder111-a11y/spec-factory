@@ -1,7 +1,11 @@
-"""엑셀 교환 도메인 단위 테스트 (T-17, F-16, BR-27, AC-16.7). 값은 모두 지어낸 고정값이다."""
+"""엑셀 교환 도메인 단위 테스트 (T-17, F-16, BR-27, AC-16.4, AC-16.7).
+
+값은 모두 지어낸 고정값이다.
+"""
 
 from dataclasses import FrozenInstanceError
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from typing import cast
 
 from django.test import SimpleTestCase
@@ -11,6 +15,8 @@ from apps.core.domain import (
     Column,
     ExcelForm,
     FormVersionMismatch,
+    SheetRow,
+    edited_on_both_sides,
     escape_formula,
     export_filename,
     unescape_formula,
@@ -44,6 +50,34 @@ class FormulaEscapeTests(SimpleTestCase):
 
     def test_round_trip(self) -> None:
         self.assertEqual(unescape_formula(escape_formula("=SUM(A1:A3)")), "=SUM(A1:A3)")
+
+
+class BothSidesEditedTests(SimpleTestCase):
+    """T-21, AC-16.4: 버전이 같고 값이 다른 행이 양쪽 수정인지."""
+
+    DB_AT = datetime(2027, 1, 4, 1, 2, 3, 123456, tzinfo=UTC)
+
+    def edited(self, file_at: datetime | None, source: str = "manual") -> bool:
+        current = cast("BaseRecord", SimpleNamespace(updated_at=self.DB_AT, updated_source=source))
+        return edited_on_both_sides(SheetRow(2, None, 2, {}, file_at), current, {"import:a.xlsx"})
+
+    def test_tolerance_boundary(self) -> None:
+        for micro, expected in ((0, False), (500, False), (1000, False), (1001, True)):
+            for sign in (1, -1):
+                with self.subTest(micro=micro, sign=sign):
+                    gap = timedelta(microseconds=micro * sign)
+                    self.assertIs(self.edited(self.DB_AT + gap), expected)
+
+    def test_missing_time_is_both_sides(self) -> None:
+        self.assertIs(self.edited(None), True)
+
+    def test_import_from_unconfirmed_pc_is_both_sides(self) -> None:
+        self.assertIs(self.edited(None, "import:b.xlsx"), True)
+
+    def test_row_received_from_same_pc_is_not_both_sides(self) -> None:
+        for file_at in (None, self.DB_AT - timedelta(days=1)):
+            with self.subTest(file_at=file_at):
+                self.assertIs(self.edited(file_at, "import:a.xlsx"), False)
 
 
 class FilenameTests(SimpleTestCase):

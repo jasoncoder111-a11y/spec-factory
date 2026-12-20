@@ -9,7 +9,7 @@ import shutil
 import sqlite3
 import tempfile
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -26,6 +26,7 @@ from apps.core.domain import (
     RestoreFailed,
     SheetData,
     SheetRow,
+    edited_on_both_sides,
 )
 from apps.core.models import AppInfo, Backup, BaseRecord, ImportIssue, ImportLog
 
@@ -48,10 +49,28 @@ class _Rollback(Exception):
     """미리보기 검사 뒤 savepoint 를 되돌리는 신호 (T-17, AC-16.3)."""
 
 
-def _classify(form: ExcelForm, row: SheetRow) -> tuple[RowKind, BaseRecord | None]:
-    """row_version 으로 행을 추가·갱신·충돌·거부로 나눈다 (T-17, AC-16.3, AC-16.4).
+def _received_sources(sheet: SheetData) -> frozenset[str]:
+    """파일과 같은 PC 에서만 받은 updated_source 값들 (T-21, AC-16.4).
+
+    파일명에는 날짜까지만 있어 다른 PC 의 파일과 이름이 같을 수 있다. 그 이름으로 반영한 기록이
+    하나라도 다른 PC 것이면 뺀다. 행을 바꾸기 전에 한 번만 구해 모든 행에 쓴다.
+    """
+    if not sheet.source_pc:
+        return frozenset()
+    logs = ImportLog.objects.filter(
+        form_name=sheet.form_name, status=ImportLog.Status.APPLIED
+    ).values_list("file_name", "source_pc")
+    others = {name for name, pc in logs if pc != sheet.source_pc}
+    return frozenset(IMPORT_SOURCE_PREFIX + name for name, _ in logs if name not in others)
+
+
+def _classify(
+    form: ExcelForm, row: SheetRow, received: Collection[str]
+) -> tuple[RowKind, BaseRecord | None]:
+    """행을 추가·갱신·변화 없음·충돌·거부로 나눈다 (T-17, T-21, AC-16.3, AC-16.4).
 
     버전도 값도 같은 행은 변화 없음이다. 반영하면 row_version 만 올라 다른 PC 와 충돌한다.
+    버전만 같고 값이 다르면 updated_at 과 받은 PC 로 양쪽 수정인지 가린다.
     """
     if ROW_ERROR_KEY in row.values:
         return RowKind.REJECTED, None
@@ -66,6 +85,8 @@ def _classify(form: ExcelForm, row: SheetRow) -> tuple[RowKind, BaseRecord | Non
         return RowKind.CONFLICT, current
     if all(column.holds(current, row.values[column.field]) for column in form.columns):
         return RowKind.UNCHANGED, current
+    if edited_on_both_sides(row, current, received):
+        return RowKind.CONFLICT, current
     return RowKind.UPDATE, current
 
 
@@ -105,9 +126,11 @@ def _issue(log: ImportLog, row: SheetRow, kind: str, br_id: str, message: str) -
     )
 
 
-def _preview_row(form: ExcelForm, log: ImportLog, row: SheetRow) -> RowKind:
+def _preview_row(
+    form: ExcelForm, log: ImportLog, row: SheetRow, received: Collection[str]
+) -> RowKind:
     """한 행을 분류하고 거부·충돌이면 이슈를 남긴다 (T-17, AC-16.2~16.4)."""
-    kind, current = _classify(form, row)
+    kind, current = _classify(form, row, received)
     if kind is RowKind.REJECTED:
         reason = str(row.values.get(ROW_ERROR_KEY, VERSION_REJECT))
         _issue(log, row, ImportIssue.Kind.REJECTED, "", reason)
@@ -134,7 +157,8 @@ def preview_import(form: ExcelForm, sheet: SheetData, file_name: str) -> ImportL
         form_version=sheet.form_version,
         source_pc=sheet.source_pc,
     )
-    kinds = [_preview_row(form, log, row) for row in sheet.rows]
+    received = _received_sources(sheet)
+    kinds = [_preview_row(form, log, row, received) for row in sheet.rows]
     log.rows_total = len(kinds)
     log.rows_added = kinds.count(RowKind.ADD)
     log.rows_updated = kinds.count(RowKind.UPDATE)
@@ -144,9 +168,11 @@ def preview_import(form: ExcelForm, sheet: SheetData, file_name: str) -> ImportL
     return log
 
 
-def _apply_row(form: ExcelForm, row: SheetRow, choice: str, source: str) -> None:
+def _apply_row(
+    form: ExcelForm, row: SheetRow, choice: str, source: str, received: Collection[str]
+) -> None:
     """한 행을 반영한다. 충돌은 file 선택일 때만, BR 위반은 건너뜀 (T-17, AC-16.4, AC-16.8)."""
-    kind, current = _classify(form, row)
+    kind, current = _classify(form, row, received)
     if kind in (RowKind.REJECTED, RowKind.UNCHANGED):
         return
     if kind is RowKind.CONFLICT and choice != RESOLUTION_FILE:
@@ -178,8 +204,9 @@ def apply_import(
     log.backup_name = backup(Backup.Reason.IMPORT).file_name
     source = IMPORT_SOURCE_PREFIX + log.file_name
     with transaction.atomic():
+        received = _received_sources(sheet)
         for row in sheet.rows:
-            _apply_row(form, row, resolutions.get(row.row_number, "mine"), source)
+            _apply_row(form, row, resolutions.get(row.row_number, "mine"), source, received)
         for issue in log.issues.filter(kind=ImportIssue.Kind.CONFLICT):
             issue.resolution = resolutions.get(issue.row_number, "mine")
             issue.save(update_fields=["resolution"])
