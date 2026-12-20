@@ -8,17 +8,20 @@ import io
 import tempfile
 import uuid
 import zipfile
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import RequestFactory, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from openpyxl import Workbook, load_workbook
 from rest_framework.test import APIClient
 
-from apps.core.domain import BusinessRuleViolation, FormVersionMismatch, export_filename
+from apps.core.domain import BusinessRuleViolation, Column, FormVersionMismatch, export_filename
 from apps.core.excel.views import export_view
 from apps.core.excel.workbook import read_import, write_export, write_issues
 from apps.core.models import Backup, ImportIssue, ImportLog
@@ -62,8 +65,8 @@ class ExcelCase(TestCase):
             for r in Record.objects.all()
         }
 
-    def export(self) -> bytes:
-        return write_export(RECORD_FORM, Record.objects.order_by("employee_no"), "PC-TEST-01", NOW)
+    def export(self, pc: str = "PC-TEST-01") -> bytes:
+        return write_export(RECORD_FORM, Record.objects.order_by("employee_no"), pc, NOW)
 
     def backup(self, reason: str) -> Backup:
         return create_backup(reason, self.data_dir, "0.1.0", NOW)
@@ -91,9 +94,9 @@ class ExcelCase(TestCase):
 
         return self.edit(data, edit)
 
-    def preview(self, data: bytes) -> tuple[ImportLog, Any]:
+    def preview(self, data: bytes, name: str = FILE_NAME) -> tuple[ImportLog, Any]:
         sheet = read_import(data, RECORD_FORM)
-        return preview_import(RECORD_FORM, sheet, FILE_NAME), sheet
+        return preview_import(RECORD_FORM, sheet, name), sheet
 
     def apply(self, log: ImportLog, sheet: Any, resolutions: dict[int, str]) -> ImportLog:
         return apply_import(log, RECORD_FORM, sheet, resolutions, self.backup)
@@ -109,6 +112,26 @@ class RoundTripCases(ExcelCase):
         assert (log.rows_total, log.rows_added, log.rows_rejected) == (3, 3, 0)
         self.apply(log, sheet, {})
         assert self.snapshot() == before
+
+    def test_untouched_file_changes_nothing(self) -> None:
+        """T-17, AC-16.1: 고치지 않은 파일은 변화 없음이고 row_version·변경 출처도 그대로다."""
+        before = list(Record.objects.order_by("id").values())
+        log, sheet = self.preview(self.export())
+        counts = (log.rows_added, log.rows_updated, log.rows_rejected, log.rows_conflict)
+        assert (log.rows_total, counts) == (3, (0, 0, 0, 0))
+        self.apply(log, sheet, {})
+        assert list(Record.objects.order_by("id").values()) == before
+
+    def test_only_edited_row_is_updated(self) -> None:
+        """T-17, AC-16.1: 고친 행만 바뀐 행으로 세고 row_version 을 올린다."""
+        log, sheet = self.preview(self.set_cell(self.export(), 2, "이름", "파일수정"))
+        assert (log.rows_total, log.rows_updated) == (3, 1)
+        self.apply(log, sheet, {})
+        assert list(Record.objects.order_by("id").values_list("row_version", flat=True)) == [
+            2,
+            1,
+            1,
+        ]
 
     def test_export_formula_text_stored_as_string(self) -> None:
         """T-17, BR-27, NFR-07: = 로 시작하는 값은 '= 문자열로 저장된다."""
@@ -134,6 +157,47 @@ class RoundTripCases(ExcelCase):
         assert meta["form_version"] in (1, "1")
         assert meta["source_pc"] == "PC-TEST-01"
         assert wb["_meta"].sheet_state == "hidden"
+
+
+def _read_yes_no(value: object) -> bool:
+    if value not in ("예", "아니오"):
+        raise ValueError("예 또는 아니오로 적으세요.")
+    return value == "예"
+
+
+CONVERTED_FORM = replace(
+    RECORD_FORM,
+    columns=(
+        *RECORD_FORM.columns[:-1],
+        Column("삭제", "is_deleted", lambda r: "예" if r.is_deleted else "아니오", _read_yes_no),
+    ),
+)
+
+
+class ConvertedColumnCases(ExcelCase):
+    """T-17, AC-16.1: 필드 값 그대로가 아닌 열(to_cell·from_cell)."""
+
+    def converted(self) -> bytes:
+        rows = Record.objects.order_by("employee_no")
+        return write_export(CONVERTED_FORM, rows, "PC-TEST-01", NOW)
+
+    def test_export_writes_converted_value(self) -> None:
+        ws = load_workbook(io.BytesIO(self.converted())).worksheets[0]
+        col = [c.value for c in ws[1]].index("삭제") + 1
+        assert [ws.cell(row=n, column=col).value for n in (2, 3, 4)] == ["아니오", "아니오", "예"]
+
+    def test_import_restores_field_value_and_sees_no_change(self) -> None:
+        sheet = read_import(self.converted(), CONVERTED_FORM)
+        assert [row.values["is_deleted"] for row in sheet.rows] == [False, False, True]
+        log = preview_import(CONVERTED_FORM, sheet, FILE_NAME)
+        assert (log.rows_total, log.rows_updated, log.rows_rejected) == (3, 0, 0)
+
+    def test_unreadable_value_rejects_the_row(self) -> None:
+        data = self.set_cell(self.converted(), 3, "삭제", "몰라요")
+        log = preview_import(CONVERTED_FORM, read_import(data, CONVERTED_FORM), FILE_NAME)
+        issue = ImportIssue.objects.get(import_log=log)
+        assert (log.rows_rejected, issue.row_number) == (1, 3)
+        assert "예 또는 아니오" in issue.message
 
 
 class ConflictCases(ExcelCase):
@@ -164,6 +228,274 @@ class ConflictCases(ExcelCase):
         self.apply(log, sheet, {2: "file"})
         record = Record.objects.get(id=IDS[0])
         assert (record.employee_name, record.row_version) == ("파일수정", 3)
+
+
+class SameVersionCases(ExcelCase):
+    """T-17, AC-16.4, SC-06.6: 버전이 같고 값이 다른 행. 두 PC 를 DB 상태를 바꿔 흉내 낸다."""
+
+    FILE_AT = datetime(2027, 1, 4, 1, 2, 3, 123456, tzinfo=UTC)
+    HERE_AT = FILE_AT + timedelta(hours=1)
+
+    def set_row(self, name: str, at: datetime, source: str = "manual") -> None:
+        # update() 는 auto_now 를 거치지 않아 updated_at 을 정한 값으로 둘 수 있다.
+        Record.objects.filter(id=IDS[0]).update(
+            employee_name=name, row_version=2, updated_at=at, updated_source=source
+        )
+
+    def from_other_pc(self, here_source: str) -> bytes:
+        """PC A 가 고친 버전 2 파일을 만들고, DB 는 PC B 의 버전 2 상태로 둔다."""
+        self.set_row("A수정", self.FILE_AT)
+        data = self.export()
+        self.set_row("B값", self.HERE_AT, here_source)
+        return data
+
+    def counts(self, log: ImportLog) -> tuple[int, int, int]:
+        return log.rows_updated, log.rows_conflict, log.rows_rejected
+
+    def row(self) -> tuple[str, int, str]:
+        record = Record.objects.get(id=IDS[0])
+        return record.employee_name, record.row_version, record.updated_source
+
+    def test_file_of_this_db_edited_in_excel_is_update(self) -> None:
+        """규칙 1: 이 DB 가 내보낸 파일을 엑셀에서 고쳤으면 직접 입력 행도 갱신한다."""
+        self.set_row("B값", self.HERE_AT)
+        log, sheet = self.preview(self.set_cell(self.export(), 2, "이름", "엑셀수정"))
+        assert self.counts(log) == (1, 0, 0)
+        self.apply(log, sheet, {})
+        assert self.row() == ("엑셀수정", 3, "import:" + FILE_NAME)
+
+    def test_both_pcs_edited_once_is_conflict_and_keeps_mine(self) -> None:
+        """규칙 3: 양쪽에서 한 번씩 고치면 충돌이고, 고르지 않으면 내 값이 남는다."""
+        log, sheet = self.preview(self.from_other_pc("manual"))
+        assert self.counts(log) == (0, 1, 0)
+        issue = ImportIssue.objects.get(import_log=log)
+        assert (issue.kind, issue.record_id, issue.row_number) == ("conflict", IDS[0], 2)
+        self.apply(log, sheet, {})
+        assert self.row() == ("B값", 2, "manual")
+
+    def test_conflict_choice_decides_the_value(self) -> None:
+        """규칙 3, AC-16.4: file 이면 파일 값, mine 이면 내 값이고 선택을 기록한다."""
+        data = self.from_other_pc("manual")
+        expected = {
+            "mine": ("B값", 2, "manual"),
+            "file": ("A수정", 3, "import:" + FILE_NAME),
+        }
+        for choice, row in expected.items():
+            with self.subTest(choice=choice):
+                log, sheet = self.preview(data)
+                self.apply(log, sheet, {2: choice})
+                assert self.row() == row
+                assert ImportIssue.objects.get(import_log=log).resolution == choice
+
+    def test_missing_or_broken_updated_at_is_conflict_not_reject(self) -> None:
+        """규칙 3: updated_at 이 비거나 깨져도 행을 거부하지 않고 충돌로 묻는다."""
+        self.set_row("B값", self.HERE_AT)
+        edited = self.set_cell(self.export(), 2, "이름", "엑셀수정")
+        for broken in ("", "어제쯤", "#VALUE!", True, 7):
+            with self.subTest(broken=broken):
+                log, sheet = self.preview(self.set_cell(edited, 2, "updated_at", broken))
+                assert self.counts(log) == (0, 1, 0)
+                self.apply(log, sheet, {})
+                assert self.row() == ("B값", 2, "manual")
+
+    def test_same_values_with_other_updated_at_is_unchanged(self) -> None:
+        """AC-16.1: 값이 같으면 시각이 달라도 변화 없음이다."""
+        data = self.from_other_pc("manual")
+        self.set_row("A수정", self.HERE_AT)
+        log, _ = self.preview(data)
+        assert self.counts(log) == (0, 0, 0)
+
+    def test_excel_rounding_is_the_same_time(self) -> None:
+        """허용 오차 안: 저장을 되풀이해 밀리초 아래가 반올림돼도 이 DB 의 상태로 본다."""
+        for micro in (0, 1, 499, 500, 501, 123456, 999499, 999500, 999999):
+            with self.subTest(micro=micro):
+                self.set_row("B값", self.HERE_AT.replace(microsecond=micro))
+                data = self.set_cell(self.export(), 2, "이름", "엑셀수정")
+                log, _ = self.preview(self.edit(data, lambda wb: None))
+                assert self.counts(log) == (1, 0, 0)
+
+    def test_edit_a_few_milliseconds_apart_is_conflict(self) -> None:
+        """허용 오차 밖: 몇 밀리초 차이라도 다른 수정이면 충돌이다."""
+        for gap in (timedelta(milliseconds=-3), timedelta(milliseconds=3)):
+            with self.subTest(gap=gap):
+                self.set_row("A수정", self.FILE_AT)
+                data = self.export()
+                self.set_row("B값", self.FILE_AT + gap)
+                log, _ = self.preview(data)
+                assert self.counts(log) == (0, 1, 0)
+
+
+class OtherPcCase(ExcelCase):
+    """다른 PC 의 파일을 만들어 가져오는 보조 (T-21, AC-16.4).
+
+    DB 는 PC B 의 것이다. 다른 PC 의 파일은 행을 잠시 그 PC 의 상태로 바꿔 만든다.
+    """
+
+    def file_of(self, pc: str, name: str, version: int, row: int = 0) -> bytes:
+        rows = Record.objects.filter(id=IDS[row])
+        before = rows.values("employee_name", "row_version", "updated_at").get()
+        at = NOW + timedelta(hours=version)
+        rows.update(employee_name=name, row_version=version, updated_at=at)
+        data = self.export(pc)
+        rows.update(**before)
+        return data
+
+    def receive(self, data: bytes, name: str) -> None:
+        log, sheet = self.preview(data, name)
+        self.apply(log, sheet, dict.fromkeys((2, 3, 4), "file"))
+
+    def row(self, row: int = 0) -> tuple[str, int, str]:
+        record = Record.objects.get(id=IDS[row])
+        return record.employee_name, record.row_version, record.updated_source
+
+    def assert_conflict(self, data: bytes, name: str = "새파일.xlsx") -> None:
+        """미리보기는 충돌이고, 고르지 않고 반영하면 행이 그대로다."""
+        before = self.row()
+        log, sheet = self.preview(data, name)
+        assert (log.rows_updated, log.rows_conflict, log.rows_rejected) == (0, 1, 0)
+        self.apply(log, sheet, {})
+        assert self.row() == before
+
+
+class ReceivedRowCases(OtherPcCase):
+    """T-21, AC-16.4, SC-06.6: 규칙 2. 파일과 같은 PC 에서 받은 행만 묻지 않고 갱신한다."""
+
+    def test_next_file_from_same_pc_is_update(self) -> None:
+        """A 에게서 받은 뒤 A 의 새 파일은 updated_at 이 비어도 충돌 없이 갱신한다."""
+        self.receive(self.file_of("PC-A", "A수정1", 1), "a1.xlsx")
+        assert self.row() == ("A수정1", 2, "import:a1.xlsx")
+        data = self.set_cell(self.file_of("PC-A", "A수정2", 2), 2, "updated_at", "")
+        log, sheet = self.preview(data, "a2.xlsx")
+        assert (log.rows_updated, log.rows_conflict, log.rows_rejected) == (1, 0, 0)
+        self.apply(log, sheet, {})
+        assert self.row() == ("A수정2", 3, "import:a2.xlsx")
+
+    def test_own_file_reimported_then_other_pc_is_conflict(self) -> None:
+        """B 가 자기 파일을 엑셀에서 고쳐 가져온 행은 A 의 파일로 덮지 않는다."""
+        own = self.set_cell(self.export("PC-B"), 2, "이름", "B엑셀수정")
+        self.receive(own, "b.xlsx")
+        assert self.row() == ("B엑셀수정", 2, "import:b.xlsx")
+        self.assert_conflict(self.file_of("PC-A", "A수정", 2))
+
+    def test_row_from_third_pc_is_conflict(self) -> None:
+        """C 에게서 받은 행은 A 의 같은 버전 파일로 덮지 않는다."""
+        self.receive(self.file_of("PC-C", "C수정", 1), "c.xlsx")
+        assert self.row() == ("C수정", 2, "import:c.xlsx")
+        self.assert_conflict(self.file_of("PC-A", "A수정", 2))
+
+    def test_same_file_name_from_two_pcs_is_conflict(self) -> None:
+        """이름이 같은 파일을 A·C 에게서 받았으면 누구의 행인지 몰라 충돌이다."""
+        self.receive(self.file_of("PC-C", "C수정", 1), FILE_NAME)
+        self.receive(self.export("PC-A"), FILE_NAME)
+        assert self.row() == ("C수정", 2, "import:" + FILE_NAME)
+        self.assert_conflict(self.file_of("PC-A", "A수정", 2), FILE_NAME)
+
+    def test_source_without_applied_log_is_conflict(self) -> None:
+        """기록이 없거나 미리보기만 한 파일이면 충돌이다."""
+        Record.objects.filter(id=IDS[0]).update(updated_source="import:a.xlsx", row_version=2)
+        data = self.file_of("PC-A", "A수정", 2)
+        self.assert_conflict(data)
+        self.preview(data, "a.xlsx")
+        self.assert_conflict(data)
+
+    def test_empty_source_pc_is_conflict(self) -> None:
+        """source_pc 가 비면 같은 PC 인지 알 수 없어 충돌이다."""
+        self.receive(self.file_of("", "누군가", 1), "x.xlsx")
+        assert self.row() == ("누군가", 2, "import:x.xlsx")
+        for pc in ("", "PC-A"):
+            with self.subTest(pc=pc):
+                self.assert_conflict(self.file_of(pc, "A수정", 2))
+
+    def test_apply_decides_every_row_as_previewed(self) -> None:
+        """같은 이름의 파일을 다시 받아도 앞 행의 반영이 뒤 행의 판정을 바꾸지 않는다."""
+        self.receive(self.file_of("PC-C", "C수정", 1, row=1), "c.xlsx")
+        for row in (0, 2):
+            self.receive(self.file_of("PC-A", "A수정1", 1, row=row), FILE_NAME)
+        data = self.file_of("PC-A", "A수정2", 2)
+        for line in (3, 4):
+            data = self.set_cell(data, line, "이름", "A수정2")
+            data = self.set_cell(data, line, "updated_at", "")
+        log, sheet = self.preview(data)
+        assert (log.rows_updated, log.rows_conflict, log.rows_rejected) == (2, 1, 0)
+        self.apply(log, sheet, {})
+        assert [self.row(n)[:2] for n in (0, 1, 2)] == [("A수정2", 3), ("C수정", 2), ("A수정2", 3)]
+
+    def test_import_history_is_read_once_per_file(self) -> None:
+        """가져오기 기록은 행 수와 관계없이 파일마다 한 번만 조회한다."""
+        with CaptureQueriesContext(connection) as seen:
+            self.preview(self.export("PC-A"))
+        reads = [q for q in seen if q["sql"].startswith("SELECT") and "core_import_log" in q["sql"]]
+        assert len(reads) == 1
+
+
+class NewerFileCases(OtherPcCase):
+    """T-21, AC-16.4: 파일의 버전이 더 큰 행과, 새로 받은 행의 버전."""
+
+    def receive_new(self, version: int) -> None:
+        """PC A 의 행을 새 행으로 받는다."""
+        data = self.file_of("PC-A", "A새값", version)
+        Record.objects.filter(id=IDS[0]).delete()
+        log, sheet = self.preview(data, "a-new.xlsx")
+        assert log.rows_added == 1
+        self.apply(log, sheet, {})
+
+    def test_row_edited_only_on_the_other_pc_is_conflict(self) -> None:
+        """거부하지 않고 묻는다. 고르지 않으면 내 값이 남고 사유가 남는다."""
+        data = self.file_of("PC-A", "A수정", 4)
+        self.assert_conflict(data)
+        issue = ImportIssue.objects.get()
+        assert (issue.kind, issue.resolution) == ("conflict", "mine")
+        assert "DB 보다 큽니다" in issue.message
+
+    def test_choosing_the_newer_file_goes_above_its_version(self) -> None:
+        """file 을 고르면 버전이 파일보다 커져, 같은 PC 의 옛 파일이 새 값을 덮지 못한다."""
+        old = self.file_of("PC-A", "A옛값", 2)
+        self.receive(self.file_of("PC-A", "A수정", 4), "a4.xlsx")
+        assert self.row() == ("A수정", 5, "import:a4.xlsx")
+        self.assert_conflict(old)
+
+    def test_newer_file_with_same_values_is_unchanged(self) -> None:
+        """고를 값이 없으면 묻지 않는다."""
+        before = self.row()
+        data = self.file_of("PC-A", before[0], 4)
+        log, sheet = self.preview(data)
+        assert (log.rows_updated, log.rows_conflict, log.rows_rejected) == (0, 0, 0)
+        self.apply(log, sheet, {2: "file"})
+        assert self.row() == before
+
+    def test_old_file_does_not_overwrite_a_new_row(self) -> None:
+        """새로 받은 행은 파일의 버전을 이어받아, 같은 PC 의 옛 파일과 충돌한다."""
+        old = self.file_of("PC-A", "A옛값", 1)
+        self.receive_new(5)
+        assert self.row() == ("A새값", 5, "import:a-new.xlsx")
+        self.assert_conflict(old)
+
+    def test_next_file_after_a_new_row_is_conflict_until_chosen(self) -> None:
+        """새로 받은 뒤 상대 PC 가 더 고친 파일은 고를 수 있다."""
+        self.receive_new(5)
+        self.receive(self.file_of("PC-A", "A다음값", 6), "a6.xlsx")
+        assert self.row() == ("A다음값", 7, "import:a6.xlsx")
+
+    def test_row_version_missing_or_too_big_is_rejected(self) -> None:
+        """버전이 없는 기존 행과 DB 에 담지 못할 버전은 기존 행이든 새 행이든 거부한다."""
+        edited = self.set_cell(self.export(), 2, "이름", "엑셀수정")
+        big = self.set_cell(edited, 2, "row_version", 10**30)
+        for data in (self.set_cell(edited, 2, "row_version", ""), big):
+            log, _ = self.preview(data)
+            assert (log.rows_conflict, log.rows_rejected) == (0, 1)
+        Record.objects.filter(id=IDS[0]).delete()
+        log, sheet = self.preview(big)
+        assert (log.rows_added, log.rows_rejected) == (0, 1)
+        self.apply(log, sheet, {})
+        assert not Record.objects.filter(id=IDS[0]).exists()
+
+    def test_row_added_by_hand_starts_at_version_one(self) -> None:
+        """엑셀에서 손으로 추가해 id·버전이 빈 행은 버전 1 이다."""
+        data = self.set_cell(self.export(), 2, "id", "")
+        data = self.set_cell(data, 2, "row_version", "")
+        Record.objects.filter(id=IDS[0]).delete()
+        self.receive(data, "hand.xlsx")
+        assert Record.objects.get(employee_no="E001").row_version == 1
 
 
 class RejectCases(ExcelCase):
@@ -207,7 +539,10 @@ class VersionCases(ExcelCase):
 class BackupCases(ExcelCase):
     def test_apply_makes_backup_and_records_source(self) -> None:
         """T-17, AC-16.6, AC-16.8, BR-25: 반영 전 백업, 출처에 파일명."""
-        log, sheet = self.preview(self.export())
+        data = self.export()
+        for row in (2, 3, 4):
+            data = self.set_cell(data, row, "이름", "파일수정")
+        log, sheet = self.preview(data)
         applied = self.apply(log, sheet, {})
         assert applied.backup_name
         assert Backup.objects.filter(file_name=applied.backup_name, reason="import").exists()

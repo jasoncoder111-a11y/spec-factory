@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -16,6 +16,7 @@ CHECK_LICENSES = 10
 EXIT_PASS, EXIT_FAIL, EXIT_LICENSE_UNKNOWN = 0, 1, 2
 REVIEW_AREAS = ("SOLID", "보안")
 GUIDE_PATH = "docs/frontend-integration.md"
+COMMON_APP = "backend/apps/core/"  # 템플릿이 만드는 공통 앱 (T-16)
 _METHODS = ("get", "post", "put", "patch", "delete")
 _NOTE_RE = re.compile(r"^\s*[-*]\s*\[(?P<area>SOLID|보안)\]\s*(?P<body>.+?)\s*$")
 _LOCATION_RE = re.compile(r"^(?P<loc>[\w./-]+\.py(?::\d+)?)\s*[:—–-]\s*(?P<text>.+)$")
@@ -64,6 +65,14 @@ class ReviewNote:
         return f"[검토 의견·{self.area}] {where}{self.text}"
 
 
+@dataclass(frozen=True)
+class SkippedFile:
+    """검토 모델의 의견을 받지 못한 파일과 까닭."""
+
+    path: str
+    reason: str
+
+
 def backend_exit(result: BackendChecks) -> tuple[Literal["pass", "fail"], int]:
     """판정과 종료 코드: 0 통과, 1 실패, 2 라이선스 불명만 남음 (7-cli-spec §4, BR-28)."""
     failed = {c.check_no for c in result.failed}
@@ -75,27 +84,44 @@ def backend_exit(result: BackendChecks) -> tuple[Literal["pass", "fail"], int]:
     return "fail", EXIT_FAIL
 
 
-def review_prompt(sources: Mapping[str, str], budget: int) -> tuple[str, tuple[str, ...]]:
-    """검토 모델에 보낼 질문과 실제로 넣은 파일 목록. budget 은 코드 글자 수 상한."""
-    included: list[str] = []
-    parts: list[str] = []
-    used = 0
-    for path in sorted(sources):
+def split_sources(
+    sources: Mapping[str, str], budget: int, batch_size: int
+) -> tuple[tuple[dict[str, str], ...], tuple[str, ...]]:
+    """코드를 파일 단위 묶음으로 나눈다. (묶음들, 전체 상한 budget 때문에 빠진 파일).
+
+    크기는 코드 글자 수. batch_size 보다 큰 파일은 자르지 않고 혼자 한 묶음이 된다.
+    공장이 만든 공통 앱은 프로젝트마다 같으므로 뒤로 미뤄, 상한에 걸려도 업무 코드는 본다.
+    """
+    batches: list[dict[str, str]] = []
+    over: list[str] = []
+    total = size = 0
+    for path in sorted(sources, key=lambda p: (COMMON_APP in p, p)):
         text = sources[path]
-        if used + len(text) > budget:
+        if total + len(text) > budget:
+            over.append(path)
             continue
-        included.append(path)
-        parts.append(f"=== {path}\n{text}")
-        used += len(text)
+        if not batches or size + len(text) > batch_size:
+            batches.append({})
+            size = 0
+        batches[-1][path] = text
+        size += len(text)
+        total += len(text)
+    return tuple(batches), tuple(over)
+
+
+def review_prompt(sources: Mapping[str, str]) -> str:
+    """검토 모델에 보낼 질문 (묶음 하나)."""
+    parts = [f"=== {path}\n{text}" for path, text in sources.items()]
     head = (
         "너는 Django 백엔드 코드 검토자다. 아래 코드를 읽고 SOLID 원칙(단일 책임, 개방-폐쇄, "
         "리스코프 치환, 인터페이스 분리, 의존성 역전)과 OWASP Top 10 보안 관점의 문제만 적어라.\n"
         "규칙: 뷰·API·모델에 업무 규칙이 있으면 지적한다. 서비스가 외부 요소(파일·시간·네트워크)를 "
-        "직접 만들어 테스트에서 바꿀 수 없으면 지적한다. 확실하지 않은 것은 적지 않는다.\n"
+        "직접 만들어 테스트에서 바꿀 수 없으면 지적한다. 확실하지 않은 것은 적지 않는다. "
+        "아래 코드는 전체의 일부일 수 있으니, 보이지 않는 파일이 없다고 지적하지 않는다.\n"
         "형식: 한 줄에 의견 하나, 한국어로. `- [SOLID] 파일경로:줄 — 의견` 또는 "
         "`- [보안] 파일경로:줄 — 의견`. 문제가 없으면 `없음` 한 단어만 쓴다.\n\n"
     )
-    return head + "\n\n".join(parts), tuple(included)
+    return head + "\n\n".join(parts)
 
 
 def parse_review_notes(answer: str) -> tuple[ReviewNote, ...]:
@@ -117,19 +143,22 @@ def parse_review_notes(answer: str) -> tuple[ReviewNote, ...]:
 
 
 def render_review(notes: Iterable[ReviewNote], model: str, commit: str,
-                  files: Iterable[str]) -> str:  # fmt: skip
-    """검토 의견 기록 (판정에 넣지 않음, AC-09.7)."""
+                  files: Iterable[str], skipped: Sequence[SkippedFile]) -> str:  # fmt: skip
+    """검토 의견 기록 (판정에 넣지 않음, AC-09.7). skipped 가 있으면 일부만 검토한 것이다."""
     lines = [
         f"# backend 검토 의견 ({commit[:12]})",
         "",
         f"검토 모델: {model}. 판정에 넣지 않고 `sf approve backend` 확인 목록에 들어간다(AC-09.7).",
         "",
-        "## 의견",
-        "",
     ]
+    if skipped:
+        lines += [f"**일부만 검토했다.** 검토하지 않은 파일 {len(skipped)}개는 맨 아래에 있다.", ""]
     items = [f"- {n.item_text}" for n in notes]
-    lines += items or ["- 없음"]
+    nothing = "- 읽은 파일에서는 없음" if skipped else "- 없음"
+    lines += ["## 의견", "", *(items or [nothing])]
     lines += ["", "## 읽은 파일", "", *(f"- `{f}`" for f in files)]
+    if skipped:
+        lines += ["", "## 검토하지 않은 파일", "", *(f"- `{s.path}` — {s.reason}" for s in skipped)]
     return "\n".join(lines) + "\n"
 
 

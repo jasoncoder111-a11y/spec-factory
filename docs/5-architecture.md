@@ -325,7 +325,7 @@ flowchart LR
 | 아키텍처 관문 | import-linter (layers 계약) | 레이어 방향을 도구로 판정 (§3, PRD §7.2 검사 5) | BSD-2-Clause | 추가 (PRD v0.4 반영) |
 | 라이선스·SBOM | pip-licenses, ScanCode, Syft | 빌드 묶음 단계에서 자동 판정 | MIT·Apache | 유지 |
 | E2E·목 서버 | Playwright, Prism | 브라우저·목 서버 모두 오프라인 | Apache | 유지 |
-| 에이전트·모델 | OpenCode + llama.cpp/Ollama/MLX, Qwen3.6-35B-A3B (주), Devstral Small 2, gpt-oss-20b (리뷰) | M2 24GB에서 13.7GB 양자화본 (기획서 §6) | 모델별 라이선스는 기획서 §6.2 | 확인 필요 |
+| 에이전트·모델 | OpenCode + llama.cpp/Ollama/MLX, Qwen3.5-9B (주), Devstral Small 2, gpt-oss-20b (리뷰) | M2 24GB에서 주 모델 5.7GB 양자화본(Q4_K_M), 문맥 128K (기획서 §6) | 모델별 라이선스는 기획서 §6.2 | 확인 필요 |
 | 저장소 | GitHub (gh CLI, 비공개, Actions 미사용) | 빌드는 USB + Windows PC (D-08) | - | 유지 |
 
 "확인 필요" 두 줄은 실행계획 첫 작업으로 둡니다. PyInstaller는 빌드 묶음을 만드는 날 Python 3.15 지원 버전을 확인해 해시와 함께 고정합니다. 모델은 `sf bench`(PRD F-12)로 주 모델과 대안을 다시 비교하고, Qwen4-35B-A3B는 32GB 이상 장비에서 같은 세트로 잽니다.
@@ -342,3 +342,4 @@ flowchart LR
 | --- | --- | --- |
 | v0.1 | 2026-12-17 | 최초 초안 |
 | v0.2 | 2026-12-17 | 정합성 수정: 문서 머리 표 통일, 기준 문서 버전 갱신. 파일을 `5-architecture.md` 하나로 하고 다음 문서 순서를 ERD → 스웨거·명령 인터페이스 → 실행계획으로(기획서 D-11). PRD NFR-14·NFR-16의 상세 기준임을 명시. 공장 패키지를 도메인정의서 경계 컨텍스트와 1:1로 맞춤(planning·run → production·gate), "집합체·맥락" → "애그리게이트·컨텍스트". SOLID 표를 생성 시스템·공장으로 나누고 PRD의 복잡도 상한(PLR0913·PLR0915)과 serializer 분리·외부 요소 주입을 합침. 원칙 3의 근거를 BR-05 → BR-22로 정정. 생성 시스템 import-linter 계약 예시 추가. 설정 파일명을 PRD와 같게(`packaged.py`), 로그 경로를 와이어프레임과 같게, 생성 시스템 구조에 requirements·build.ps1·evidence 추가, 테스트 위치 정리. 명명 예시를 edu-record로. 구성도 2개를 mermaid로. 본문 문체 통일, 오탈자(바뀜고) 수정 |
+| v0.2 (보완) | 2026-12-20 | 주 모델 교체 반영(T-21): §10 에이전트·모델 줄을 Qwen3.5-9B(Q4_K_M 5.7GB, 문맥 128K)로 |

@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 import sf.cli
+from sf.adapters.process import run_in
 from sf.adapters.store import open_store
 from sf.cli import main
 from sf.production.ports import TrackerUnavailable
@@ -65,6 +66,10 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (root / "docs").mkdir(parents=True)
     (root / "sf.toml").write_text(f'[project]\nname = "{PKG}"\n', encoding="utf-8")
     (root / "docs" / "8-plan.md").write_text(PLAN, encoding="utf-8")
+    # GitHub 프로젝트처럼 origin 원격을 둔다 (원격이 없으면 sf sync 는 로컬 모드)
+    run_in(["git", "init", "-q", "--bare", str(tmp_path / "origin.git")], tmp_path)
+    run_in(["git", "init", "-q", "-b", "main"], root)
+    run_in(["git", "remote", "add", "origin", str(tmp_path / "origin.git")], root)
     monkeypatch.chdir(tmp_path)
     conn = _db(tmp_path)
     conn.execute(

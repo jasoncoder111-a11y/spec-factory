@@ -12,7 +12,7 @@ import shutil
 import subprocess  # nosec B404
 import sys
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from sf.adapters.django_backend import BackendInspectionError, DjangoBackend
@@ -60,6 +60,10 @@ class _Run:
 
     code: int | None
     text: str
+
+
+# 사람 작성 시도에서 경고로 바뀌는 테스트 보호 규칙. 보호 파일·커버리지 제외는 그대로 실패다.
+HUMAN_TEST_RULES = frozenset({"테스트 삭제", "skip 추가", "단언 약화"})
 
 
 @dataclass(frozen=True)
@@ -206,6 +210,8 @@ class IssueGateTools:
         rules: Path = OPENGREP_RULES,
     ) -> None:
         self._t = _Tools(root, runner)
+        # 검사 12 범위: 이슈 관문은 partial(아직 만들지 않은 것 넘김), 마감 관문은 full (T-21)
+        self.sync_scope = "partial"
         self._protect = protect
         self._inspect = inspect
         self._rules = rules
@@ -302,7 +308,8 @@ class IssueGateTools:
                 for k, f in _DOC_FILES.items() if (docs_dir / f).is_file()}  # fmt: skip
         ents = set(ENT_RE.findall(docs.get("6-erd.md", "")))
         try:
-            report = check_doc_sync(self._inspect(self._t.backend), docs, ents)
+            report = check_doc_sync(self._inspect(self._t.backend), docs, ents,
+                                    partial=self.sync_scope == "partial")  # fmt: skip
         except BackendInspectionError as exc:
             return _outcome(ctx, head, "fail", "백엔드 조회 실패", str(exc))
         findings = [ScanFinding(f.check_no, f.target, None, f.problem) for f in report.findings]
@@ -311,7 +318,16 @@ class IssueGateTools:
     def _c13_protection(self, ctx: _Context) -> CheckOutcome:
         found = protection_findings(ctx.protected, self._protect)
         findings = [ScanFinding(13, f.path, f.line, f"{f.rule}: {f.message}") for f in found]
-        return _scan(ctx, (13, "테스트 보호", "sf", "t15"), findings)
+        head = (13, "테스트 보호", "sf", "t15")
+        human_ok = ctx.request.human and all(f.rule in HUMAN_TEST_RULES for f in found)
+        if findings and human_ok:
+            # 에이전트가 쓴 테스트가 틀렸을 때 사람만 고칠 수 있다. 실패 대신 경고로 남긴다.
+            # 기준은 테스트 작성 커밋이라 에이전트가 바꾼 것도 섞인다. 검토자가 볼 목록으로 넘긴다.
+            listed = _findings_text(findings)
+            text = "사람이 고친 테스트 (BR-21 사람 예외)\n" + listed
+            passed = _outcome(ctx, head, "warn", f"사람이 고친 테스트 {len(findings)}건", text)
+            return replace(passed, warnings=tuple(listed.splitlines()))
+        return _scan(ctx, head, findings)
 
     def _c14_excel(self, ctx: _Context) -> CheckOutcome:
         head = (14, "엑셀 왕복", "pytest", self._t.module_version("pytest"))

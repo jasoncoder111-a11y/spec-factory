@@ -100,6 +100,7 @@ class FakeAgent:
 class FakeWorkspace:
     events: list[str] = field(default_factory=list)
     commits: int = 0
+    remote: bool = True
 
     def start_branch(self, name: str) -> None:
         self.events.append(f"branch {name}")
@@ -115,6 +116,9 @@ class FakeWorkspace:
     def find_commit(self, message: str) -> str | None:
         return "sha-found" if self.commits else None
 
+    def has_remote(self) -> bool:
+        return self.remote
+
     def push(self, branch: str) -> None:
         self.events.append(f"push {branch}")
 
@@ -126,6 +130,7 @@ class FakeGate:
     verdicts: list[bool]
     calls: int = 0
     requests: list[GateRequest] = field(default_factory=list)
+    changed_tests: tuple[str, ...] = ()
 
     def check(self, out_dir: Path, request: GateRequest) -> GateOutcome:
         self.requests.append(request)
@@ -138,6 +143,9 @@ class FakeGate:
             CheckOutcome(1, "테스트", "pytest", "9.0.0", "pass", "12 passed", str(out_dir / "1")),
             CheckOutcome(
                 2, "커버리지", "coverage", "7.13", "pass" if passed else "fail", "76%", str(out)
+            ),
+            CheckOutcome(
+                13, "테스트 보호", "sf", "t15", "warn", None, str(out), self.changed_tests
             ),
         )
         return GateOutcome(passed, checks)
@@ -247,7 +255,7 @@ def _world(tmp_path: Path, gate: list[bool], **changes: object) -> World:
     return World(conn, **values)  # type: ignore[arg-type]
 
 
-def _request(tmp_path: Path, number: int | None = None, **changes: object) -> RunRequest:
+def _request(tmp_path: Path, number: int | str | None = None, **changes: object) -> RunRequest:
     values: dict[str, object] = {
         "package": PKG,
         "run_key": "RUN-20270112-1",
@@ -507,6 +515,26 @@ def test_human_commit_is_gated_and_recorded_as_human(tmp_path: Path) -> None:
     ]
     assert world.rows("SELECT state, retry_count FROM issue WHERE id='i1'") == [("review", 0)]
     assert world.rows("SELECT commit_sha FROM gate_result") == [("sha0",)]
+    assert [r.human for r in world.gate.requests] == [True]  # 테스트 수정은 경고 (T-21)
+
+
+def test_changed_tests_are_listed_in_the_pr(tmp_path: Path) -> None:
+    """SC-03.E1a, BR-21: 사람 예외로 통과한 테스트 변경은 검토자가 PR 에서 본다."""
+    world = _world(tmp_path, gate=[True])
+    world.gate.changed_tests = ("tests/test_ops.py:3 단언 약화",)
+    world.conn.execute("UPDATE issue SET state='needs_human' WHERE id='i1'")
+    run_issue(world.ports(), _request(tmp_path, number=11, human=True), _clock)
+    ((_, _, body),) = world.pulls.opened
+    assert "바뀐 테스트 (검토 필요)" in body
+    assert "- tests/test_ops.py:3 단언 약화" in body
+
+
+def test_cli_run_shows_changed_tests(project: World, capsys: pytest.CaptureFixture[str]) -> None:
+    """SC-03.E1a: 원격이 없으면 PR 이 없으므로 화면에서도 목록을 보인다."""
+    project.gate.changed_tests = ("tests/test_ops.py:3 단언 약화",)
+    assert cli.main(["run", "11", "--human"]) == 0
+    out = capsys.readouterr().out
+    assert "바뀐 테스트 1건" in out and "tests/test_ops.py:3 단언 약화" in out
 
 
 def test_human_commit_failing_gate_goes_back_to_needs_human(tmp_path: Path) -> None:
@@ -569,7 +597,7 @@ def test_cli_run_prints_progress_and_pr(project: World, capsys: pytest.CaptureFi
     assert cli.main(["run"]) == 0
     out = capsys.readouterr().out
     assert out.splitlines()[0].startswith("sf run · edu-record · RUN-")
-    assert "모델 qwen3.6-35b-a3b (UD-IQ3_S)" in out.splitlines()[0]
+    assert "모델 qwen3.5-9b (Q4_K_M)" in out.splitlines()[0]
     assert "#11 [DB] 교육 과정 모델" in out
     assert "계획 ✓ 테스트 ✓ 구현 ✓ 관문 ✓  [통과] PR #31" in out
     assert "로그: .sf/runs/RUN-" in out
@@ -645,7 +673,7 @@ def test_run_config_reads_models_section(tmp_path: Path, monkeypatch: pytest.Mon
     assert (config.profile.quantization, config.profile.context_length) == ("Q4_K_M", 16384)
     (tmp_path / "sf.toml").write_text('[project]\nname = "x"\n', encoding="utf-8")
     default = run_config(Project(tmp_path, "x"))
-    assert (default.profile.name, default.profile.quantization) == ("qwen3.6-35b-a3b", "UD-IQ3_S")
+    assert (default.profile.name, default.profile.quantization) == ("qwen3.5-9b", "Q4_K_M")
     assert default.url == "http://127.0.0.1:8081"
 
 

@@ -72,6 +72,21 @@ class GitWorkspace:
         if result.returncode != 0:
             raise TrackerUnavailable(result.stderr.strip() or f"git push 실패: {branch}")
 
+    def has_remote(self) -> bool:
+        return self._run(["git", "remote", "get-url", "origin"], self._root, None).returncode == 0
+
+    def merged(self, branch: str) -> bool:
+        """branch 끝 커밋이 main 에 들어갔는가. 원격이 있으면 받아 와서 origin/main 과 견준다."""
+        target, ref = "main", branch
+        if self.has_remote():
+            self._run(["git", "fetch", "-q", "origin"], self._root, None)
+            target, ref = "origin/main", f"origin/{branch}"
+        found = self._run(["git", "rev-parse", "-q", "--verify", ref], self._root, None)
+        if found.returncode != 0:
+            return False
+        check = ["git", "merge-base", "--is-ancestor", ref, target]
+        return self._run(check, self._root, None).returncode == 0
+
 
 def backend_target(root: Path, runner: FolderRunner = run_in) -> tuple[str, str] | None:
     """backend 승인 대상: (HEAD 커밋, backend 트리 해시). git 저장소가 아니면 None (T-12).

@@ -1,31 +1,42 @@
-"""core 유스케이스: 엑셀 가져오기 미리보기·반영, 백업 (T-17, F-16, AC-15.7, AC-16.1~16.8).
+"""core 유스케이스: 엑셀 가져오기, 백업·되돌리기, 앱 정보 (T-17, T-21, F-15~F-17, AC-15.7).
 
 관련: BR-25(반영 전 백업), BR-26(양식 버전), BR-27(미리보기 후 한 번만 반영), ERD §5.3·§6.
 domain·models 만 import 한다. 파일·시계·설정·백업 함수는 인자로 받는다(의존성 역전).
 """
 
 import hashlib
+import shutil
+import sqlite3
+import tempfile
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 
+from django.core.management import call_command
 from django.db import connection, transaction
+from django.db.migrations.recorder import MigrationRecorder
 
 from apps.core.domain import (
     IMPORT_SOURCE_PREFIX,
+    MAX_ROW_VERSION,
     ROW_ERROR_KEY,
     BusinessRuleViolation,
     ExcelForm,
+    RestoreFailed,
     SheetData,
     SheetRow,
+    edited_on_both_sides,
+    next_row_version,
 )
-from apps.core.models import Backup, BaseRecord, ImportIssue, ImportLog
+from apps.core.models import AppInfo, Backup, BaseRecord, ImportIssue, ImportLog
 
 BACKUP_KEEP = 10
 RESOLUTION_FILE = "file"
-VERSION_REJECT = "파일의 row_version 이 DB 보다 크거나 없습니다."
+VERSION_REJECT = "파일의 row_version 이 없거나 너무 큽니다."
+BOTH_EDITED = "파일과 DB 양쪽에서 고친 행입니다."
+FILE_NEWER = "파일의 row_version 이 DB 보다 큽니다. 어느 쪽 값을 쓸지 고르세요."
 
 
 class RowKind(StrEnum):
@@ -33,6 +44,7 @@ class RowKind(StrEnum):
 
     ADD = "add"
     UPDATE = "update"
+    UNCHANGED = "unchanged"
     CONFLICT = "conflict"
     REJECTED = "rejected"
 
@@ -41,20 +53,50 @@ class _Rollback(Exception):
     """미리보기 검사 뒤 savepoint 를 되돌리는 신호 (T-17, AC-16.3)."""
 
 
-def _classify(form: ExcelForm, row: SheetRow) -> tuple[RowKind, BaseRecord | None]:
-    """row_version 으로 행을 추가·갱신·충돌·거부로 나눈다 (T-17, AC-16.3, AC-16.4)."""
+def _received_sources(sheet: SheetData) -> frozenset[str]:
+    """파일과 같은 PC 에서만 받은 updated_source 값들 (T-21, AC-16.4).
+
+    파일명에는 날짜까지만 있어 다른 PC 의 파일과 이름이 같을 수 있다. 그 이름으로 반영한 기록이
+    하나라도 다른 PC 것이면 뺀다. 행을 바꾸기 전에 한 번만 구해 모든 행에 쓴다.
+    """
+    if not sheet.source_pc:
+        return frozenset()
+    logs = ImportLog.objects.filter(
+        form_name=sheet.form_name, status=ImportLog.Status.APPLIED
+    ).values_list("file_name", "source_pc")
+    others = {name for name, pc in logs if pc != sheet.source_pc}
+    return frozenset(IMPORT_SOURCE_PREFIX + name for name, _ in logs if name not in others)
+
+
+def _classify(
+    form: ExcelForm, row: SheetRow, received: Collection[str]
+) -> tuple[RowKind, BaseRecord | None]:
+    """행을 추가·갱신·변화 없음·충돌·거부로 나눈다 (T-17, T-21, AC-16.3, AC-16.4).
+
+    값이 같고 파일의 버전이 낮지 않으면 변화 없음이다. 반영하면 row_version 만 올라 다른 PC 와
+    충돌한다. 파일의 버전이 더 크면 다른 PC 가 더 고친 행이므로 충돌로 묻는다.
+    버전만 같고 값이 다르면 updated_at 과 받은 PC 로 양쪽 수정인지 가린다.
+    """
     if ROW_ERROR_KEY in row.values:
+        return RowKind.REJECTED, None
+    if row.row_version is not None and row.row_version >= MAX_ROW_VERSION:
         return RowKind.REJECTED, None
     current = None
     if row.record_id is not None:
         current = form.model._default_manager.filter(id=row.record_id).first()
     if current is None:
         return RowKind.ADD, None
-    if row.row_version is None or row.row_version > current.row_version:
+    if row.row_version is None:
         return RowKind.REJECTED, current
-    if row.row_version == current.row_version:
-        return RowKind.UPDATE, current
-    return RowKind.CONFLICT, current
+    if row.row_version < current.row_version:
+        return RowKind.CONFLICT, current
+    if all(column.holds(current, row.values[column.field]) for column in form.columns):
+        return RowKind.UNCHANGED, current
+    if row.row_version > current.row_version:
+        return RowKind.CONFLICT, current
+    if edited_on_both_sides(row, current, received):
+        return RowKind.CONFLICT, current
+    return RowKind.UPDATE, current
 
 
 def _target(form: ExcelForm, row: SheetRow, current: BaseRecord | None) -> BaseRecord:
@@ -93,15 +135,18 @@ def _issue(log: ImportLog, row: SheetRow, kind: str, br_id: str, message: str) -
     )
 
 
-def _preview_row(form: ExcelForm, log: ImportLog, row: SheetRow) -> RowKind:
+def _preview_row(
+    form: ExcelForm, log: ImportLog, row: SheetRow, received: Collection[str]
+) -> RowKind:
     """한 행을 분류하고 거부·충돌이면 이슈를 남긴다 (T-17, AC-16.2~16.4)."""
-    kind, current = _classify(form, row)
+    kind, current = _classify(form, row, received)
     if kind is RowKind.REJECTED:
         reason = str(row.values.get(ROW_ERROR_KEY, VERSION_REJECT))
         _issue(log, row, ImportIssue.Kind.REJECTED, "", reason)
     elif kind is RowKind.CONFLICT:
-        _issue(log, row, ImportIssue.Kind.CONFLICT, "", "파일과 DB 양쪽에서 고친 행입니다.")
-    else:
+        newer = current is not None and (row.row_version or 0) > current.row_version
+        _issue(log, row, ImportIssue.Kind.CONFLICT, "", FILE_NEWER if newer else BOTH_EDITED)
+    elif kind is not RowKind.UNCHANGED:
         found = _check_rules(form, _target(form, row, current), row.values)
         if found is not None:
             _issue(log, row, ImportIssue.Kind.REJECTED, found.br_id, found.message)
@@ -111,7 +156,10 @@ def _preview_row(form: ExcelForm, log: ImportLog, row: SheetRow) -> RowKind:
 
 @transaction.atomic
 def preview_import(form: ExcelForm, sheet: SheetData, file_name: str) -> ImportLog:
-    """가져올 파일을 검증만 하고 미리보기 기록을 만든다 (T-17, API-C06, AC-16.2~16.5)."""
+    """가져올 파일을 검증만 하고 미리보기 기록을 만든다 (T-17, API-C06, AC-16.2~16.5).
+
+    변화 없음 행 수는 rows_total 에서 나머지 네 수를 뺀 값이다.
+    """
     log = ImportLog.objects.create(
         status=ImportLog.Status.PREVIEW,
         file_name=file_name,
@@ -119,7 +167,8 @@ def preview_import(form: ExcelForm, sheet: SheetData, file_name: str) -> ImportL
         form_version=sheet.form_version,
         source_pc=sheet.source_pc,
     )
-    kinds = [_preview_row(form, log, row) for row in sheet.rows]
+    received = _received_sources(sheet)
+    kinds = [_preview_row(form, log, row, received) for row in sheet.rows]
     log.rows_total = len(kinds)
     log.rows_added = kinds.count(RowKind.ADD)
     log.rows_updated = kinds.count(RowKind.UPDATE)
@@ -129,18 +178,26 @@ def preview_import(form: ExcelForm, sheet: SheetData, file_name: str) -> ImportL
     return log
 
 
-def _apply_row(form: ExcelForm, row: SheetRow, choice: str, source: str) -> None:
-    """한 행을 반영한다. 충돌은 file 선택일 때만, BR 위반은 건너뜀 (T-17, AC-16.4, AC-16.8)."""
-    kind, current = _classify(form, row)
-    if kind is RowKind.REJECTED or (kind is RowKind.CONFLICT and choice != RESOLUTION_FILE):
+def _apply_row(
+    form: ExcelForm, row: SheetRow, choice: str, source: str, received: Collection[str]
+) -> None:
+    """한 행을 반영한다. 충돌은 file 선택일 때만, BR 위반은 건너뜀 (T-17, AC-16.4, AC-16.8).
+
+    업무 앱의 쓰기 함수가 버전을 스스로 매겨도 되도록 row_version 은 쓴 뒤에 여기서 정한다.
+    """
+    kind, current = _classify(form, row, received)
+    if kind in (RowKind.REJECTED, RowKind.UNCHANGED):
+        return
+    if kind is RowKind.CONFLICT and choice != RESOLUTION_FILE:
         return
     instance = _target(form, row, current)
-    if current is not None:
-        instance.row_version = current.row_version + 1
+    version = next_row_version(row.row_version, current)
+    instance.row_version = version
     instance.updated_source = source
     try:
         with transaction.atomic():
             form.write(instance, dict(row.values))
+            form.model._default_manager.filter(id=instance.id).update(row_version=version)
     except BusinessRuleViolation:
         return
 
@@ -161,8 +218,9 @@ def apply_import(
     log.backup_name = backup(Backup.Reason.IMPORT).file_name
     source = IMPORT_SOURCE_PREFIX + log.file_name
     with transaction.atomic():
+        received = _received_sources(sheet)
         for row in sheet.rows:
-            _apply_row(form, row, resolutions.get(row.row_number, "mine"), source)
+            _apply_row(form, row, resolutions.get(row.row_number, "mine"), source, received)
         for issue in log.issues.filter(kind=ImportIssue.Kind.CONFLICT):
             issue.resolution = resolutions.get(issue.row_number, "mine")
             issue.save(update_fields=["resolution"])
@@ -203,3 +261,64 @@ def create_backup(reason: str, data_dir: Path, app_version: str, now: datetime) 
     )
     _prune_backups(folder)
     return item
+
+
+def _load_database(path: Path) -> None:
+    """백업 파일의 내용을 지금 DB 에 덮어쓴다 (T-21, ERD §5.3 온라인 백업)."""
+    connection.ensure_connection()
+    source = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        source.backup(connection.connection)
+    finally:
+        source.close()
+
+
+@transaction.atomic
+def _keep_history(history: list[Backup]) -> None:
+    """백업 목록은 되돌리지 않는다. 되돌리기 전 백업도 목록에 남아야 한다 (T-21, AC-15.7)."""
+    Backup.objects.all().delete()
+    for item in history:
+        # raw 저장이라 created_at 이 지금 시각으로 바뀌지 않는다.
+        item.save_base(raw=True, force_insert=True)
+
+
+def restore_backup(item: Backup, data_dir: Path, app_version: str, now: datetime) -> Backup:
+    """지금 상태를 백업한 뒤 item 으로 되돌린다 (T-21, API-C05, BR-25, AC-15.7).
+
+    돌려주는 값은 되돌리기 전에 만든 백업이다. 옛 버전 백업이면 마이그레이션까지 적용한다.
+    실패하면 지금 데이터를 그대로 두고 RestoreFailed 를 낸다.
+    """
+    folder = data_dir / "backups"
+    path = folder / item.file_name
+    if not path.is_file() or _sha256(path) != item.sha256:
+        raise RestoreFailed("백업 파일이 없거나 손상되었습니다.")
+    with tempfile.TemporaryDirectory(dir=data_dir) as temp:
+        # 아래 백업이 10개 제한으로 이 파일을 지울 수 있어 먼저 복사해 둔다.
+        target = Path(shutil.copy2(path, temp))
+        before = create_backup(Backup.Reason.RESTORE, data_dir, app_version, now)
+        history = list(Backup.objects.all())
+        try:
+            _load_database(target)
+            call_command("migrate", interactive=False, verbosity=0)
+            _keep_history(history)
+        except Exception as error:
+            _load_database(folder / before.file_name)
+            _keep_history(history)
+            raise RestoreFailed("되돌리지 못했습니다. 지금 데이터는 그대로입니다.") from error
+    return before
+
+
+def sync_app_info(build: Mapping[str, str | int], now: datetime) -> AppInfo:
+    """앱 정보 행을 지금 실행 중인 앱에 맞춘다 (T-21, API-C01, AC-17.4).
+
+    build 는 설정에서 온 app_version·commit_sha·bundle_sha256·form_version 이다.
+    schema_version 은 적용된 마이그레이션 수다. 설치 시각은 처음 값을 지킨다.
+    """
+    info = AppInfo.objects.first() or AppInfo(installed_at=now)
+    applied = len(MigrationRecorder(connection).applied_migrations())
+    values = {**build, "schema_version": applied}
+    if info._state.adding or any(getattr(info, key) != value for key, value in values.items()):
+        for key, value in values.items():
+            setattr(info, key, value)
+        info.save()
+    return info

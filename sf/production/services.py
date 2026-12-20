@@ -96,6 +96,7 @@ class SyncResult:
     created: int
     closed: int
     conflicts: list[str] = field(default_factory=list)
+    merged: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -240,9 +241,22 @@ def _sync_one(tracker: IssueTracker, state: str, number: int) -> str:
     return action
 
 
+def mark_merged(repo: IssueRepository, package: str, merged: Callable[[str], bool]) -> list[str]:
+    """검토 대기 이슈 중 브랜치가 main 에 병합된 것을 완료로 바꾼다 (도메인정의서 §4.1, BR-12)."""
+    package_id = repo.package_id(package)
+    if package_id is None:
+        return []
+    done = []
+    for record in repo.issues(package_id):
+        if record.state == "review" and record.branch and merged(record.branch):
+            repo.mark_done(record.id)
+            done.append(record.task_key)
+    return done
+
+
 def sync_issues(
     repo: IssueRepository,
-    tracker: IssueTracker,
+    tracker: IssueTracker | None,
     package: str,
     now: datetime,
     plan_text: str = "",
@@ -254,6 +268,8 @@ def sync_issues(
     """
     package_id = repo.package_id(package)
     if package_id is None:
+        return SyncResult(0, 0, [])
+    if tracker is None:  # 원격 없는 프로젝트: GitHub 단계 없음
         return SyncResult(0, 0, [])
     tasks = {task.key: task for task in parse_plan_tasks(plan_text)}
     created = closed = 0
@@ -309,7 +325,7 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-PLAN_MAX_TOKENS = 2048
+PLAN_MAX_TOKENS = 8192  # Qwen3.6 은 생각 과정이 먼저 나와 2048 이면 계획이 빈다 (T-21 시범)
 _FAILURE_TAIL = 40
 
 
@@ -335,7 +351,7 @@ class RunRequest:
     run_key: str
     device: str
     run_dir: Path
-    number: int | None
+    number: int | str | None  # GitHub 번호, 또는 원격 없는 프로젝트의 작업 번호(T-01)
     human: bool
     max_retry: int
     tasks: Mapping[str, PlanTask]
@@ -352,6 +368,7 @@ class AttemptReport:
     outcome: str
     stages: tuple[str, ...]
     failed_checks: tuple[CheckOutcome, ...] = ()
+    changed_tests: tuple[str, ...] = ()  # 사람 예외로 통과한 테스트 변경 (SC-03.E1a)
 
 
 @dataclass
@@ -367,6 +384,7 @@ class RunOutcome:
     blocked_fe: int = 0
     mock_url: str | None = None
     mock_error: str | None = None
+    branch: str | None = None  # PR 없이 검토 대기로 둔 브랜치 (원격 없는 프로젝트)
 
 
 @dataclass
@@ -428,6 +446,7 @@ class _Attempt:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.stages: list[str] = []
         self.failed: tuple[CheckOutcome, ...] = ()
+        self.changed_tests: tuple[str, ...] = ()
         profile = None if author == "human" else repo.profile_id(run.request.profile, run.now())
         prompt, response = (self.dir / f"{role}-prompt.md", self.dir / f"{role}-response.md")
         self.prompt_path, self.response_path = prompt, response
@@ -455,7 +474,7 @@ class _Attempt:
                            self.run.branch)  # fmt: skip
         self.run.outcome.attempts.append(
             AttemptReport(self.seq, self.role, self.author, close.outcome, tuple(self.stages),
-                          self.failed)
+                          self.failed, self.changed_tests)
         )  # fmt: skip
 
 
@@ -561,13 +580,24 @@ def _gate(run: _IssueRun, attempt: _Attempt) -> GateOutcome:
     base = run.test_commit or run.ports.workspace.find_commit(_test_message(run))
     task = run.task
     related = (run.issue.task_key, *(task.related if task else ()))
-    gate = run.ports.gate.check(attempt.dir / "gate", GateRequest(base, related))
+    gate = run.ports.gate.check(
+        attempt.dir / "gate", GateRequest(base, related, human=attempt.author == "human")
+    )
     attempt.failed = gate.failed
+    attempt.changed_tests = gate.changed_tests
     attempt.stage("gate", attempt.dir / "gate")
     repo = run.ports.repo
     with repo.transaction():
         repo.add_gate(run.run_id, attempt.id, run.ports.workspace.head(), gate, run.now())
     return gate
+
+
+def _changed_tests_text(changed: tuple[str, ...]) -> str:
+    """PR 에 싣는 바뀐 테스트 목록. 에이전트가 바꾼 것도 섞일 수 있어 검토자가 본다 (SC-03.E1a)."""
+    if not changed:
+        return ""
+    listed = "\n".join(f"- {line}" for line in changed)
+    return f"\n## 테스트 작성 뒤 바뀐 테스트 (검토 필요)\n\n{listed}\n"
 
 
 def _open_pr(run: _IssueRun, attempt: _Attempt) -> None:
@@ -578,8 +608,12 @@ def _open_pr(run: _IssueRun, attempt: _Attempt) -> None:
         f"Closes #{run.label}\n\n관련: {related or '없음'}\n\n"
         f"공장 실행 {run.request.run_key}, 시도 {attempt.seq}회째 ({author}).\n"
         "공장은 PR 을 열기만 하고 병합하지 않는다 (BR-12).\n"
+        f"{_changed_tests_text(attempt.changed_tests)}"
     )
     title = f"#{run.label} [{run.issue.area.upper()}] {run.issue.task_key} {run.issue.title}"
+    if not run.ports.workspace.has_remote():
+        _local_review(run, attempt)
+        return
     try:
         run.ports.workspace.push(run.branch)
         number = run.ports.pulls.open_pr(run.branch, title, body)
@@ -593,6 +627,15 @@ def _open_pr(run: _IssueRun, attempt: _Attempt) -> None:
         repo.set_issue(run.issue.id, "review", run.outcome.retries, run.branch)
         repo.set_pr(run.issue.id, number)
     run.outcome.pr_number = number
+    run.outcome.verdict = "pass"
+
+
+def _local_review(run: _IssueRun, attempt: _Attempt) -> None:
+    """원격이 없는 프로젝트: PR 없이 브랜치를 검토 대기로 둔다. 병합은 사람이 한다 (BR-12)."""
+    attempt.stage("pr")
+    with run.ports.repo.transaction():
+        run.ports.repo.set_issue(run.issue.id, "review", run.outcome.retries, run.branch)
+    run.outcome.branch = run.branch
     run.outcome.verdict = "pass"
 
 
@@ -668,7 +711,7 @@ def _select(repo: RunRepository, request: RunRequest, outcome: RunOutcome) -> Ru
     issues = repo.run_issues(package_id) if package_id else []
     approved = repo.backend_approved()
     if request.number is not None:
-        found = next((i for i in issues if i.github_number == request.number), None)
+        found = next((i for i in issues if request.number in (i.github_number, i.task_key)), None)
         if found is None:
             raise IssueNotRunnable(request.number, None)
         ensure_rerunnable(request.number, found.state)

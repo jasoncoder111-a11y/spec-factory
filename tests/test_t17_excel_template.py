@@ -25,7 +25,12 @@ TEMPLATE_ROOT = ROOT / "templates" / "project"
 FIXTURE_APP = ROOT / "tests" / "fixtures" / "t17_records" / "apps" / "records"
 PROJECT = "edu-record"
 DOC_NAMES = {"7-swagger.json": "7-swagger.json", "schema.sql": "schema.sql", "6-erd.md": "6-erd.md"}
-EXCEL_PATHS = {
+CORE_PATHS = {
+    ("/api/v1/core/info", "get"): "API-C01",
+    ("/api/v1/core/notices", "get"): "API-C02",
+    ("/api/v1/core/backups", "get"): "API-C03",
+    ("/api/v1/core/backups", "post"): "API-C04",
+    ("/api/v1/core/backups/{id}/restore", "post"): "API-C05",
     ("/api/v1/core/imports", "post"): "API-C06",
     ("/api/v1/core/imports/{id}/apply", "post"): "API-C07",
     ("/api/v1/core/imports/{id}/issues.xlsx", "get"): "API-C08",
@@ -122,14 +127,14 @@ def test_new_project_doc_sync_passes_with_excel_endpoints(fresh: Path) -> None:
 
 
 def test_openapi_has_excel_endpoints(fresh: Path) -> None:
-    """T-17, API-C06~C08: 생성된 OpenAPI 에 가져오기 경로가 있다."""
+    """T-17, T-21, API-C01~C08: 생성된 OpenAPI 에 가져오기 경로가 있다."""
     paths = DjangoBackend(fresh / "backend").openapi()["paths"]
-    for (path, method), _ in EXCEL_PATHS.items():
+    for (path, method), _ in CORE_PATHS.items():
         assert method in paths.get(path, {}), (path, method)
 
 
 def test_template_swagger_has_operation_ids(fresh: Path) -> None:
-    """T-17, API-C06~C08: 템플릿 7-swagger.json 의 operationId."""
+    """T-17, T-21, API-C01~C08: 템플릿 7-swagger.json 의 operationId."""
     swagger = json.loads((fresh / "docs" / "7-swagger.json").read_text(encoding="utf-8"))
-    for (path, method), operation_id in EXCEL_PATHS.items():
+    for (path, method), operation_id in CORE_PATHS.items():
         assert swagger["paths"][path][method]["operationId"] == operation_id

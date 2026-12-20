@@ -7,8 +7,8 @@ T-19: 백엔드 마감 관문 (F-07, PRD §7.2, AC-09.7, BR-28).
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -16,11 +16,13 @@ from sf.gate.backend import (
     GUIDE_PATH,
     BackendChecks,
     ReviewNote,
+    SkippedFile,
     backend_exit,
     parse_review_notes,
     render_integration_guide,
     render_review,
     review_prompt,
+    split_sources,
 )
 from sf.gate.domain import (
     CHECK_DOC_SYNC,
@@ -60,13 +62,23 @@ def _check_openapi(backend: BackendInspector, text: str) -> list[SyncFinding]:
     return compare_openapi(documented, backend.openapi())
 
 
+# 이슈 관문에서는 아직 만들지 않은 항목(문서에만 있음)을 넘긴다. 마감 관문은 모두 본다.
+NOT_YET_BUILT = frozenset({"구현에 없는 엔드포인트", "마이그레이션 결과에 없음"})
+
+
 def check_doc_sync(
-    backend: BackendInspector, docs: Mapping[str, str], spec_ent_ids: set[str]
+    backend: BackendInspector,
+    docs: Mapping[str, str],
+    spec_ent_ids: set[str],
+    partial: bool = False,
 ) -> DocSyncReport:
     """문서 셋(스웨거·schema.sql·ERD)과 구현, 명세 ENT 를 대조한다 (T-18, F-08, BR-22).
 
     docs 는 문서 이름(7-swagger.json·schema.sql·6-erd.md) → 내용. 없는 문서는 그 이름의 finding.
     ERD 는 core 를 포함한 모든 apps 모델의 db_table 을 대조한다 (ERD §7).
+    partial 이면(이슈 관문) 문서에만 있고 아직 구현하지 않은 엔드포인트·테이블은 넘긴다.
+    구현에 있는데 문서와 다르거나 문서에 없는 것은 그대로 실패다 (T-21에서 확인: 첫 이슈는
+    API 가 없어 차이 0 을 맞출 수 없음). 백엔드 마감 관문은 partial=False 로 차이 0 을 본다.
     """
     findings: list[SyncFinding] = []
     swagger = docs.get(SWAGGER_DOC)
@@ -85,13 +97,18 @@ def check_doc_sync(
     else:
         findings += compare_erd_tables(erd, [m.db_table for m in backend.models()])
     findings += check_ent_trace(backend.models(), spec_ent_ids)
+    if partial:
+        findings = [f for f in findings if f.problem not in NOT_YET_BUILT]
     return DocSyncReport(findings=tuple(findings))
 
 
 # ---------------------------------------------------------------- T-19 백엔드 마감 관문
 
-REVIEW_BUDGET = 60_000  # 검토 모델(문맥 32K)에 넣는 코드 글자 수 상한
+REVIEW_BUDGET = 60_000  # 관문 한 번에 검토하는 코드 글자 수 상한 (모든 묶음 합계)
+REVIEW_BATCH_SIZE = 15_000  # 질문 하나에 넣는 코드 글자 수. 실제 모델로 재서 조정한다
 REVIEW_MAX_TOKENS = 8192  # gpt-oss 는 생각 과정이 먼저 나와 넉넉히 준다 (T-11 과 같음)
+EMPTY_ANSWER = "검토 모델이 빈 답을 냈습니다 (출력 상한 안에 끝내지 못함)"
+OVER_BUDGET = f"전체 검토 상한 {REVIEW_BUDGET:,}자를 넘어 묻지 않음"
 
 
 @dataclass(frozen=True)
@@ -118,35 +135,67 @@ class BackendGateOutcome:
     notes: tuple[ReviewNote, ...]
     review_path: str | None
     review_error: str | None
+    review_skipped: tuple[SkippedFile, ...]  # 의견이 있어도 이것이 있으면 일부만 검토한 것
     guide_path: str | None
 
 
-def _review(ports: BackendGatePorts, out_dir: Path, commit: str
-            ) -> tuple[tuple[ReviewNote, ...], str | None, str | None]:  # fmt: skip
+@dataclass(frozen=True)
+class _Review:
+    notes: tuple[ReviewNote, ...] = ()
+    path: str | None = None
+    error: str | None = None
+    skipped: tuple[SkippedFile, ...] = ()
+
+
+def _ask_batches(
+    reviewer: Reviewer, batches: Sequence[Mapping[str, str]], out_dir: Path
+) -> tuple[list[ReviewNote], list[SkippedFile]]:
+    """묶음을 차례로 묻는다. 빈 답은 그 묶음만 빼고, 서버 연결 실패면 남은 묶음을 묻지 않는다."""
+    notes: list[ReviewNote] = []
+    failed: list[SkippedFile] = []
+    for index, batch in enumerate(batches):
+        prompt = review_prompt(batch)
+        (out_dir / f"review-prompt-{index + 1:02d}.md").write_text(prompt, encoding="utf-8")
+        try:
+            answer = reviewer.ask(prompt, REVIEW_MAX_TOKENS)
+        except ReviewerUnavailable as exc:
+            failed += [SkippedFile(path, str(exc)) for rest in batches[index:] for path in rest]
+            break
+        (out_dir / f"review-answer-{index + 1:02d}.md").write_text(answer, encoding="utf-8")
+        if answer.strip():
+            notes += parse_review_notes(answer)
+        else:
+            failed += [SkippedFile(path, EMPTY_ANSWER) for path in batch]
+    return notes, failed
+
+
+def _review(ports: BackendGatePorts, out_dir: Path, commit: str) -> _Review:
     """검토 모델 의견을 받아 기록한다. 판정과 무관하다 (AC-09.7)."""
     reviewer = ports.reviewer
     if reviewer is None:
-        return (), None, None
-    prompt, files = review_prompt(ports.project.sources(), REVIEW_BUDGET)
-    try:
-        answer = reviewer.ask(prompt, REVIEW_MAX_TOKENS)
-    except ReviewerUnavailable as exc:
-        return (), None, str(exc)
+        return _Review()
+    batches, over = split_sources(ports.project.sources(), REVIEW_BUDGET, REVIEW_BATCH_SIZE)
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "review-prompt.md").write_text(prompt, encoding="utf-8")
-    if not answer.strip():
-        return (), None, "검토 모델이 빈 답을 냈습니다 (출력 상한 안에 끝내지 못함)"
-    notes = parse_review_notes(answer)
-    (out_dir / "review-answer.md").write_text(answer, encoding="utf-8")
+    found, failed = _ask_batches(reviewer, batches, out_dir)
+    skipped = (*failed, *(SkippedFile(path, OVER_BUDGET) for path in over))
+    missed = {s.path for s in skipped}
+    files = [path for batch in batches for path in batch if path not in missed]
+    if not files:
+        reasons = dict.fromkeys(s.reason for s in failed or skipped)
+        return _Review(error=" / ".join(reasons) or "검토할 코드가 없습니다", skipped=skipped)
+    notes = tuple(dict.fromkeys(found))  # 묶음이 달라도 같은 의견은 한 번만
     data = {
         "commit": commit,
         "model": reviewer.name,
-        "notes": [{"area": n.area, "location": n.location, "text": n.text} for n in notes],
+        "partial": bool(skipped),
+        "skipped": [asdict(s) for s in skipped],
+        "notes": [asdict(n) for n in notes],
     }
     (out_dir / REVIEW_JSON).write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
     review = out_dir / "review.md"
-    review.write_text(render_review(notes, reviewer.name, commit, files), encoding="utf-8")
-    return notes, str(review), None
+    text = render_review(notes, reviewer.name, commit, files, skipped)
+    review.write_text(text, encoding="utf-8")
+    return _Review(notes, str(review), None, skipped)
 
 
 def run_backend_gate(
@@ -161,12 +210,12 @@ def run_backend_gate(
     verdict, exit_code = backend_exit(result)
     with ports.repo.transaction():
         ports.repo.add_backend_gate(run_id, commit, result, clock().isoformat())
-    notes, review_path, review_error = _review(ports, request.out_dir, commit)
+    review = _review(ports, request.out_dir, commit)
     guide = None
     if verdict == "pass":
         text = render_integration_guide(request.project_name, ports.project.openapi(), commit)
         guide = ports.project.write(GUIDE_PATH, text)
     with ports.repo.transaction():
         ports.repo.finish_run(run_id, clock().isoformat(), verdict)
-    return BackendGateOutcome(commit, result, verdict, exit_code, notes, review_path,
-                              review_error, guide)  # fmt: skip
+    return BackendGateOutcome(commit, result, verdict, exit_code, review.notes, review.path,
+                              review.error, review.skipped, guide)  # fmt: skip

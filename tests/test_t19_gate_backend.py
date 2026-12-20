@@ -26,6 +26,7 @@ from sf.gate.backend import (
     parse_review_notes,
     render_integration_guide,
     review_prompt,
+    split_sources,
 )
 from sf.gate.ports import ReviewerUnavailable
 from sf.gate.services import (
@@ -106,12 +107,30 @@ def test_parse_review_notes() -> None:
     assert parse_review_notes("없음") == ()
 
 
-def test_review_prompt_respects_budget() -> None:
+def test_split_sources_respects_budget() -> None:
+    """전체 상한을 넘는 파일은 묶음에서 빠지고, 빠진 이름이 남는다."""
     sources = {"b.py": "x" * 50, "a.py": "y" * 30, "c.py": "z" * 30}
-    prompt, files = review_prompt(sources, 70)
-    assert files == ("a.py", "c.py")
+    batches, over = split_sources(sources, 70, 70)
+    assert [list(b) for b in batches] == [["a.py", "c.py"]] and over == ("b.py",)
+    prompt = review_prompt(batches[0])
     assert "=== a.py" in prompt and "=== b.py" not in prompt
     assert "SOLID" in prompt and "OWASP" in prompt and "[보안]" in prompt
+
+
+def test_split_sources_big_file_is_its_own_batch() -> None:
+    """파일을 자르지 않는다. 묶음 크기보다 큰 파일은 혼자 한 묶음이다."""
+    sources = {"a.py": "a" * 4, "b.py": "b" * 25, "c.py": "c" * 4, "d.py": "d" * 6, "e.py": "e"}
+    batches, over = split_sources(sources, 100, 10)
+    assert [list(b) for b in batches] == [["a.py"], ["b.py"], ["c.py", "d.py"], ["e.py"]]
+    assert over == ()
+    assert split_sources({}, 100, 10) == ((), ())
+
+
+def test_split_sources_keeps_business_code_before_the_common_app() -> None:
+    """상한이 모자라면 공통 앱이 빠지고 업무 코드가 남는다 (T-21 시범에서 거꾸로였다)."""
+    core, loans = "backend/apps/core/services.py", "backend/apps/loans/services.py"
+    batches, over = split_sources({core: "c" * 30, loans: "l" * 30}, 50, 50)
+    assert [list(b) for b in batches] == [[loans]] and over == (core,)
 
 
 def test_integration_guide_lists_every_operation() -> None:
@@ -128,10 +147,17 @@ def test_integration_guide_lists_every_operation() -> None:
 # ---------------------------------------------------------------- 유스케이스 (실제 SQLite)
 
 
+ONE_SOURCE = {"backend/apps/records/services.py": "def register(): ...\n"}
+# 10,000자씩이라 묶음(15,000자) 하나에 파일 하나가 들어간다.
+THREE_SOURCES = dict.fromkeys(("a.py", "b.py", "c.py"), "x" * 10_000)
+
+
 class FakeProject:
-    def __init__(self, root: Path, result: BackendChecks) -> None:
+    def __init__(self, root: Path, result: BackendChecks,
+                 sources: dict[str, str] | None = None) -> None:  # fmt: skip
         self.root = root
         self.result = result
+        self._sources = ONE_SOURCE if sources is None else sources
         self.out_dirs: list[Path] = []
 
     def head(self) -> str:
@@ -142,7 +168,7 @@ class FakeProject:
         return self.result
 
     def sources(self) -> dict[str, str]:
-        return {"backend/apps/records/services.py": "def register(): ...\n"}
+        return self._sources
 
     def openapi(self) -> Mapping[str, Any]:
         return OPENAPI
@@ -154,8 +180,10 @@ class FakeProject:
 
 
 class FakeReviewer:
-    def __init__(self, answer: str | None = ANSWER) -> None:
-        self.answer = answer
+    """묻는 차례대로 answers 를 준다(마지막 답은 되풀이). None 은 서버 연결 실패."""
+
+    def __init__(self, *answers: str | None) -> None:
+        self.answers = answers or (ANSWER,)
         self.prompts: list[str] = []
 
     @property
@@ -164,9 +192,10 @@ class FakeReviewer:
 
     def ask(self, prompt: str, max_tokens: int) -> str:
         self.prompts.append(prompt)
-        if self.answer is None:
+        answer = self.answers[min(len(self.prompts), len(self.answers)) - 1]
+        if answer is None:
             raise ReviewerUnavailable("127.0.0.1:8082 연결 거부")
-        return self.answer
+        return answer
 
 
 @pytest.fixture
@@ -177,8 +206,10 @@ def conn(tmp_path: Path) -> Iterator[sqlite3.Connection]:
 
 
 def _gate(conn: sqlite3.Connection, root: Path, result: BackendChecks,
-          reviewer: FakeReviewer | None = None) -> Any:  # fmt: skip
-    ports = BackendGatePorts(SqliteGateRepository(conn), FakeProject(root, result), reviewer)
+          reviewer: FakeReviewer | None = None,
+          sources: dict[str, str] | None = None) -> Any:  # fmt: skip
+    project = FakeProject(root, result, sources)
+    ports = BackendGatePorts(SqliteGateRepository(conn), project, reviewer)
     request = BackendGateRequest("edu-record", "RUN-20270120-1", "mac", root / "out")
     return run_backend_gate(ports, request, lambda: NOW)
 
@@ -221,7 +252,8 @@ def test_review_notes_are_recorded_not_judged(conn: sqlite3.Connection, tmp_path
                                 "text": "목록 API 에 권한 확인이 없음"}  # fmt: skip
     assert "backend/apps/records/services.py" in reviewer.prompts[0]
     assert "[검토 의견·SOLID]" in (tmp_path / "out" / "review.md").read_text(encoding="utf-8")
-    assert (tmp_path / "out" / "review-answer.md").read_text(encoding="utf-8") == ANSWER
+    assert (tmp_path / "out" / "review-answer-01.md").read_text(encoding="utf-8") == ANSWER
+    assert data["partial"] is False and data["skipped"] == []
 
 
 def test_reviewer_down_does_not_change_verdict(conn: sqlite3.Connection, tmp_path: Path) -> None:
@@ -235,6 +267,98 @@ def test_empty_review_answer_is_an_error(conn: sqlite3.Connection, tmp_path: Pat
     outcome = _gate(conn, tmp_path, BackendChecks(_checks()), FakeReviewer("  \n"))
     assert outcome.notes == () and outcome.review_path is None
     assert outcome.review_error is not None and "빈 답" in outcome.review_error
+
+
+def _out(root: Path, name: str) -> str:
+    return (root / "out" / name).read_text(encoding="utf-8")
+
+
+def test_review_batches_are_merged_without_duplicates(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """묶음마다 차례로 묻고 의견을 합친다. 같은 의견은 한 번, 질문과 답은 묶음별로 남는다."""
+    same = "- [보안] 권한 확인이 없음\n"
+    reviewer = FakeReviewer(same + "- [SOLID] a.py:1 — 가", "없음", same + "- [SOLID] c.py:3 — 나")
+    outcome = _gate(conn, tmp_path, BackendChecks(_checks()), reviewer, THREE_SOURCES)
+    assert [n.text for n in outcome.notes] == ["권한 확인이 없음", "가", "나"]
+    assert outcome.review_skipped == () and outcome.review_error is None
+    assert len(reviewer.prompts) == 3
+    for no, name in enumerate(THREE_SOURCES, start=1):
+        assert _out(tmp_path, f"review-prompt-{no:02d}.md") == reviewer.prompts[no - 1]
+        assert f"=== {name}\n" in reviewer.prompts[no - 1]
+    assert _out(tmp_path, "review-answer-02.md") == "없음"
+    assert "검토하지 않은 파일" not in _out(tmp_path, "review.md")
+
+
+def test_empty_batch_keeps_other_notes(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    """한 묶음이 빈 답이어도 나머지 의견은 살고, 못 본 파일이 기록에 남는다."""
+    reviewer = FakeReviewer("- [SOLID] a.py:1 — 가", " \n", "- [보안] c.py:3 — 나")
+    outcome = _gate(conn, tmp_path, BackendChecks(_checks()), reviewer, THREE_SOURCES)
+    assert outcome.verdict == "pass" and outcome.review_error is None
+    assert [n.text for n in outcome.notes] == ["가", "나"]
+    assert [s.path for s in outcome.review_skipped] == ["b.py"]
+    data = json.loads(_out(tmp_path, "review.json"))
+    assert data["partial"] is True and data["commit"] == COMMIT and len(data["notes"]) == 2
+    assert [s["path"] for s in data["skipped"]] == ["b.py"] and "빈 답" in data["skipped"][0][
+        "reason"
+    ]
+    read, skipped = _out(tmp_path, "review.md").split("## 검토하지 않은 파일")
+    assert "일부만 검토" in read and "`a.py`" in read and "`b.py`" not in read
+    assert "`b.py`" in skipped and "빈 답" in skipped
+
+
+def test_partial_review_without_notes_is_not_clean(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    reviewer = FakeReviewer("없음", "", "없음")
+    _gate(conn, tmp_path, BackendChecks(_checks()), reviewer, THREE_SOURCES)
+    review = _out(tmp_path, "review.md")
+    assert "\n- 없음\n" not in review and "읽은 파일에서는 없음" in review
+
+
+def test_server_down_stops_remaining_batches(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    """서버가 끊기면 남은 묶음을 묻지 않고, 앞 묶음의 의견은 남긴다."""
+    reviewer = FakeReviewer("- [SOLID] a.py:1 — 가", None)
+    outcome = _gate(conn, tmp_path, BackendChecks(_checks()), reviewer, THREE_SOURCES)
+    assert len(reviewer.prompts) == 2
+    assert [n.text for n in outcome.notes] == ["가"] and outcome.review_error is None
+    assert [s.path for s in outcome.review_skipped] == ["b.py", "c.py"]
+    assert "연결 거부" in outcome.review_skipped[1].reason
+    assert (tmp_path / "out" / "review-prompt-02.md").is_file()
+    assert not (tmp_path / "out" / "review-answer-02.md").exists()
+
+
+def test_all_batches_empty_is_an_error(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    reviewer = FakeReviewer("")
+    outcome = _gate(conn, tmp_path, BackendChecks(_checks()), reviewer, THREE_SOURCES)
+    assert outcome.verdict == "pass" and len(reviewer.prompts) == 3
+    assert outcome.notes == () and outcome.review_path is None
+    assert outcome.review_error.count("빈 답") == 1
+    assert _out(tmp_path, "review-answer-03.md") == ""
+    assert not (tmp_path / "out" / "review.json").exists()
+
+
+def test_over_budget_file_is_listed(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    """전체 상한 때문에 빠진 파일도 조용히 사라지지 않는다."""
+    sources = {"big.py": "x" * 60_001, "small.py": "y"}
+    reviewer = FakeReviewer("없음")
+    outcome = _gate(conn, tmp_path, BackendChecks(_checks()), reviewer, sources)
+    assert len(reviewer.prompts) == 1 and [s.path for s in outcome.review_skipped] == ["big.py"]
+    skipped = _out(tmp_path, "review.md").split("## 검토하지 않은 파일")[1]
+    assert "`big.py`" in skipped and "60,000자" in skipped
+
+
+@pytest.mark.parametrize(
+    ("sources", "reason"), [({"big.py": "x" * 60_001}, "60,000자"), ({}, "검토할 코드")]
+)
+def test_nothing_to_review_is_an_error(
+    conn: sqlite3.Connection, tmp_path: Path, sources: dict[str, str], reason: str
+) -> None:
+    """물을 코드가 없으면 의견 0건이 아니라 검토하지 못한 것으로 남긴다."""
+    reviewer = FakeReviewer()
+    outcome = _gate(conn, tmp_path, BackendChecks(_checks()), reviewer, sources)
+    assert reviewer.prompts == [] and outcome.review_path is None
+    assert reason in outcome.review_error
 
 
 def test_license_unknown_only_exit_two(conn: sqlite3.Connection, tmp_path: Path) -> None:
@@ -252,9 +376,11 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     root.mkdir(parents=True)
     (root / "sf.toml").write_text('[project]\nname = "edu-record"\n', encoding="utf-8")
     monkeypatch.chdir(root)
-    state: dict[str, Any] = {"result": BackendChecks(_checks()), "reviewer": FakeReviewer()}
+    state: dict[str, Any] = {"result": BackendChecks(_checks()), "reviewer": FakeReviewer(),
+                             "sources": None}  # fmt: skip
     monkeypatch.setattr(cli, "make_backend_project",
-                        lambda project: FakeProject(project.root, state["result"]))  # fmt: skip
+                        lambda project: FakeProject(project.root, state["result"],
+                                                    state["sources"]))  # fmt: skip
     monkeypatch.setattr(cli, "make_gate_reviewer", lambda config: state["reviewer"])
     return state
 
@@ -272,6 +398,22 @@ def test_cli_gate_backend_pass(world: dict[str, Any], capsys: pytest.CaptureFixt
     assert lines[-2:] == ["검사 7개 중 실패 0개", "다음: sf approve backend"]
 
 
+def test_cli_gate_backend_partial_review(
+    world: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """일부만 검토하면 화면과 JSON 에 못 본 파일과 까닭이 보이고 종료 코드는 그대로다."""
+    world["sources"] = THREE_SOURCES
+    world["reviewer"] = FakeReviewer("없음", None)
+    assert cli.main(["gate", "backend"]) == 0
+    out = capsys.readouterr().out
+    assert "[주의] 검토 의견 0건 — 일부만 검토함, 검토하지 않은 파일 2개 (판정 아님" in out
+    assert "검토하지 않음(127.0.0.1:8082 연결 거부): b.py, c.py" in out
+    world["reviewer"] = FakeReviewer("없음", None)
+    assert cli.main(["gate", "backend", "--json"]) == 0
+    review = json.loads(capsys.readouterr().out)["data"]["review"]
+    assert [s["path"] for s in review["skipped"]] == ["b.py", "c.py"]
+
+
 def test_cli_gate_backend_fail_json(
     world: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -282,7 +424,8 @@ def test_cli_gate_backend_fail_json(
     assert data["data"]["guide_path"] is None
     assert [c["check_no"] for c in data["data"]["checks"]] == list(BACKEND_CHECKS)
     assert data["data"]["checks"][1]["verdict"] == "fail"
-    assert data["data"]["review"] == {"notes": [], "path": None, "error": None}
+    assert data["data"]["review"] == {
+        "notes": [], "path": None, "error": None, "skipped": []}  # fmt: skip
     assert data["next"] == "실패 출력을 보고 이슈로 고친 뒤 sf gate backend"
 
 

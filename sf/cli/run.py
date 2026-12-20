@@ -40,11 +40,11 @@ from sf.production.services import AttemptReport, RunOutcome, RunPorts, RunReque
 from sf.spec.domain import excerpt
 
 DEFAULT_AUTHOR_URL = "http://127.0.0.1:8081"
-# docs/env.md §3: 주 모델 파일과 크기. 13GB 파일을 실행마다 해시하지 않고 이름·크기로 식별한다.
+# docs/env.md §3: 주 모델 파일과 크기. 큰 파일을 실행마다 해시하지 않고 이름·크기로 식별한다.
 DEFAULT_PROFILE: dict[str, Any] = {
-    "model_hash": "file:Qwen3.6-35B-A3B-UD-IQ3_S.gguf:13676723168",
-    "quantization": "UD-IQ3_S",
-    "context_length": 16384,
+    "model_hash": "file:Qwen3.5-9B-Q4_K_M.gguf:5680522464",
+    "quantization": "Q4_K_M",
+    "context_length": 131072,
     "sampling": {},
     "license": "Apache-2.0",
     "model_card": "docs/env.md",
@@ -82,7 +82,7 @@ class RunAdapters:
 class RunOptions:
     """sf run 인자와 조립 함수."""
 
-    number: int | None
+    number: int | str | None
     human: bool
     max_retry: int
     make_adapters: Callable[[Project, RunConfig], RunAdapters]
@@ -168,12 +168,15 @@ def _attempt_rows(outcome: RunOutcome, max_retry: int) -> list[dict[str, Any]]:
                      "output": c.output_path}
                     for c in attempt.failed_checks
                 ],
+                "changed_tests": list(attempt.changed_tests),
             }
         )  # fmt: skip
     return rows
 
 
 def _next_step(outcome: RunOutcome, label: str) -> str:
+    if outcome.verdict == "pass" and outcome.pr_number is None:
+        return f"브랜치 {outcome.branch} 를 검토해 main 에 병합한 뒤 sf sync"
     if outcome.verdict == "pass":
         return f"PR #{outcome.pr_number} 을 검토·병합한 뒤 sf sync"
     if outcome.verdict == "needs_human":
@@ -204,6 +207,10 @@ def _report(report: Report, issue: RunIssue, outcome: RunOutcome, options: RunOp
         human=options.human,
         mock_url=outcome.mock_url,
     )  # fmt: skip
+    changed = outcome.attempts[-1].changed_tests if outcome.attempts else ()
+    if changed:
+        message = f"테스트 작성 뒤 바뀐 테스트 {len(changed)}건 — 검토 때 확인 (BR-21)"
+        report.items.append(Item("warn", message, changed))
     if outcome.mock_url:
         report.items.append(
             Item("pass", f"스웨거 목 서버 {outcome.mock_url} (docs/7-swagger.json)")
@@ -308,7 +315,9 @@ def render_run(report: Report, verbose: bool = False) -> str:
         lines.extend(_attempt_lines(issue_line, row))
         if n == len(rows) - 1 and row["outcome"] == "pass" and data.get("pr_number"):
             lines[len(lines) - 1 - len(row["failed"])] += f" PR #{data['pr_number']}"
-    lines.extend(f"{LABELS[i.verdict]} {i.message}" for i in report.items)
+    for item in report.items:
+        lines.append(f"{LABELS[item.verdict]} {item.message}")
+        lines.extend(f"      {detail}" for detail in item.detail)
     if "log" in data and rows:
         lines.append(f"로그: {data['log']} (중단: Ctrl+C, 다음 실행에서 이어서 함)")
     lines.extend(["", f"다음: {report.next or '없음'}"])

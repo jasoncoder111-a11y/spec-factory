@@ -328,7 +328,7 @@ class SqliteIssueRepository:
 
     def issues(self, package_id: str) -> list[IssueRecord]:
         rows = self._conn.execute(
-            "SELECT id, task_key, github_number, title, area, state FROM issue "
+            "SELECT id, task_key, github_number, title, area, state, branch FROM issue "
             "WHERE package_id = ? ORDER BY rowid",
             (package_id,),
         )
@@ -351,6 +351,9 @@ class SqliteIssueRepository:
 
     def set_github_number(self, issue_id: str, number: int) -> None:
         self._conn.execute("UPDATE issue SET github_number = ? WHERE id = ?", (number, issue_id))
+
+    def mark_done(self, issue_id: str) -> None:
+        self._conn.execute("UPDATE issue SET state = 'done' WHERE id = ?", (issue_id,))
 
     def reopen_issue(self, issue_id: str, state: str) -> None:
         """다시 할 작업: GitHub 번호를 비우고 상태를 state 로 되돌린다 (AC-18.3)."""

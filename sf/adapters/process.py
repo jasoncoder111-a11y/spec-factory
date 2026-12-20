@@ -20,7 +20,17 @@ def run_command(args: list[str]) -> subprocess.CompletedProcess[str]:
 def run_in(
     args: list[str], cwd: Path, timeout: float | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """cwd 에서 셸 없이 실행한다. 시간 제한을 넘으면 subprocess.TimeoutExpired."""
+    """cwd 에서 셸 없이 실행한다. 시간 제한을 넘으면 subprocess.TimeoutExpired.
+
+    표준 입력은 비운다(DEVNULL). 백그라운드에서 돌 때 물려받은 stdin 이 닫혀 있으면
+    OpenCode(Bun) 하위 프로세스가 fd 0 오류로 죽는다 (T-21 시범 실행에서 확인).
+    """
     return subprocess.run(  # nosec B603
-        args, cwd=cwd, capture_output=True, text=True, check=False, timeout=timeout
+        args,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=timeout,
+        stdin=subprocess.DEVNULL,
     )

@@ -226,7 +226,7 @@ def test_cli_bench_prompts_folder_json(
     data = json.loads(capsys.readouterr().out)
     assert data["command"] == "bench"
     assert data["data"]["rows"][0]["prompt"] == "short"
-    assert data["data"]["rows"][0]["model"] == "llamacpp/qwen3.6-35b-a3b"
+    assert data["data"]["rows"][0]["model"] == "llamacpp/qwen3.5-9b"
     assert world["log"][0].startswith("구현하라: safe_div")
 
 

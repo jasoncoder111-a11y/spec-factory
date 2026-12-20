@@ -36,6 +36,7 @@ class BackendGateTools:
     ) -> None:
         self._root = root.resolve()
         self._gate = IssueGateTools(self._root, (), runner, inspect, rules)
+        self._gate.sync_scope = "full"  # 마감 관문은 스웨거·schema.sql 과 차이 0 (PRD §7.2)
         self._inspect = inspect
 
     def head(self) -> str:

@@ -6,6 +6,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import sqlite3
 import sys
 from collections.abc import Sequence
@@ -43,7 +44,7 @@ from sf.cli.project import CommandEnv, Project, run_project_command
 from sf.cli.review import ReviewModelConfig, ReviewOptions, render_review, run_review
 from sf.cli.run import RunAdapters, RunConfig, RunOptions, render_run, run_run, spec_excerpt
 from sf.cli.status import render_status, run_issue_detail, run_status
-from sf.cli.sync import run_sync
+from sf.cli.sync import SyncLinks, run_sync
 from sf.gate.ports import BackendProject, Reviewer
 from sf.production.ports import BenchSuite, CodingAgent
 from sf.spec.domain import DOCUMENT_KINDS
@@ -56,6 +57,15 @@ RUNS_DIR = Path(".sf") / "runs"
 TEMPLATE_ROOT = Path(__file__).resolve().parents[2] / "templates" / "project"
 # 자체 평가 세트 (T-20). 에이전트 작업 폴더에서 보이지 않는 공장 저장소의 bench/.
 BENCH_ROOT = Path(__file__).resolve().parents[2] / "bench"
+
+
+def issue_ref(text: str) -> int | str:
+    """sf run 인자: GitHub 이슈 번호(숫자) 또는 작업 번호(T-01, 원격 없는 프로젝트)."""
+    if text.isdigit():
+        return int(text)
+    if re.fullmatch(r"T-\d+", text):
+        return text
+    raise argparse.ArgumentTypeError(f"이슈 번호(숫자)나 작업 번호(T-01)가 아닙니다: {text}")
 
 
 class UsageError(Exception):
@@ -154,7 +164,10 @@ def _parser() -> _Parser:
     review.add_argument("doc", choices=list(DOCUMENT_KINDS.values()))
     review.add_argument("--model", help="평가 모델 이름 (기본: 리뷰 모델)")
     run = commands.add_parser("run", parents=[in_project], help="이슈 실행 루프")
-    run.add_argument("number", nargs="?", type=int, help="이슈 번호 (없으면 준비된 다음 이슈)")
+    run.add_argument(
+        "number", nargs="?", type=issue_ref,
+        help="이슈 번호 또는 작업 번호 T-xx (없으면 준비된 다음 이슈)",
+    )  # fmt: skip
     run.add_argument("--human", action="store_true", help="사람이 고친 커밋을 관문에 올린다")
     run.add_argument("--max-retry", type=int, default=3, help="재시도 상한 (기본 3, BR-10)")
     bench = commands.add_parser("bench", parents=[common], help="자체 평가 세트")
@@ -308,14 +321,14 @@ def _impact(args: argparse.Namespace) -> int:
 
 
 def _sync(args: argparse.Namespace) -> int:
-    tracker = make_issue_tracker()
     now = _now()
-    return run_project_command(
-        "sync",
-        args.project,
-        _env(args),
-        lambda report, project, conn: run_sync(report, project, conn, tracker, now),
-    )
+
+    def body(report: Report, project: Project, conn: sqlite3.Connection) -> None:
+        git = GitWorkspace(project.root)
+        tracker = make_issue_tracker() if git.has_remote() else None
+        run_sync(report, project, conn, SyncLinks(tracker, git.merged), now)
+
+    return run_project_command("sync", args.project, _env(args), body)
 
 
 def _status(args: argparse.Namespace) -> int:

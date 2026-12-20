@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -198,3 +200,21 @@ def test_excerpt_returns_only_related_blocks() -> None:
     assert '"operationId": "API-01"' in text
     assert "NOPE-9" not in text
     assert "BR-01" not in text.split("### 7-swagger.json")[0].split("FR-01", 1)[0]
+
+
+def test_template_denies_question_tool() -> None:
+    """sf run 은 답할 사람이 없다. 질문 도구를 막지 않으면 제한 시간까지 멈춘다 (T-21)."""
+    template = Path(__file__).parents[1] / "templates" / "project" / "opencode.json"
+    config = json.loads(template.read_text(encoding="utf-8"))
+    assert config["permission"]["question"] == "deny"
+
+
+def test_template_tells_opencode_the_context_limit() -> None:
+    """한도를 모르면 OpenCode 가 대화를 줄이지 않아 문맥을 넘긴다 (T-21). sf.toml 과 같은 값이다."""
+    folder = Path(__file__).parents[1] / "templates" / "project"
+    models = tomllib.loads((folder / "sf.toml").read_text(encoding="utf-8"))["models"]
+    provider, name = models["opencode_model"].split("/", 1)
+    config = json.loads((folder / "opencode.json").read_text(encoding="utf-8"))
+    limit = config["provider"][provider]["models"][name]["limit"]
+    assert limit["context"] == models["author_profile"]["context_length"]
+    assert 0 < limit["output"] < limit["context"]
