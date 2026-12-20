@@ -4,8 +4,8 @@
 """
 
 import uuid
-from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -43,8 +43,29 @@ class FormVersionMismatch(Exception):
         self.actual = actual
 
 
+class UnreadableFile(Exception):
+    """xlsx 로 읽을 수 없거나 너무 큰 파일 (T-17, API-C06). 메시지는 사용자에게 그대로 보인다."""
+
+
+class ConflictChanged(Exception):
+    """충돌 화면을 본 뒤 DB 값이 바뀌어 파일 값으로 덮지 않았다 (T-17, AC-16.4)."""
+
+    def __init__(self, row_numbers: tuple[int, ...]) -> None:
+        """T-17, AC-16.4: 다시 골라야 하는 엑셀 행 번호를 담는다."""
+        super().__init__("충돌 화면을 연 뒤 내 PC 값이 바뀌었습니다. 값을 확인하고 다시 고르세요.")
+        self.row_numbers = row_numbers
+
+
+class BackupFailed(Exception):
+    """백업 파일을 만들지 못했다. 업무 데이터는 바꾸지 않았다 (T-17, BR-25)."""
+
+
 class RestoreFailed(Exception):
     """백업으로 되돌리지 못했고 지금 데이터는 그대로다 (T-21, API-C05, AC-15.7)."""
+
+
+class RestoreIncomplete(RestoreFailed):
+    """되돌리다 실패했고 지금 데이터로도 돌아오지 못했다. 데이터가 그대로라고 알리지 않는다."""
 
 
 @dataclass(frozen=True)
@@ -105,6 +126,21 @@ class SheetData:
     form_version: int
     source_pc: str
     rows: tuple[SheetRow, ...]
+
+
+@dataclass(frozen=True)
+class ConflictChoices:
+    """충돌 행의 선택 (T-17, AC-16.4). 키는 엑셀 행 번호이고 고르지 않은 행은 mine 이다.
+
+    seen 은 화면에 보인 DB 의 row_version 이다. 있으면 그 뒤 바뀐 행을 파일 값으로 덮지 않는다.
+    """
+
+    picks: Mapping[int, str] = field(default_factory=dict)
+    seen: Mapping[int, int] = field(default_factory=dict)
+
+    def pick(self, row_number: int) -> str:
+        """행의 선택. 기본은 내 PC 값 유지 (T-17, AC-16.4)."""
+        return self.picks.get(row_number, "mine")
 
 
 def edited_on_both_sides(row: SheetRow, current: BaseRecord, received: Collection[str]) -> bool:

@@ -354,6 +354,43 @@ def test_packaged_settings_open_localhost_only_and_use_user_data_folder(
     assert second["SECRET_KEY"] == key
 
 
+_PACKAGED_PROBE = """
+import logging
+import django
+django.setup()
+from django.test import Client
+from django.urls import path
+from config import urls
+
+def boom(request):
+    raise RuntimeError("probe-cause")
+
+urls.urlpatterns.append(path("boom", boom))
+client = Client(raise_request_exception=False, headers={"host": "127.0.0.1"})
+for url in ("/static/vendor/htmx/htmx.min.js", "/static/vendor/pretendard/pretendard.css"):
+    found = client.get(url)
+    assert found.status_code == 200 and b"".join(found.streaming_content), url
+assert client.get("/static/vendor/htmx/none.js").status_code == 404
+assert client.get("/static/../../backend/manage.py").status_code in (400, 404)
+assert client.get("/static/%2e%2e/%2e%2e/backend/manage.py").status_code in (400, 404)
+assert client.get("/boom").status_code == 500
+logging.shutdown()
+"""
+
+
+def test_packaged_app_serves_static_files_and_logs_errors(backend: Path, tmp_path: Path) -> None:
+    """배포 설정에서도 화면 자원을 내려주고, 500 의 원인을 데이터 폴더 logs/ 에 남긴다."""
+    env = {**os.environ, "LOCALAPPDATA": str(tmp_path), "PYTHONDONTWRITEBYTECODE": "1",
+           "DJANGO_SETTINGS_MODULE": "config.settings.packaged"}  # fmt: skip
+    done = subprocess.run(
+        [sys.executable, "-c", _PACKAGED_PROBE], cwd=backend, env=env, capture_output=True,
+        text=True, timeout=120, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stdout + done.stderr
+    log = (tmp_path / PROJECT / "logs" / "app.log").read_text(encoding="utf-8")
+    assert "RuntimeError: probe-cause" in log
+
+
 def test_spectacular_generates_schema_file(backend: Path, tmp_path: Path) -> None:
     """T-16 완료 조건 3: drf-spectacular 스키마 생성."""
     out = tmp_path / "schema.yml"

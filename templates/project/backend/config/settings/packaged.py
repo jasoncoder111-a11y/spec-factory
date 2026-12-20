@@ -14,3 +14,25 @@ ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
 
 DATABASES = database(DATA_DIR)
 SECRET_KEY = secret_key(DATA_DIR)
+
+# 500 의 원인을 데이터 폴더에만 남긴다. 외부로 보내지 않는다 (BR-24).
+_LOG_DIR = DATA_DIR / "logs"
+_LOG_DIR.mkdir(parents=True, exist_ok=True)
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"line": {"format": "{asctime} {levelname} {name} {message}", "style": "{"}},
+    "handlers": {
+        "file": {
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": _LOG_DIR / "app.log",
+            "maxBytes": 1024 * 1024,
+            "backupCount": 3,
+            "encoding": "utf-8",
+            "delay": True,
+            "level": "ERROR",
+            "formatter": "line",
+        }
+    },
+    "root": {"handlers": ["file"], "level": "ERROR"},
+}

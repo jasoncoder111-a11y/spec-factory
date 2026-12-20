@@ -68,10 +68,13 @@ BENCH_ROOT = Path(__file__).resolve().parents[2] / "bench"
 
 
 def issue_ref(text: str) -> int | str:
-    """sf run 인자: GitHub 이슈 번호(숫자) 또는 작업 번호(T-01, 원격 없는 프로젝트)."""
+    """sf run 인자: GitHub 이슈 번호(숫자) 또는 작업 번호(T-01, 원격 없는 프로젝트).
+
+    backend 확인 실패로 만든 수정 이슈(B<시각>-<항목>)도 작업 번호로 받는다 (AC-09.6).
+    """
     if text.isdigit():
         return int(text)
-    if re.fullmatch(r"T-\d+", text):
+    if re.fullmatch(r"T-\d+|B\d+-\d+", text):
         return text
     raise argparse.ArgumentTypeError(f"이슈 번호(숫자)나 작업 번호(T-01)가 아닙니다: {text}")
 

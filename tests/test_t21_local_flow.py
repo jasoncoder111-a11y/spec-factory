@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import argparse
 import sqlite3
 from pathlib import Path
 
@@ -147,8 +148,6 @@ def test_run_in_gives_children_empty_stdin(tmp_path: Path) -> None:
 
 def test_issue_ref_accepts_number_or_task_key() -> None:
     """원격 없는 프로젝트의 이슈는 GitHub 번호가 없어 작업 번호로 고른다 (sf run T-01)."""
-    import argparse
-
     assert (cli.issue_ref("12"), cli.issue_ref("T-01")) == (12, "T-01")
     with pytest.raises(argparse.ArgumentTypeError):
         cli.issue_ref("abc")
@@ -228,3 +227,11 @@ def test_plan_budget_leaves_room_after_reasoning() -> None:
     from sf.production.services import PLAN_MAX_TOKENS
 
     assert PLAN_MAX_TOKENS >= 8192
+
+
+def test_fix_issue_from_failed_approval_can_be_selected() -> None:
+    """AC-09.6: backend 확인 실패로 만든 수정 이슈의 번호도 sf run·status 가 받는다."""
+    assert cli.issue_ref("B20261220011028-03") == "B20261220011028-03"
+    for text in ("B-03", "B20261220011028", "X-01"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            cli.issue_ref(text)

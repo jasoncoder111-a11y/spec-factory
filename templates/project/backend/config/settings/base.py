@@ -18,6 +18,8 @@ NOTICES_FILE = REPO_DIR / "packaging" / "notices.json"
 
 # 엑셀 업로드 크기 상한 (T-17, 7-cli-spec §7: 기본 20MB, 설정 가능).
 EXCEL_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
+# 충돌 선택은 행마다 입력 하나다. 엑셀 행 상한(50,000)만큼 한 번에 보낼 수 있어야 한다 (AC-16.4).
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 51_000
 
 
 def database(data_dir: Path) -> dict[str, dict[str, Any]]:

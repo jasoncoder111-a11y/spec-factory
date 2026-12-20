@@ -9,9 +9,10 @@ import tempfile
 import uuid
 import zipfile
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
+from unittest import mock
 from urllib.parse import quote
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -21,7 +22,16 @@ from django.test.utils import CaptureQueriesContext
 from openpyxl import Workbook, load_workbook
 from rest_framework.test import APIClient
 
-from apps.core.domain import BusinessRuleViolation, Column, FormVersionMismatch, export_filename
+from apps.core.domain import (
+    BackupFailed,
+    BusinessRuleViolation,
+    Column,
+    ConflictChanged,
+    ConflictChoices,
+    FormVersionMismatch,
+    UnreadableFile,
+    export_filename,
+)
 from apps.core.excel.views import export_view
 from apps.core.excel.workbook import read_import, write_export, write_issues
 from apps.core.models import Backup, ImportIssue, ImportLog
@@ -99,7 +109,7 @@ class ExcelCase(TestCase):
         return preview_import(RECORD_FORM, sheet, name), sheet
 
     def apply(self, log: ImportLog, sheet: Any, resolutions: dict[int, str]) -> ImportLog:
-        return apply_import(log, RECORD_FORM, sheet, resolutions, self.backup)
+        return apply_import(log, RECORD_FORM, sheet, ConflictChoices(resolutions), self.backup)
 
 
 class RoundTripCases(ExcelCase):
@@ -568,6 +578,170 @@ class BackupCases(ExcelCase):
         with self.assertRaises(BusinessRuleViolation) as caught:
             self.apply(applied, sheet, {})
         assert caught.exception.br_id == "BR-27"
+
+
+class SafeImportCases(ExcelCase):
+    """배포 전 보안 점검에서 재현한 결함 (2026-12-20)."""
+
+    def rewrite(self, data: bytes, name: str, change: Any) -> bytes:
+        out = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(out, "w", 8) as dst:
+            for item in src.namelist():
+                body = src.read(item)
+                dst.writestr(item, change(body) if item == name else body)
+        return out.getvalue()
+
+    def test_wrong_cell_type_rejects_only_that_row(self) -> None:
+        """AC-16.2: 날짜 칸의 숫자·시각은 그 행만 거부하고 열 이름을 알린다."""
+
+        def plain(wb: Workbook) -> None:
+            # 날짜 서식이 남으면 openpyxl 이 숫자를 날짜로 바꿔 읽는다
+            ws = wb.worksheets[0]
+            column = [c.value for c in ws[1]].index("시작일") + 1
+            ws.cell(2, column).number_format = "General"
+
+        for value in (20260105, 2026.5, time(9, 30), True):
+            with self.subTest(value=value):
+                data = self.edit(self.export(), plain)
+                log, _ = self.preview(self.set_cell(data, 2, "시작일", value))
+                assert (log.rows_total, log.rows_rejected) == (3, 1)
+                assert "시작일" in ImportIssue.objects.get(import_log=log).message
+
+    def test_damaged_workbook_is_unreadable_not_a_crash(self) -> None:
+        """API-C06: 안쪽이 깨진 xlsx 도 400 으로 거부한다."""
+        good = self.export()
+        sheet = "xl/worksheets/sheet1.xml"
+        corrupt = bytearray(good)
+        start = good.find(sheet.encode())
+        for at in range(start + 30, start + 60):
+            corrupt[at] ^= 0xFF
+        broken = {
+            "잘린 시트": self.rewrite(good, sheet, lambda b: b[: len(b) // 2]),
+            "깨진 목차": self.rewrite(good, "xl/workbook.xml", lambda b: b"<a"),
+            "깨진 압축": bytes(corrupt),
+            "zip 아님": b"hello",
+        }
+        for label, data in broken.items():
+            with self.subTest(label=label):
+                with self.assertRaises(UnreadableFile):
+                    read_import(data, RECORD_FORM)
+                file = SimpleUploadedFile(FILE_NAME, data, content_type=XLSX)
+                payload = {"file": file, "form": "records"}
+                response = APIClient().post("/api/v1/core/imports", payload, format="multipart")
+                assert response.status_code == 400
+        assert ImportLog.objects.count() == 0
+
+    def test_far_cells_and_huge_contents_are_refused(self) -> None:
+        """작은 파일이 빈 칸이나 압축 푼 크기로 메모리를 다 쓰지 못한다."""
+
+        def far_row(wb: Workbook) -> None:
+            wb.worksheets[0].cell(1_048_576, 1, "x")
+
+        with self.assertRaises(UnreadableFile) as caught:
+            read_import(self.edit(self.export(), far_row), RECORD_FORM)
+        assert "행" in str(caught.exception)
+        padded = self.rewrite(
+            self.export(), "xl/worksheets/sheet1.xml", lambda b: b + b" " * (70 * 1024 * 1024)
+        )
+        assert len(padded) < 1024 * 1024
+        with self.assertRaises(UnreadableFile):
+            read_import(padded, RECORD_FORM)
+
+    def test_far_column_does_not_hide_the_rows(self) -> None:
+        """양식 밖의 먼 열과 _meta 의 먼 행은 읽지 않는다."""
+
+        def far(wb: Workbook) -> None:
+            wb.worksheets[0].cell(2, 16_384, "x")
+            wb["_meta"].cell(1_048_576, 1, "x")
+
+        log, _ = self.preview(self.edit(self.export(), far))
+        assert (log.rows_total, log.rows_rejected) == (3, 0)
+
+    def conflict(self) -> tuple[ImportLog, Any]:
+        data = self.set_cell(self.export(), 2, "이름", "파일수정")
+        Record.objects.filter(id=IDS[0]).update(employee_name="DB수정", row_version=2)
+        return self.preview(data)
+
+    def test_value_changed_after_the_conflict_screen_is_kept(self) -> None:
+        """AC-16.4: 화면에서 본 버전과 다르면 반영하지 않고 백업도 만들지 않는다."""
+        log, sheet = self.conflict()
+        Record.objects.filter(id=IDS[0]).update(employee_name="나중 수정", row_version=3)
+        with self.assertRaises(ConflictChanged) as caught:
+            apply_import(log, RECORD_FORM, sheet, ConflictChoices({2: "file"}, {2: 2}), self.backup)
+        assert caught.exception.row_numbers == (2,)
+        assert Record.objects.get(id=IDS[0]).employee_name == "나중 수정"
+        assert Backup.objects.count() == 0
+        log.refresh_from_db()
+        assert log.status == "preview"
+        apply_import(log, RECORD_FORM, sheet, ConflictChoices({2: "file"}, {2: 3}), self.backup)
+        assert Record.objects.get(id=IDS[0]).employee_name == "파일수정"
+
+    def test_value_changed_during_the_backup_is_kept(self) -> None:
+        """백업하는 사이에 바뀌어도 덮지 않고 모두 되돌린다."""
+        log, sheet = self.conflict()
+
+        def late(reason: str) -> Backup:
+            Record.objects.filter(id=IDS[0]).update(employee_name="나중 수정", row_version=3)
+            return self.backup(reason)
+
+        with self.assertRaises(ConflictChanged):
+            apply_import(log, RECORD_FORM, sheet, ConflictChoices({2: "file"}, {2: 2}), late)
+        assert Record.objects.get(id=IDS[0]).employee_name == "나중 수정"
+        log.refresh_from_db()
+        assert log.status == "preview"
+
+    def test_keeping_mine_does_not_need_the_same_version(self) -> None:
+        log, sheet = self.conflict()
+        Record.objects.filter(id=IDS[0]).update(employee_name="나중 수정", row_version=3)
+        apply_import(log, RECORD_FORM, sheet, ConflictChoices({2: "mine"}, {2: 2}), self.backup)
+        assert Record.objects.get(id=IDS[0]).employee_name == "나중 수정"
+
+    def test_stale_log_cannot_apply_twice(self) -> None:
+        """BR-27: 두 요청이 함께 preview 를 읽었어도 한 번만 반영한다."""
+        log, sheet = self.conflict()
+        stale = ImportLog.objects.get(pk=log.pk)
+        self.apply(log, sheet, {2: "file"})
+        backups = Backup.objects.count()
+        with self.assertRaises(BusinessRuleViolation) as caught:
+            self.apply(stale, sheet, {2: "file"})
+        assert caught.exception.br_id == "BR-27"
+        assert Record.objects.get(id=IDS[0]).row_version == 3
+        assert Backup.objects.count() == backups
+
+    def test_second_request_during_the_backup_applies_once(self) -> None:
+        log, sheet = self.conflict()
+        other = ImportLog.objects.get(pk=log.pk)
+
+        def overlapped(reason: str) -> Backup:
+            self.apply(other, sheet, {2: "file"})
+            return self.backup(reason)
+
+        with self.assertRaises(BusinessRuleViolation):
+            apply_import(log, RECORD_FORM, sheet, ConflictChoices({2: "file"}), overlapped)
+        assert Record.objects.get(id=IDS[0]).row_version == 3
+
+    def test_failed_backup_stops_the_import(self) -> None:
+        """BR-25: 백업을 쓰지 못하면 반영하지 않고 쓰다 만 파일을 남기지 않는다."""
+        log, sheet = self.conflict()
+
+        def full(path: Path, data: bytes) -> int:
+            with path.open("wb") as out:
+                out.write(data[:10])
+            raise OSError(28, "No space left on device")
+
+        with mock.patch.object(Path, "write_bytes", full), self.assertRaises(BackupFailed):
+            self.apply(log, sheet, {2: "file"})
+        assert Record.objects.get(id=IDS[0]).employee_name == "DB수정"
+        assert list((self.data_dir / "backups").iterdir()) == []
+        log.refresh_from_db()
+        assert log.status == "preview"
+
+    def test_many_conflict_choices_fit_in_one_form(self) -> None:
+        """행 상한만큼의 선택을 한 번에 보낼 수 있다."""
+        from django.http import QueryDict
+
+        body = "&".join(f"choice-{n}=mine" for n in range(50_000))
+        assert len(QueryDict(body)) == 50_000
 
 
 class FilenameCases(ExcelCase):

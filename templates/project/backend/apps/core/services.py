@@ -4,6 +4,7 @@
 domain·models 만 import 한다. 파일·시계·설정·백업 함수는 인자로 받는다(의존성 역전).
 """
 
+import contextlib
 import hashlib
 import shutil
 import sqlite3
@@ -15,16 +16,20 @@ from enum import StrEnum
 from pathlib import Path
 
 from django.core.management import call_command
-from django.db import connection, transaction
+from django.db import DatabaseError, connection, transaction
 from django.db.migrations.recorder import MigrationRecorder
 
 from apps.core.domain import (
     IMPORT_SOURCE_PREFIX,
     MAX_ROW_VERSION,
     ROW_ERROR_KEY,
+    BackupFailed,
     BusinessRuleViolation,
+    ConflictChanged,
+    ConflictChoices,
     ExcelForm,
     RestoreFailed,
+    RestoreIncomplete,
     SheetData,
     SheetRow,
     edited_on_both_sides,
@@ -35,6 +40,7 @@ from apps.core.models import AppInfo, Backup, BaseRecord, ImportIssue, ImportLog
 BACKUP_KEEP = 10
 RESOLUTION_FILE = "file"
 VERSION_REJECT = "파일의 row_version 이 없거나 너무 큽니다."
+ALREADY_APPLIED = "미리보기 상태의 가져오기만 반영할 수 있습니다."
 BOTH_EDITED = "파일과 DB 양쪽에서 고친 행입니다."
 FILE_NEWER = "파일의 row_version 이 DB 보다 큽니다. 어느 쪽 값을 쓸지 고르세요."
 
@@ -202,27 +208,59 @@ def _apply_row(
         return
 
 
+def _ensure_preview(log: ImportLog) -> None:
+    """지금 DB 에서 아직 미리보기인지 본다 (T-17, BR-27)."""
+    if not ImportLog.objects.filter(pk=log.pk, status=ImportLog.Status.PREVIEW).exists():
+        raise BusinessRuleViolation("BR-27", ALREADY_APPLIED)
+
+
+def _claim(log: ImportLog) -> None:
+    """트랜잭션의 첫 문장으로 반영을 선점한다. 겹친 요청은 하나만 통과한다 (T-17, BR-27)."""
+    waiting = ImportLog.objects.filter(pk=log.pk, status=ImportLog.Status.PREVIEW)
+    if not waiting.update(status=ImportLog.Status.APPLIED):
+        raise BusinessRuleViolation("BR-27", ALREADY_APPLIED)
+
+
+def _ensure_seen(form: ExcelForm, sheet: SheetData, choices: ConflictChoices) -> None:
+    """파일 값을 고른 행이 화면에서 본 버전 그대로인지 확인한다 (T-17, AC-16.4)."""
+    changed = []
+    for row in sheet.rows:
+        number = row.row_number
+        if choices.pick(number) != RESOLUTION_FILE or number not in choices.seen:
+            continue
+        if row.record_id is None:  # 충돌 행에는 늘 id 가 있다
+            continue
+        found = form.model._default_manager.filter(id=row.record_id)
+        if found.values_list("row_version", flat=True).first() != choices.seen[number]:
+            changed.append(number)
+    if changed:
+        raise ConflictChanged(tuple(changed))
+
+
 def apply_import(
     log: ImportLog,
     form: ExcelForm,
     sheet: SheetData,
-    resolutions: Mapping[int, str],
+    choices: ConflictChoices,
     backup: Callable[[str], Backup],
 ) -> ImportLog:
     """미리보기한 파일을 백업 뒤 한 트랜잭션으로 반영한다 (T-17, API-C07, BR-25, BR-27).
 
     관련: AC-16.4(충돌 선택, 기본 mine), AC-16.6(반영 전 백업), AC-16.8(updated_source).
+    백업하는 사이에도 값이 바뀔 수 있어 상태와 본 버전을 백업 전과 트랜잭션 안에서 확인한다.
     """
-    if log.status != ImportLog.Status.PREVIEW:
-        raise BusinessRuleViolation("BR-27", "미리보기 상태의 가져오기만 반영할 수 있습니다.")
+    _ensure_preview(log)
+    _ensure_seen(form, sheet, choices)
     log.backup_name = backup(Backup.Reason.IMPORT).file_name
     source = IMPORT_SOURCE_PREFIX + log.file_name
     with transaction.atomic():
+        _claim(log)
+        _ensure_seen(form, sheet, choices)
         received = _received_sources(sheet)
         for row in sheet.rows:
-            _apply_row(form, row, resolutions.get(row.row_number, "mine"), source, received)
+            _apply_row(form, row, choices.pick(row.row_number), source, received)
         for issue in log.issues.filter(kind=ImportIssue.Kind.CONFLICT):
-            issue.resolution = resolutions.get(issue.row_number, "mine")
+            issue.resolution = choices.pick(issue.row_number)
             issue.save(update_fields=["resolution"])
         log.status = ImportLog.Status.APPLIED
         log.save()
@@ -235,32 +273,52 @@ def _sha256(path: Path) -> str:
 
 
 def _prune_backups(folder: Path) -> None:
-    """최근 BACKUP_KEEP 개만 남기고 오래된 백업 파일·행을 지운다 (T-17, AC-15.7)."""
+    """최근 BACKUP_KEEP 개만 남기고 오래된 백업 파일·행을 지운다 (T-17, AC-15.7).
+
+    윈도에서 열려 있는 파일은 지울 수 없다. 행도 남겨 다음 백업 때 다시 지운다.
+    """
     old = Backup.objects.order_by("-created_at", "-file_name")[BACKUP_KEEP:]
     for item in list(old):
-        (folder / item.file_name).unlink(missing_ok=True)
+        try:
+            (folder / item.file_name).unlink(missing_ok=True)
+        except OSError:
+            continue
         item.delete()
 
 
 def create_backup(reason: str, data_dir: Path, app_version: str, now: datetime) -> Backup:
-    """현재 SQLite DB 를 온라인 백업하고 기록한다 (T-17, BR-25, AC-15.7, AC-16.6, ERD §5.3)."""
+    """현재 SQLite DB 를 온라인 백업하고 기록한다 (T-17, BR-25, AC-15.7, AC-16.6, ERD §5.3).
+
+    디스크 부족·권한 문제로 쓰지 못하면 쓰다 만 파일을 지우고 BackupFailed 를 낸다.
+    """
     folder = data_dir / "backups"
-    folder.mkdir(parents=True, exist_ok=True)
-    name = f"db_{app_version}_{now:%Y%m%d%H%M%S%f}.sqlite3"
-    path = folder / name
+    path = folder / f"db_{app_version}_{now:%Y%m%d%H%M%S%f}.sqlite3"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        item = _write_backup(path, reason, app_version)
+    except (OSError, DatabaseError) as error:
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+        raise BackupFailed(
+            "백업 파일을 만들지 못했습니다. 디스크 여유 공간과 데이터 폴더를 확인하세요."
+        ) from error
+    _prune_backups(folder)
+    return item
+
+
+def _write_backup(path: Path, reason: str, app_version: str) -> Backup:
+    """DB 를 path 에 쓰고 목록에 적는다 (T-17, ERD §5.3)."""
     connection.ensure_connection()
     # sqlite3 의 backup() 은 같은 연결에 열린 쓰기 트랜잭션이 있으면 끝나지 않으므로
     # 연결이 보는 DB 전체를 serialize() 로 떠서 쓴다(온라인 백업, ERD §5.3).
     path.write_bytes(connection.connection.serialize())
-    item = Backup.objects.create(
-        file_name=name,
+    return Backup.objects.create(
+        file_name=path.name,
         reason=reason,
         app_version=app_version,
         size_bytes=path.stat().st_size,
         sha256=_sha256(path),
     )
-    _prune_backups(folder)
-    return item
 
 
 def _load_database(path: Path) -> None:
@@ -292,20 +350,38 @@ def restore_backup(item: Backup, data_dir: Path, app_version: str, now: datetime
     path = folder / item.file_name
     if not path.is_file() or _sha256(path) != item.sha256:
         raise RestoreFailed("백업 파일이 없거나 손상되었습니다.")
-    with tempfile.TemporaryDirectory(dir=data_dir) as temp:
-        # 아래 백업이 10개 제한으로 이 파일을 지울 수 있어 먼저 복사해 둔다.
-        target = Path(shutil.copy2(path, temp))
-        before = create_backup(Backup.Reason.RESTORE, data_dir, app_version, now)
-        history = list(Backup.objects.all())
-        try:
-            _load_database(target)
-            call_command("migrate", interactive=False, verbosity=0)
-            _keep_history(history)
-        except Exception as error:
-            _load_database(folder / before.file_name)
-            _keep_history(history)
-            raise RestoreFailed("되돌리지 못했습니다. 지금 데이터는 그대로입니다.") from error
+    try:
+        with tempfile.TemporaryDirectory(dir=data_dir, ignore_cleanup_errors=True) as temp:
+            # 아래 백업이 10개 제한으로 이 파일을 지울 수 있어 먼저 복사해 둔다.
+            target = Path(shutil.copy2(path, temp))
+            before = create_backup(Backup.Reason.RESTORE, data_dir, app_version, now)
+            _replace_database(target, folder / before.file_name)
+    except BackupFailed as error:
+        raise RestoreFailed(
+            f"지금 상태를 먼저 백업하지 못해 되돌리지 않았습니다. {error}"
+        ) from error
+    except OSError as error:
+        raise RestoreFailed("백업 파일을 복사하지 못해 되돌리지 않았습니다.") from error
     return before
+
+
+def _replace_database(target: Path, before: Path) -> None:
+    """DB 를 target 으로 바꾼다. 실패하면 before 로 돌아온다 (T-21, AC-15.7)."""
+    history = list(Backup.objects.all())
+    try:
+        _load_database(target)
+        call_command("migrate", interactive=False, verbosity=0)
+        _keep_history(history)
+    except Exception as error:
+        try:
+            _load_database(before)
+            _keep_history(history)
+        except Exception as second:
+            raise RestoreIncomplete(
+                "되돌리다 실패했고 원래 데이터로도 돌아오지 못했습니다. 앱을 끄고 "
+                f"backups 폴더의 {before.name} 파일을 보관한 뒤 담당자에게 알리세요."
+            ) from second
+        raise RestoreFailed("되돌리지 못했습니다. 지금 데이터는 그대로입니다.") from error
 
 
 def sync_app_info(build: Mapping[str, str | int], now: datetime) -> AppInfo:
