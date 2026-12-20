@@ -19,13 +19,14 @@ import pytest
 from sf import cli
 from sf.adapters.agent import OpenCodeAgent
 from sf.adapters.git import GitWorkspace
+from sf.adapters.model_server import OpenAICompatibleServer
 from sf.adapters.process import ProcessLimitExceeded, run_in
 from sf.adapters.store import SqliteIssueRepository, open_store
 from sf.adapters.tools import IssueGateTools
 from sf.cli.run import SpecExcerpt
 from sf.gate.drafts import draft_findings
 from sf.production.domain import parse_plan_tasks
-from sf.production.services import plan_issues, run_issue
+from sf.production.services import PLAN_MAX_TOKENS, plan_issues, run_issue
 from sf.spec.domain import screen_excerpt
 from tests.test_t13_issues import PKG, seed
 from tests.test_t14_run import World, _clock, _close_connections, _request, _world, project
@@ -387,3 +388,15 @@ def test_changed_plan_updates_waiting_issues_only(tmp_path: Path) -> None:
     ).fetchall()
     conn.close()
     assert [tuple(row) for row in links] == [("T-02", "T-03"), ("T-03", "T-01")]
+
+
+def test_reply_timeout_covers_the_largest_answer() -> None:
+    """허용한 토큰을 느린 속도(초당 5토큰)로 다 써도 시간 제한에 걸리지 않는다."""
+    waited: list[float] = []
+
+    def transport(url: str, body: bytes, timeout: float) -> tuple[int, bytes]:
+        waited.append(timeout)
+        return 200, b'{"choices": [{"message": {"content": "ok"}}]}'
+
+    OpenAICompatibleServer("llama.cpp", "m", transport=transport).chat([], PLAN_MAX_TOKENS)
+    assert waited[0] >= PLAN_MAX_TOKENS / 5
