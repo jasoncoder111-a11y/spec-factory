@@ -8,9 +8,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
 from sf.production.domain import PlanTask
-from sf.production.ports import AttemptTrace, DetailIssue, IssueDetailRepository
+from sf.production.ports import AttemptTime, AttemptTrace, DetailIssue, IssueDetailRepository
 
 
 class IssueNotFound(Exception):
@@ -61,12 +62,53 @@ def issue_detail(
     )
 
 
+@dataclass(frozen=True)
+class IssueTime:
+    """이슈 하나에 든 시간(초). 사람 시간을 적지 않은 시도가 있으면 unrecorded 로 센다 (T-22)."""
+
+    issue: DetailIssue
+    agent_attempts: int
+    agent_seconds: float
+    human_attempts: int
+    human_seconds: float
+    unrecorded: int
+
+
+def _seconds(attempt: AttemptTime) -> float:
+    """끝나지 않은(끊긴) 시도는 끝 시각을 몰라 0 으로 본다."""
+    if attempt.ended_at is None:
+        return 0.0
+    start, end = (datetime.fromisoformat(t) for t in (attempt.started_at, attempt.ended_at))
+    return (end - start).total_seconds()
+
+
+def issue_times(repo: IssueDetailRepository, package: str) -> tuple[IssueTime, ...]:
+    """시도가 있는 이슈마다 에이전트와 사람의 시간을 모은다 (T-22, 8-plan §8.1)."""
+    package_id = repo.package_id(package)
+    if package_id is None:
+        return ()
+    attempts = repo.attempt_times(package_id)
+    rows = []
+    for issue in repo.detail_issues(package_id):
+        own = [a for a in attempts if a.issue_id == issue.id]
+        agent = [a for a in own if a.author == "agent"]
+        human = [a for a in own if a.author == "human"]
+        timed = [a for a in human if a.record_version is not None]
+        if own:
+            rows.append(
+                IssueTime(issue, len(agent), sum(map(_seconds, agent)), len(human),
+                          sum(map(_seconds, timed)), len(human) - len(timed))
+            )  # fmt: skip
+    return tuple(rows)
+
+
 def detail_next_step(issue: DetailIssue) -> str:
     """상태별 다음 할 일 (WF-F06 마지막 줄)."""
     run = f"sf run {issue.github_number}" if issue.github_number else "sf run"
     steps = {
         "needs_human": (
-            f"명세를 고치면 sf approve <문서> 후 {run} · 코드를 직접 고치면 커밋 후 {run} --human"
+            f"명세를 고치면 sf approve <문서> 후 {run} · "
+            f"코드를 직접 고치면 커밋 후 {run} --human --minutes <분>"
         ),
         "review": "PR 을 검토·병합한 뒤 sf sync",
         "waiting": "선행 이슈가 끝나면 sf run",

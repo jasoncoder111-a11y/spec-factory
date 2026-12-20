@@ -6,6 +6,7 @@ T-12·T-19: backend 수동 확인 목록과 항목별 답 (AC-09.6·09.7, BR-16)
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -123,6 +124,26 @@ class CheckAnswer:
         if result == "skipped" and not comment.strip():
             raise ReasonRequired(f"건너뜀에는 의견이 있어야 합니다 (BR-16): {item_text}")
         return cls(item_no, item_text, result, comment.strip() or None)
+
+
+# 승인 뒤에 바뀌어도 되는 backend 파일: 화면(fe) 이슈가 고치는 것뿐이다 (T-22, BR-14).
+# 이슈 관문이 전체 테스트와 스웨거 비교를 통과시켜야 병합된다. 여기 없는 새 파일은 무효 쪽이다.
+_SCREEN_EDITABLE = re.compile(
+    r"backend/(?:apps/[^/]+/(?:(?:views|urls|selectors)\.py|tests/.+)|config/urls\.py)"
+)
+_SWAGGER = "docs/7-swagger.json"
+
+
+def backend_changes(paths: Iterable[str]) -> tuple[str, ...]:
+    """바뀐 파일 중 backend 승인을 무효로 하는 것 (BR-14, AC-09.3). backend/ 밖은 스웨거만 본다."""
+    return tuple(
+        sorted(
+            path
+            for path in set(paths)
+            if path == _SWAGGER
+            or (path.split("/", 1)[0] == "backend" and not _SCREEN_EDITABLE.fullmatch(path))
+        )
+    )
 
 
 def backend_checklist(review_notes: Iterable[str]) -> tuple[str, ...]:

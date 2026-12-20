@@ -19,6 +19,7 @@ from sf.gate.backend import BackendChecks
 from sf.production.domain import AttemptClose, PlanTask
 from sf.production.ports import (
     AttemptRow,
+    AttemptTime,
     AttemptTrace,
     DetailIssue,
     FailedCheck,
@@ -360,6 +361,22 @@ class SqliteIssueRepository:
         self._conn.execute(
             "UPDATE issue SET github_number = NULL, state = ? WHERE id = ?", (state, issue_id)
         )
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        self._conn.execute("COMMIT")
+
+    def replan_issue(self, issue_id: str, task: PlanTask) -> None:
+        self._conn.execute(
+            "UPDATE issue SET title = ?, area = ? WHERE id = ?", (task.title, task.area, issue_id)
+        )
+        self._conn.execute("DELETE FROM issue_dependency WHERE issue_id = ?", (issue_id,))
 
     def set_synced_at(self, issue_id: str, synced_at: datetime) -> None:
         self._conn.execute(
@@ -715,6 +732,14 @@ class SqliteIssueDetailRepository:
             AttemptTrace(seq, role, author, outcome, prompt, self._failed(str(attempt_id)))
             for attempt_id, seq, role, author, outcome, prompt in rows
         ]
+
+    def attempt_times(self, package_id: str) -> list[AttemptTime]:
+        rows = self._conn.execute(
+            "SELECT a.issue_id, a.author, a.prompt_version, a.started_at, a.ended_at "
+            "FROM attempt a JOIN issue i ON i.id = a.issue_id WHERE i.package_id = ?",
+            (package_id,),
+        )
+        return [AttemptTime(*row) for row in rows]
 
     def _failed(self, attempt_id: str) -> tuple[FailedCheck, ...]:
         rows = self._conn.execute(

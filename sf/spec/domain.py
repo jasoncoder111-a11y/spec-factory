@@ -407,6 +407,34 @@ def excerpt(docs: Mapping[str, str], keys: Sequence[str]) -> str:
     return "\n\n".join(parts)
 
 
+def screen_excerpt(docs: Mapping[str, str], keys: Sequence[str]) -> str:
+    """관련 WF-xx 의 와이어프레임 본문 절만 모은다 (T-22, AC-06.2).
+
+    excerpt 는 ID 를 정의한 표의 한 줄만 준다. 화면의 구성·동작·오류 문구는 그 ID 를 제목에 쓴
+    절에 있으므로, 같은 수준의 다음 제목 앞까지 통째로 꺼낸다.
+    """
+    texts = [docs[name] for name in sorted(docs) if document_kind(name) == "wireframe"]
+    wanted = [key for key in dict.fromkeys(keys) if _id_kind(key) == "WF"]
+    sections = [_heading_section(text.splitlines(), key) for text in texts for key in wanted]
+    return "\n\n".join(section for section in sections if section)
+
+
+def _heading_section(lines: Sequence[str], key: str) -> str:
+    named = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(key)}(?![A-Za-z0-9_-])")
+    found: list[str] = []
+    depth, in_code = 0, False
+    for line in lines:
+        in_code ^= is_fence(line)
+        heading = None if in_code else re.match(r"(#{2,6})\s", line)
+        if heading and depth and len(heading[1]) <= depth:
+            break
+        if heading and not depth and named.search(line):
+            depth = len(heading[1])
+        if depth:
+            found.append(line)
+    return "\n".join(found).strip()
+
+
 def _operation_json(pkg: PackageView, key: str) -> str:
     for _, op in swagger_operations(pkg.swagger):
         if op.get("operationId") == key:

@@ -17,6 +17,7 @@ from typing import Literal, Protocol
 ISSUE_STATES = ("waiting", "ready", "in_progress", "review", "done", "needs_human")
 
 _TASK_RE = re.compile(r"^- \[([ xX])\] (T-\d+) (.+)$")
+_WORK_RE = re.compile(r"^\s+작업:\s*(.+)$")
 _META_RE = re.compile(r"^\s+관련:")
 _CONDITION_RE = re.compile(r"^\s+- \[[ xX]\] (.+)$")
 _FIELD_SEP = " · "
@@ -67,6 +68,7 @@ class PlanTask:
     depends: tuple[str, ...]
     conditions: tuple[str, ...]
     done: bool
+    work: str = ""  # `작업:` 줄: 무엇을 어느 파일에 만드는가 (T-22)
 
 
 def _outside_code_blocks(text: str) -> Iterator[str]:
@@ -94,7 +96,7 @@ def _meta_fields(line: str) -> dict[str, str]:
     return fields
 
 
-def _task(head: re.Match[str], meta: dict[str, str], conditions: list[str]) -> PlanTask:
+def _task(head: re.Match[str], meta: dict[str, str], conditions: list[str], work: str) -> PlanTask:
     area = meta.get("영역", "").split(" ")[0]
     return PlanTask(
         key=head.group(2),
@@ -105,6 +107,7 @@ def _task(head: re.Match[str], meta: dict[str, str], conditions: list[str]) -> P
         depends=_split_list(meta.get("의존", "")),
         conditions=tuple(conditions),
         done=head.group(1) != " ",
+        work=work,
     )
 
 
@@ -114,18 +117,21 @@ def parse_plan_tasks(text: str) -> list[PlanTask]:
     head: re.Match[str] | None = None
     meta: dict[str, str] = {}
     conditions: list[str] = []
+    work = ""
     for line in _outside_code_blocks(text):
         match = _TASK_RE.match(line)
         if match:
             if head:
-                tasks.append(_task(head, meta, conditions))
-            head, meta, conditions = match, {}, []
+                tasks.append(_task(head, meta, conditions, work))
+            head, meta, conditions, work = match, {}, [], ""
         elif head and _META_RE.match(line):
             meta = _meta_fields(line)
+        elif head and (described := _WORK_RE.match(line)):
+            work = described.group(1).strip()
         elif head and (condition := _CONDITION_RE.match(line)):
             conditions.append(condition.group(1).strip())
     if head:
-        tasks.append(_task(head, meta, conditions))
+        tasks.append(_task(head, meta, conditions, work))
     return tasks
 
 
@@ -145,6 +151,7 @@ def issue_body(task: PlanTask) -> str:
         f"관련: {', '.join(task.related) or _NONE}",
         f"영역: {task.area} · 복잡도: {task.complexity}",
         f"선행 작업: {', '.join(task.depends) or _NONE}",
+        *([f"작업: {task.work}"] if task.work else []),
         "",
         "## 완료 조건",
         *(f"- [ ] {condition}" for condition in task.conditions),
@@ -211,6 +218,14 @@ class IssueNotRunnable(Exception):
         super().__init__(f"#{number} 은 실행할 수 없습니다 ({reason})")
 
 
+class UncommittedFiles(Exception):
+    """다른 브랜치에 커밋하지 않은 파일이 있어 이슈 브랜치로 옮겨 갈 수 없다 (T-22, 종료 3)."""
+
+    def __init__(self, paths: Sequence[str]) -> None:
+        self.paths = tuple(paths)
+        super().__init__(f"커밋하지 않은 파일이 {len(self.paths)}개 있습니다")
+
+
 class RunnableIssue(Protocol):
     """실행 대상 판정에 필요한 이슈의 값."""
 
@@ -255,6 +270,15 @@ def ready_issue_ids(
     ]
 
 
+def resumable_issue_ids(issues: Sequence[RunnableIssue], backend_approved: bool) -> list[str]:
+    """끊긴(진행 중) 이슈. fe 는 backend 승인이 무효가 되었으면 잇지 않는다 (BR-09, BR-14)."""
+    return [
+        issue.id
+        for issue in issues
+        if issue.state == "in_progress" and (issue.area != "fe" or backend_approved)
+    ]
+
+
 def blocked_fe_count(
     issues: Sequence[RunnableIssue], deps: Mapping[str, set[str]], backend_approved: bool
 ) -> int:
@@ -262,7 +286,8 @@ def blocked_fe_count(
     if backend_approved:
         return 0
     area = {issue.id: issue.area for issue in issues}
-    return sum(1 for i in ready_issue_ids(issues, deps, True) if area[i] == "fe")
+    startable = resumable_issue_ids(issues, True) + ready_issue_ids(issues, deps, True)
+    return sum(1 for i in startable if area[i] == "fe")
 
 
 def retry_exhausted(failures: int, max_retry: int) -> bool:

@@ -20,6 +20,7 @@ from sf.production.detail import (
     detail_next_step,
     issue_detail,
     issue_label,
+    issue_times,
 )
 from sf.production.domain import parse_plan_tasks
 from sf.production.ports import AttemptTrace
@@ -116,6 +117,51 @@ def run_issue_detail(report: Report, project: Project, conn: sqlite3.Connection,
     report.next = detail_next_step(detail.issue)
 
 
+def run_times(report: Report, project: Project, conn: sqlite3.Connection) -> None:
+    """sf status --time: 이슈별 에이전트·사람 시간 (T-22)."""
+    report.data = {
+        "times": [
+            {
+                "task_key": t.issue.task_key,
+                "state": t.issue.state,
+                "agent_attempts": t.agent_attempts,
+                "agent_seconds": t.agent_seconds,
+                "human_attempts": t.human_attempts,
+                "human_seconds": t.human_seconds,
+                "human_unrecorded": t.unrecorded,
+            }
+            for t in issue_times(SqliteIssueDetailRepository(conn), project.name)
+        ]
+    }
+    report.next = "sf status"
+
+
+def _human_text(row: dict[str, Any]) -> str:
+    """시간을 적지 않은 사람 시도는 0분으로 보이지 않게 따로 적는다."""
+    if not row["human_attempts"]:
+        return "-"
+    missing = f"기록 없음 {row['human_unrecorded']}회" if row["human_unrecorded"] else ""
+    if row["human_unrecorded"] == row["human_attempts"]:
+        return missing
+    return f"{row['human_seconds'] / 60:.0f}분" + (f" ({missing})" if missing else "")
+
+
+def _time_lines(rows: list[dict[str, Any]]) -> list[str]:
+    if not rows:
+        return ["시간 기록  없음"]
+    table = [("작업", "상태", "에이전트 시도", "에이전트 시간", "사람 시도", "사람 시간")]
+    for row in rows:
+        state = STATE_LABELS.get(row["state"], row["state"])
+        agent = f"{row['agent_seconds'] / 60:.0f}분"
+        table.append((row["task_key"], state, str(row["agent_attempts"]), agent,
+                      str(row["human_attempts"]), _human_text(row)))  # fmt: skip
+    widths = [max(map(_width, column)) + 2 for column in zip(*table, strict=True)]
+    return [
+        "".join(c + " " * (w - _width(c)) for c, w in zip(cells, widths, strict=True)).rstrip()
+        for cells in table
+    ]
+
+
 def _attempt_data(attempt: AttemptTrace) -> dict[str, Any]:
     folder = str(Path(attempt.prompt_path).parent) if attempt.prompt_path else None
     return {
@@ -195,6 +241,8 @@ def render_status(report: Report, verbose: bool = False) -> str:
         lines.append(_documents_line(report.data["documents"]))
         lines.append("")
         lines.extend(_issue_lines(report.data["issues"]))
+    if "times" in report.data:
+        lines.extend(_time_lines(report.data["times"]))
     if "issue" in report.data:
         lines.extend(_detail_lines(report.data["issue"]))
     lines.extend(["", f"다음: {report.next or '없음'}"])

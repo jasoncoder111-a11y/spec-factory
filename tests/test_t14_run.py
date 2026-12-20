@@ -101,9 +101,26 @@ class FakeWorkspace:
     events: list[str] = field(default_factory=list)
     commits: int = 0
     remote: bool = True
+    drafts: list[dict[str, str]] = field(default_factory=list)  # 시도마다 쓴 테스트 파일
+    strays: list[tuple[str, ...]] = field(default_factory=list)  # 시도마다 잘못 쓴 구현 파일
+    elsewhere: tuple[str, ...] = ()  # 다른 브랜치에서 커밋하지 않은 파일
+    leftovers: tuple[str, ...] = ()  # 사람 필요로 끝날 때 남은 파일
 
     def start_branch(self, name: str) -> None:
         self.events.append(f"branch {name}")
+
+    def uncommitted_elsewhere(self, branch: str) -> tuple[str, ...]:
+        return self.elsewhere
+
+    def set_aside_code(self, label: str) -> tuple[str, ...]:
+        return self.strays.pop(0) if self.strays else ()
+
+    def set_aside_all(self, label: str) -> tuple[str, ...]:
+        self.events.append(f"aside {label}")
+        return self.leftovers
+
+    def pending_tests(self) -> dict[str, str]:
+        return self.drafts.pop(0) if self.drafts else {"backend/apps/x/tests/test_x.py": ""}
 
     def commit_all(self, message: str) -> str | None:
         self.commits += 1
@@ -171,6 +188,9 @@ class FakeContext:
         self.asked.append(tuple(keys))
         return "\n".join(f"### {k}\n{k} 본문" for k in keys)
 
+    def screen(self, keys: Sequence[str]) -> str:
+        return "와이어프레임 절과 통합 가이드"
+
 
 @dataclass
 class FakeModel:
@@ -213,6 +233,13 @@ def _seed(conn: sqlite3.Connection, backend_approved: bool = False) -> None:
         )
 
 
+class FakeHistory:
+    """승인한 커밋 뒤로 main 에서 바뀐 파일이 없는 저장소 (T-22)."""
+
+    def changed_since(self, commit: str) -> tuple[str, ...]:
+        return ()
+
+
 @dataclass
 class World:
     conn: sqlite3.Connection
@@ -223,6 +250,8 @@ class World:
     context: FakeContext
     model: FakeModel
     mock: Any = None
+    test_filter: Any = lambda files: ()
+    history: Any = field(default_factory=FakeHistory)
 
     def ports(self) -> RunPorts:
         return RunPorts(
@@ -234,6 +263,7 @@ class World:
             self.context,
             self.model,
             self.mock,
+            self.test_filter,
         )
 
     def rows(self, sql: str) -> list[tuple[object, ...]]:
@@ -532,7 +562,7 @@ def test_changed_tests_are_listed_in_the_pr(tmp_path: Path) -> None:
 def test_cli_run_shows_changed_tests(project: World, capsys: pytest.CaptureFixture[str]) -> None:
     """SC-03.E1a: 원격이 없으면 PR 이 없으므로 화면에서도 목록을 보인다."""
     project.gate.changed_tests = ("tests/test_ops.py:3 단언 약화",)
-    assert cli.main(["run", "11", "--human"]) == 0
+    assert cli.main(["run", "11", "--human", "--minutes", "5"]) == 0
     out = capsys.readouterr().out
     assert "바뀐 테스트 1건" in out and "tests/test_ops.py:3 단언 약화" in out
 
@@ -644,7 +674,7 @@ def test_cli_run_server_down_exit_one(project: World, capsys: pytest.CaptureFixt
 
 
 def test_cli_run_human_option(project: World, capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["run", "11", "--human"]) == 0
+    assert cli.main(["run", "11", "--human", "--minutes", "5"]) == 0
     assert "사람 작성" in capsys.readouterr().out
     assert project.rows("SELECT author FROM attempt") == [("human",)]
 

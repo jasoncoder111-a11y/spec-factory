@@ -32,6 +32,10 @@ _CHAT_PATH = "/v1/chat/completions"
 # 생각 과정 필드: llama.cpp 는 reasoning_content, Ollama 는 reasoning.
 _REASONING_KEYS = ("reasoning_content", "reasoning")
 
+# 응답 하나를 기다리는 시간. 허용한 8,192토큰을 느린 속도(초당 5토큰)로도 다 쓸 수 있어야 한다.
+# 600초였을 때 9B 가 계획을 쓰는 도중에 끊겼다 (T-22 시범 T-09).
+REPLY_TIMEOUT_SECONDS = 1800.0
+
 # (주소, 요청 본문, 시간 제한) → (상태 코드, 응답 본문). 연결 실패는 OSError 를 던진다.
 Transport = Callable[[str, bytes, float], tuple[int, bytes]]
 
@@ -78,7 +82,7 @@ class OpenAICompatibleServer:
         model: str,
         base_url: str | None = None,
         transport: Transport = http_post,
-        timeout: float = 600.0,
+        timeout: float = REPLY_TIMEOUT_SECONDS,
     ) -> None:
         if kind not in SERVER_KINDS:
             raise ValueError(

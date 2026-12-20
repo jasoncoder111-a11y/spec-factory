@@ -15,10 +15,16 @@ from sf.approval.domain import (
     CheckAnswer,
     Decision,
     FindingAnswer,
+    backend_changes,
     ensure_decision,
     stale_approvals,
 )
-from sf.approval.ports import ApprovalRepository, NewApproval
+from sf.approval.ports import (
+    ApprovalRepository,
+    ChangeHistory,
+    HistoryUnavailable,
+    NewApproval,
+)
 
 
 def _utc_now() -> datetime:
@@ -140,3 +146,45 @@ def approve_backend(
                 issues[answer.item_no] = label
             repo.add_check_item(approval_id, answer, issue_id, now)
     return BackendApprovalResult(approval_id, issues, len(stale))
+
+
+@dataclass(frozen=True)
+class BackendInvalidation:
+    """무효가 된 backend 승인: 승인한 커밋, 까닭이 된 파일. 비교할 수 없었으면 reason."""
+
+    commit: str
+    files: tuple[str, ...]
+    reason: str | None
+
+
+def invalidate_backend(
+    repo: ApprovalRepository,
+    history: ChangeHistory,
+    clock: Callable[[], datetime] = _utc_now,
+) -> BackendInvalidation | None:
+    """승인한 커밋 뒤로 main 의 backend 가 바뀌었으면 승인을 무효로 한다 (T-22, BR-14, AC-09.3).
+
+    유효한 최신 결정이 승인일 때만 본다. 앞선 유효 승인이 되살아나지 않게 함께 무효로 한다.
+    바뀐 파일을 알 수 없으면 무효 쪽으로 본다. 유지하면 None.
+    """
+    valid = [
+        r for r in repo.approvals("commit")
+        if r.stage == STAGE_BACKEND and r.invalidated_at is None
+    ]  # fmt: skip
+    if not valid or valid[-1].decision != "approved":
+        return None
+    commit = valid[-1].target_ref
+    files: tuple[str, ...] = ()
+    reason = None
+    try:
+        files = backend_changes(history.changed_since(commit))
+    except HistoryUnavailable as exc:
+        reason = str(exc)
+    if not files and reason is None:
+        return None
+    now = clock().isoformat()
+    with repo.transaction():
+        for record in valid:
+            if record.decision == "approved":
+                repo.invalidate(record.id, now)
+    return BackendInvalidation(commit, files, reason)

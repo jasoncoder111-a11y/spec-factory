@@ -8,6 +8,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from sf.adapters.store import SqliteIssueRepository
+from sf.approval.ports import ChangeHistory
+from sf.cli.approve_backend import REAPPROVE, check_backend_approval
 from sf.cli.output import Item, Report
 from sf.cli.plan import PLAN_FILE
 from sf.cli.project import Project
@@ -20,10 +22,11 @@ EXIT_USAGE = 3
 
 @dataclass(frozen=True)
 class SyncLinks:
-    """sf sync 가 보는 바깥: GitHub(원격 없는 프로젝트는 None)와 브랜치 병합 여부."""
+    """sf sync 가 보는 바깥: GitHub(원격 없는 프로젝트는 None), 브랜치 병합 여부, 커밋 기록."""
 
     tracker: IssueTracker | None
     merged: Callable[[str], bool] | None = None
+    history: ChangeHistory | None = None
 
 
 def run_sync(
@@ -41,8 +44,11 @@ def run_sync(
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     repo = SqliteIssueRepository(conn)
     tracker = links.tracker
+    done = mark_merged(repo, project.name, links.merged) if links.merged else []
+    invalidated = links.history is not None and check_backend_approval(
+        report, conn, links.history, lambda: now
+    )
     try:
-        done = mark_merged(repo, project.name, links.merged) if links.merged else []
         result = replace(sync_issues(repo, tracker, project.name, now, text), merged=done)
     except TrackerUnavailable as exc:
         report.items.append(Item("fail", f"GitHub 연결 실패 — {exc}"))
@@ -50,15 +56,17 @@ def run_sync(
         report.exit_code = EXIT_USAGE
         return
     _report(report, result, tracker is not None)
+    if invalidated and not result.conflicts:
+        report.next = REAPPROVE
 
 
 def _report(report: Report, result: SyncResult, tracker_used: bool = True) -> None:
-    report.data = {
-        "created": result.created,
-        "closed": result.closed,
-        "conflicts": list(result.conflicts),
-        "merged": list(result.merged),
-    }
+    report.data.update(
+        created=result.created,
+        closed=result.closed,
+        conflicts=list(result.conflicts),
+        merged=list(result.merged),
+    )
     if result.merged:
         report.items.append(Item("pass", f"병합 반영 — 완료 {', '.join(result.merged)}"))
     if tracker_used:

@@ -3,7 +3,14 @@
   "share": "disabled",
   "autoupdate": false,
   "permission": {
-    "question": "deny"
+    "question": "deny",
+    "bash": {
+      "*": "allow",
+      "*runserver*": "deny",
+      "*0.0.0.0*": "deny",
+      "*pkill*": "deny",
+      "*killall*": "deny"
+    }
   },
   "provider": {
     "llamacpp": {

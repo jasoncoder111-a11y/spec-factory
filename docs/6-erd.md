@@ -109,7 +109,7 @@ erDiagram
 | 작업 | `issue` | → package, task_key, github_number, title, area, state, retry_count, branch, pr_number, synced_at | task_key는 패키지 안에서 유일(AC-05.1). state·area는 §1.3 |
 | 작업 | `issue_dependency` | → issue, → depends_on | 복합 기본 키, 자기 참조 금지. 순환 금지(BR-08)는 서비스가 확인 |
 | 작업 | `model_profile` | model_hash, quantization, context_length, sampling, license, model_card_path | 바꾸지 않는다. 설정이 바뀌면 새 행 |
-| 작업 | `attempt` | → issue, seq, role, author, → model_profile, prompt_version, prompt_path, response_path, outcome, counted, started_at, ended_at | role ∈ test·implement. author ∈ agent·human(BR-23). outcome ∈ pass·fail·aborted. 모델 서버 중단은 counted=0 (BR-10, AC-07.1) |
+| 작업 | `attempt` | → issue, seq, role, author, → model_profile, prompt_version, prompt_path, response_path, outcome, counted, started_at, ended_at | role ∈ test·implement. author ∈ agent·human(BR-23). outcome ∈ pass·fail·aborted. 사람 시도는 prompt_version이 `human-t22`이면 started_at이 고치기 시작한 시각이다(그 값이 없는 옛 기록은 시간을 모른다). 모델 서버 중단은 counted=0 (BR-10, AC-07.1) |
 | 실행 | `run` | run_key, kind, device, commit_sha, started_at, ended_at, verdict | run_key 유일(RUN-yyyymmdd-n). kind ∈ run·gate·build·replay·bench |
 | 실행 | `gate_result` | → run, → attempt(선택), gate, verdict | gate ∈ issue·backend·build. 이슈 관문은 attempt 필수 |
 | 실행 | `check_result` | → gate_result, check_no, check_name, tool, tool_version, verdict, metric, output_path | check_no는 PRD §7.2 표의 번호(1~17). output_path 필수 (BR-11) |
@@ -140,7 +140,7 @@ erDiagram
 | BR-08 선행 이슈 | `issue_dependency` 자기 참조 CHECK | 순환 검사는 서비스, R-08 |
 | BR-10 재시도 상한 | `attempt.counted` | 서비스가 counted=1인 시도 수로 판단 |
 | BR-11 원본 출력 | `check_result.output_path` NOT NULL | 관문 서비스 |
-| BR-14 승인 무효 | `approval.invalidated_at` | 승인 서비스가 target_hash 비교 |
+| BR-14 승인 무효 | `approval.invalidated_at` | 승인 서비스가 target_hash 비교. backend 승인은 `target_ref` 커밋 뒤로 바뀐 파일 목록도 본다 |
 | BR-15 반려 사유 | `approval` CHECK | - |
 | BR-16 수동 확인 | `approval_check_item` 건너뜀 의견 CHECK | 승인 서비스가 항목 수 확인 |
 | BR-17 final 후 빌드 | `release.final_approval_id` NOT NULL FK | 릴리스 서비스가 유효 여부 확인 |
@@ -563,3 +563,4 @@ ERD와 코드가 어긋나면 이슈 관문이 실패합니다(F-08). 문서를 
 | --- | --- | --- |
 | v0.1 | 2026-12-17 | 최초 초안 |
 | v0.2 | 2026-12-17 | 정합성 수정: 문서 머리 표 통일, 기준 문서 버전 갱신, 파일명 `6-erd.md`·`schema.sql`과 다음 문서 순서(스웨거 → 실행계획) 반영. "집합체" → "애그리게이트", 애그리게이트 이름을 도메인정의서와 같게(이슈 → 작업, 납품 → 릴리스). **도메인정의서와 맞춤:** 문서 상태에 `needs_recheck`, 이슈 영역을 DB·BE·FE·PKG·QA로, 평가 테이블명 `spec_evaluation` → `review`, 릴리스 상태 열 추가, 시도에 역할·모델 프로필·프롬프트 버전 추가(`model_profile` 테이블 신설), 실행을 RUN-ID 단위로 바꾸고 관문 결과에 시도 연결, 수동 확인 목록 `approval_check_item` 신설(평가 지적과 분리), 명세 점검 기록 `spec_check` 신설(BR-05). BR → 제약조건 대응표와 BR-20 보존 트리거 추가. 데이터 도메인 정의와 상태 코드 대응표 추가. 공장 ERD를 mermaid erDiagram으로. trace_link 근거를 BR-05 → BR-22로 정정. 엑셀 파일 이름 규칙을 PRD와 같게. 업무 테이블 견본을 edu-record 예시로 바꾸고 BR → CheckConstraint 예 추가. 관문 검사를 PRD §7.2 번호와 연결. 본문 문체 통일, 오탈자(잏금) 수정 |
+| v0.2 (보완) | 2026-12-20 | §4.1 대응표의 BR-14 보완(T-22): backend 승인은 승인 커밋 뒤로 바뀐 파일도 본다. 표와 열은 바꾸지 않음 |

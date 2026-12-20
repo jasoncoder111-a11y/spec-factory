@@ -1,10 +1,13 @@
-"""git CLI 어댑터: VersionControl(T-07, F-01)·Workspace(T-14, F-06) 구현."""
+"""git CLI 어댑터: VersionControl(T-07, F-01)·Workspace(T-14, F-06)·ChangeHistory(T-22) 구현."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from sf.adapters.process import FolderRunner, Runner, run_command, run_in
+from sf.approval.ports import HistoryUnavailable
+from sf.gate.protection import is_test_file
 from sf.production.ports import TrackerUnavailable
 
 
@@ -46,6 +49,44 @@ class GitWorkspace:
             "checkout", "-q", "-b", name
         )
 
+    def _pending(self) -> list[str]:
+        """아직 커밋하지 않은 파일. 실행 기록 폴더 .sf/ 는 뺀다."""
+        changed = self._git("diff", "--name-only", "--no-renames", "--relative", "-z", "HEAD")
+        added = self._git("ls-files", "--others", "--exclude-standard", "-z")
+        return sorted({p for p in (changed + "\0" + added).split("\0")
+                       if p and not p.startswith(".sf/")})  # fmt: skip
+
+    def uncommitted_elsewhere(self, branch: str) -> tuple[str, ...]:
+        """지금 다른 브랜치에 있으면 커밋하지 않은 파일. branch 위의 것은 이어서 할 일이다."""
+        current = self._run(["git", "symbolic-ref", "--short", "-q", "HEAD"], self._root, None)
+        return () if current.stdout.strip() == branch else tuple(self._pending())
+
+    def _set_aside(self, label: str, chosen: Callable[[str], bool]) -> tuple[str, ...]:
+        """고른 파일을 git stash 에 넣는다. 지우지 않아 되살릴 수 있다 (T-22).
+
+        에이전트가 git rm·mv·add -N 을 했으면 stash 가 실패하거나 지운 파일이 빠지므로
+        인덱스를 먼저 비운다. 작업 폴더의 내용은 바뀌지 않는다.
+        """
+        self._git("reset", "-q")
+        paths = tuple(p for p in self._pending() if chosen(p))
+        if paths:
+            self._git("stash", "push", "-q", "--include-untracked", "-m", label, "--", *paths)
+        return paths
+
+    def set_aside_code(self, label: str) -> tuple[str, ...]:
+        return self._set_aside(
+            label, lambda p: "tests" not in Path(p).parts and not is_test_file(p)
+        )
+
+    def set_aside_all(self, label: str) -> tuple[str, ...]:
+        return self._set_aside(label, lambda p: True)
+
+    def pending_tests(self) -> dict[str, str]:
+        """아직 커밋하지 않은(고쳤거나 새로 만든) 테스트 파일의 경로와 본문 (T-22)."""
+        files = {path: self._root / path for path in self._pending() if is_test_file(path)}
+        return {p: f.read_text(encoding="utf-8", errors="replace")
+                for p, f in files.items() if f.is_file()}  # fmt: skip
+
     def commit_all(self, message: str) -> str | None:
         """실행 기록 폴더 .sf/ 는 커밋하지 않는다(공장 기록은 공장 DB 와 .sf/runs 에만 둔다)."""
         self._git("add", "-A", "--", ".", ":(exclude).sf")
@@ -86,6 +127,38 @@ class GitWorkspace:
             return False
         check = ["git", "merge-base", "--is-ancestor", ref, target]
         return self._run(check, self._root, None).returncode == 0
+
+    def _commit_of(self, ref: str) -> str | None:
+        args = ["git", "rev-parse", "-q", "--verify", f"{ref}^{{commit}}"]
+        found = self._run(args, self._root, None)
+        return found.stdout.strip() if found.returncode == 0 else None
+
+    def _main_tip(self) -> str | None:
+        """기본 브랜치의 끝. 원격이 있으면 받아 와서 origin/main, 아직 없으면 로컬 main."""
+        if self.has_remote():
+            self._run(["git", "fetch", "-q", "origin"], self._root, None)
+            if tip := self._commit_of("refs/remotes/origin/main"):
+                return tip
+        return self._commit_of("refs/heads/main")
+
+    def changed_since(self, commit: str) -> tuple[str, ...]:
+        """승인한 commit 과 main 끝의 차이. main 이 아직 commit 앞이면 바뀐 것이 없다 (T-22).
+
+        --no-renames 로 이름 바꾸기를 지움과 새 파일로 받아 옛 이름과 새 이름이 모두 나온다.
+        """
+        approved, tip = self._commit_of(commit), self._main_tip()
+        if approved is None:
+            raise HistoryUnavailable(f"승인한 커밋 {commit[:12]} 을 git 에서 찾을 수 없습니다")
+        if tip is None:
+            raise HistoryUnavailable("기본 브랜치 main 을 git 에서 찾을 수 없습니다")
+        ahead = ["git", "merge-base", "--is-ancestor", tip, approved]
+        if self._run(ahead, self._root, None).returncode == 0:
+            return ()
+        args = ["git", "diff-tree", "-r", "--no-renames", "--name-only", "--relative", "-z"]
+        diff = self._run([*args, approved, tip], self._root, None)
+        if diff.returncode != 0:
+            raise HistoryUnavailable(f"승인한 커밋 {commit[:12]} 과 main 을 비교하지 못했습니다")
+        return tuple(p for p in diff.stdout.split("\0") if p)
 
 
 def backend_target(root: Path, runner: FolderRunner = run_in) -> tuple[str, str] | None:

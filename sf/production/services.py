@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sf.production.bench import (
@@ -30,6 +30,7 @@ from sf.production.domain import (
     PlanNotApproved,
     PlanTask,
     RunVerdict,
+    UncommittedFiles,
     blocked_fe_count,
     branch_name,
     close_interrupted,
@@ -44,6 +45,7 @@ from sf.production.domain import (
     issue_title,
     parse_plan_tasks,
     ready_issue_ids,
+    resumable_issue_ids,
     retry_exhausted,
     sync_action,
 )
@@ -124,6 +126,14 @@ def _record_dependencies(repo: IssueRepository, package_id: str, tasks: Sequence
                 repo.add_dependency(ids[task.key], ids[key])
 
 
+def _refresh_waiting(repo: IssueRepository, package_id: str, tasks: Sequence[PlanTask]) -> None:
+    """고친 계획을 아직 시작하지 않은 이슈에 옮긴다 (T-22). 시작한 이슈는 그대로 둔다."""
+    planned = {task.key: task for task in tasks}
+    for record in repo.issues(package_id):
+        if record.state == "waiting" and record.task_key in planned:
+            repo.replan_issue(record.id, planned[record.task_key])
+
+
 def _ready_package(repo: IssueRepository, package: str) -> str:
     """실행계획 승인과 최신 명세 점검 통과를 확인하고 패키지 id 를 돌려준다 (BR-05)."""
     package_id = repo.package_id(package)
@@ -168,9 +178,12 @@ def plan_issues(
     skipped = len(tasks) - len(new)
     if dry_run:
         return PlanResult(len(new), skipped, 0, planned)
-    rows = [(repo.add_issue(package_id, task, initial_state(task)), task) for task in new]
+    # GitHub 에서 멈춰도 선행 작업이 빠지지 않게 공장 DB 를 한 번에 먼저 쓴다 (T-22)
+    with repo.transaction():
+        _refresh_waiting(repo, package_id, tasks)
+        rows = [(repo.add_issue(package_id, task, initial_state(task)), task) for task in new]
+        _record_dependencies(repo, package_id, tasks)
     created = _publish_all(repo, tracker, rows)
-    _record_dependencies(repo, package_id, tasks)
     return PlanResult(created, skipped, len(new) - created, planned)
 
 
@@ -318,7 +331,9 @@ def ask_model(server: ModelServer, messages: Sequence[ChatMessage], max_tokens: 
 
 # ---------------------------------------------------------------- T-14 이슈 실행 루프
 
-PROMPT_VERSION = "t14-v1"
+PROMPT_VERSION = "t22-v2"
+# 사람 시도의 기록 형식. 이 값이 있으면 started_at 이 고치기 시작한 시각이다 (T-22).
+HUMAN_RECORD_VERSION = "human-t22"
 
 
 def _utc_now() -> datetime:
@@ -327,6 +342,14 @@ def _utc_now() -> datetime:
 
 PLAN_MAX_TOKENS = 8192  # Qwen3.6 은 생각 과정이 먼저 나와 2048 이면 계획이 빈다 (T-21 시범)
 _FAILURE_TAIL = 40
+
+
+# 테스트 파일(경로 → 본문)에서 거를 것을 한 줄씩 돌려준다 (T-22)
+TestFilter = Callable[[Mapping[str, str]], tuple[str, ...]]
+
+
+def _keep_all(files: Mapping[str, str]) -> tuple[str, ...]:
+    return ()
 
 
 @dataclass(frozen=True)
@@ -341,6 +364,7 @@ class RunPorts:
     context: ContextSource
     model: ModelServer
     mock: MockServer | None = None  # fe 이슈에서만 띄운다 (T-25)
+    test_filter: TestFilter = _keep_all  # 커밋 전 테스트 거르기 (T-22)
 
 
 @dataclass(frozen=True)
@@ -356,6 +380,7 @@ class RunRequest:
     max_retry: int
     tasks: Mapping[str, PlanTask]
     profile: ModelProfile
+    human_minutes: int = 0  # 사람이 고치는 데 쓴 시간 (T-22)
 
 
 @dataclass(frozen=True)
@@ -369,6 +394,15 @@ class AttemptReport:
     stages: tuple[str, ...]
     failed_checks: tuple[CheckOutcome, ...] = ()
     changed_tests: tuple[str, ...] = ()  # 사람 예외로 통과한 테스트 변경 (SC-03.E1a)
+    rejected_tests: tuple[str, ...] = ()  # 커밋 전에 거른 테스트와 까닭 (T-22)
+
+
+@dataclass(frozen=True)
+class SetAside:
+    """공장이 작업 폴더에서 치워 둔 파일. label 은 되살릴 때 찾는 이름이다 (T-22)."""
+
+    label: str
+    paths: tuple[str, ...]
 
 
 @dataclass
@@ -385,6 +419,12 @@ class RunOutcome:
     mock_url: str | None = None
     mock_error: str | None = None
     branch: str | None = None  # PR 없이 검토 대기로 둔 브랜치 (원격 없는 프로젝트)
+    set_aside: list[SetAside] = field(default_factory=list)  # 치운 파일은 늘 알린다 (T-22)
+
+
+def _branch_of(issue: RunIssue) -> str:
+    number = issue.github_number
+    return branch_name(number) if number else f"feature-{issue.task_key}"
 
 
 @dataclass
@@ -399,6 +439,7 @@ class _IssueRun:
     outcome: RunOutcome
     plan: str = ""
     test_commit: str | None = None
+    rejected_tests: tuple[str, ...] = ()
 
     @property
     def mock_note(self) -> str:
@@ -415,11 +456,7 @@ class _IssueRun:
 
     @property
     def branch(self) -> str:
-        return (
-            branch_name(self.issue.github_number or 0)
-            if self.issue.github_number
-            else (f"feature-{self.issue.task_key}")
-        )
+        return _branch_of(self.issue)
 
     @property
     def issue_dir(self) -> Path:
@@ -437,6 +474,9 @@ class _Attempt:
     """시도 하나: attempt 행과 attempt-<n>/ 폴더, 단계 기록 (stages.jsonl)."""
 
     def __init__(self, run: _IssueRun, role: AttemptRole, author: str) -> None:
+        human = author == "human"
+        spent = timedelta(minutes=run.request.human_minutes if human else 0)
+        started = (run.clock() - spent).isoformat()
         repo = run.ports.repo
         self.run = run
         self.role = role
@@ -447,14 +487,15 @@ class _Attempt:
         self.stages: list[str] = []
         self.failed: tuple[CheckOutcome, ...] = ()
         self.changed_tests: tuple[str, ...] = ()
-        profile = None if author == "human" else repo.profile_id(run.request.profile, run.now())
+        self.rejected_tests: tuple[str, ...] = ()
+        profile = None if human else repo.profile_id(run.request.profile, run.now())
         prompt, response = (self.dir / f"{role}-prompt.md", self.dir / f"{role}-response.md")
         self.prompt_path, self.response_path = prompt, response
         with repo.transaction():
             self.id = repo.add_attempt(
                 NewAttempt(run.issue.id, self.seq, role, author, profile,
-                           None if author == "human" else PROMPT_VERSION,
-                           str(prompt), str(response), run.now())
+                           HUMAN_RECORD_VERSION if human else PROMPT_VERSION,
+                           str(prompt), str(response), started)
             )  # fmt: skip
 
     def stage(self, name: str, path: Path | None = None) -> None:
@@ -474,7 +515,7 @@ class _Attempt:
                            self.run.branch)  # fmt: skip
         self.run.outcome.attempts.append(
             AttemptReport(self.seq, self.role, self.author, close.outcome, tuple(self.stages),
-                          self.failed, self.changed_tests)
+                          self.failed, self.changed_tests, self.rejected_tests)
         )  # fmt: skip
 
 
@@ -492,6 +533,11 @@ def _conditions(task: PlanTask | None) -> str:
     return "\n".join(f"- {c}" for c in task.conditions) or "- (완료 조건 없음)"
 
 
+def _work(task: PlanTask | None) -> str:
+    """실행계획의 `작업:` 줄. 다룰 파일과 주소가 적혀 있다 (T-22)."""
+    return f"작업: {task.work}\n\n" if task and task.work else ""
+
+
 def _write(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -505,19 +551,37 @@ def _plan_messages(run: _IssueRun, context: str) -> list[ChatMessage]:
         ),
         ChatMessage(
             "user",
-            f"이슈: {run.issue.title}\n\n완료 조건:\n{_conditions(run.task)}\n\n"
+            f"이슈: {run.issue.title}\n\n{_work(run.task)}완료 조건:\n{_conditions(run.task)}\n\n"
             f"관련 문서:\n{context}",
         ),
     ]
 
 
+def _context(run: _IssueRun, keys: Sequence[str]) -> str:
+    """에이전트에 넘길 문서. 화면 이슈는 와이어프레임 해당 부분과 통합 가이드만이다 (T-22)."""
+    source = run.ports.context
+    return source.screen(keys) if run.issue.area == "fe" else source.excerpt(keys)
+
+
+def _rejected_note(run: _IssueRun) -> str:
+    if not run.rejected_tests:
+        return ""
+    listed = "\n".join(f"- {line}" for line in run.rejected_tests)
+    return f"\n지난번 시도가 아래 까닭으로 걸러졌다. 고쳐라:\n{listed}\n"
+
+
 def _test_prompt(run: _IssueRun, context: str) -> str:
     return (
         f"이슈 #{run.label} {run.issue.title} 의 테스트만 작성하라. 구현 코드는 쓰지 않는다.\n"
-        f"완료 조건마다 실패하는 테스트가 하나 이상 있어야 한다.\n"
+        f"`backend/apps/<앱>/tests/` 아래 test_*.py 만 만들거나 고친다. 다른 파일은 치워진다.\n"
+        f"서버를 띄우지 말고 Django 테스트 클라이언트로 확인하라.\n"
+        f"완료 조건마다 구현 전에는 실패하고 구현하면 통과하는 테스트가 하나 이상 있어야 한다.\n"
+        f"늘 실패하는 자리표시 테스트와 명세에 없는 API 주소·필드는 쓰지 마라.\n"
         f"테스트 파일 docstring 에 {run.issue.task_key} 와 관련 ID 를 적어라 (추적성 검사 11).\n\n"
-        f"완료 조건:\n{_conditions(run.task)}\n\n계획:\n{run.plan}\n\n관련 문서:\n{context}\n"
-        f"{run.mock_note}"
+        f"완료 조건:\n{_conditions(run.task)}\n\n"
+        f"아래는 다음 단계에서 구현할 내용이다. 지금 만들지 말고 확인할 것만 참고하라.\n"
+        f"{_work(run.task)}구현 계획:\n{run.plan}\n\n"
+        f"관련 문서:\n{context}\n{run.mock_note}{_rejected_note(run)}"
     )
 
 
@@ -526,7 +590,7 @@ def _implement_prompt(run: _IssueRun, context: str, failures: str) -> str:
     return (
         f"이슈 #{run.label} {run.issue.title} 를 구현하라. 이미 커밋된 테스트를 모두 통과시켜라.\n"
         f"테스트를 고치지 말고, 지우거나 건너뛰지도 마라 (BR-21).\n\n"
-        f"완료 조건:\n{_conditions(run.task)}\n\n계획:\n{run.plan}\n\n"
+        f"{_work(run.task)}완료 조건:\n{_conditions(run.task)}\n\n계획:\n{run.plan}\n\n"
         f"관련 문서:\n{context}\n{run.mock_note}{retry}"
     )
 
@@ -550,7 +614,7 @@ def _test_attempt(run: _IssueRun, keys: Sequence[str]) -> str | None:
     attempt = _Attempt(run, "test", "agent")
     run.ports.workspace.start_branch(run.branch)
     attempt.stage("branch")
-    context = run.ports.context.excerpt(keys)
+    context = _context(run, keys)
     attempt.stage("extract", _write(attempt.dir / "context.md", context))
     try:
         reply = run.ports.model.chat(_plan_messages(run, context), PLAN_MAX_TOKENS)
@@ -565,10 +629,34 @@ def _test_attempt(run: _IssueRun, keys: Sequence[str]) -> str | None:
         attempt.close(close_interrupted())
         return None
     attempt.stage("test", attempt.response_path)
-    run.test_commit = run.ports.workspace.commit_all(_test_message(run)) if result.ok else None
+    run.rejected_tests = _reject_drafts(run, attempt.seq)
+    if run.rejected_tests:
+        attempt.rejected_tests = run.rejected_tests
+        listed = "\n".join(run.rejected_tests) + "\n"
+        attempt.stage("filter", _write(attempt.dir / "rejected-tests.txt", listed))
+    usable = result.ok and not run.rejected_tests
+    run.test_commit = run.ports.workspace.commit_all(_test_message(run)) if usable else None
     committed = run.test_commit is not None
     attempt.close(close_judged(committed))
     return context if committed else ""
+
+
+def _note_aside(run: _IssueRun, label: str, paths: tuple[str, ...]) -> tuple[str, ...]:
+    if paths:
+        run.outcome.set_aside.append(SetAside(label, paths))
+    return paths
+
+
+def _reject_drafts(run: _IssueRun, seq: int) -> tuple[str, ...]:
+    """구현 파일은 치워 두고 테스트만 거른다. 테스트가 하나도 없으면 그것이 까닭이다 (T-22)."""
+    workspace = run.ports.workspace
+    label = f"sf {run.label} 시도 {seq}: 테스트 단계에서 쓴 구현"
+    moved = _note_aside(run, label, workspace.set_aside_code(label))
+    drafts = workspace.pending_tests()
+    if any(Path(path).name != "__init__.py" for path in drafts):
+        return run.ports.test_filter(drafts)
+    wrote = f" 구현 파일만 고쳤다: {', '.join(moved)}" if moved else ""
+    return (f"테스트 파일(test_*.py)을 하나도 쓰지 않았다.{wrote}",)
 
 
 def _test_message(run: _IssueRun) -> str:
@@ -680,7 +768,7 @@ def _agent_loop(run: _IssueRun) -> None:
                 return
             context = written
             continue
-        context = context or run.ports.context.excerpt(keys)
+        context = context or _context(run, keys)
         gate = _implement_attempt(run, context, failures)
         if gate is None:
             run.outcome.verdict = "aborted"
@@ -689,12 +777,17 @@ def _agent_loop(run: _IssueRun) -> None:
             return
         failures = _failure_text(gate.failed)
     run.outcome.verdict = "needs_human"
+    # 거른 초안이 남으면 다음 이슈 브랜치로 따라가 그 이슈까지 실패시킨다 (T-22)
+    label = f"sf {run.label} {run.request.run_key}: 사람 필요로 끝날 때 남은 파일"
+    _note_aside(run, label, run.ports.workspace.set_aside_all(label))
 
 
 def _human_attempt(run: _IssueRun) -> None:
     """사람이 고친 커밋을 같은 관문에 올린다. author=human (AC-06.6, BR-23)."""
     attempt = _Attempt(run, "implement", "human")
-    _write(attempt.prompt_path, f"사람 작성 커밋 {run.ports.workspace.head()} 을 관문에 올림\n")
+    spent = f"고친 시간 {run.request.human_minutes}분"
+    head = run.ports.workspace.head()
+    _write(attempt.prompt_path, f"사람 작성 커밋 {head} 을 관문에 올림 ({spent})\n")
     _write(attempt.response_path, "")
     gate = _gate(run, attempt)
     attempt.close(close_judged(gate.passed))
@@ -719,9 +812,8 @@ def _select(repo: RunRepository, request: RunRequest, outcome: RunOutcome) -> Ru
         return found
     deps = repo.dependencies(package_id or "")
     outcome.blocked_fe = blocked_fe_count(issues, deps, approved)
-    resumed = [i for i in issues if i.state == "in_progress"]
-    ready = set(ready_issue_ids(issues, deps, approved))
-    return next(iter(resumed), None) or next((i for i in issues if i.id in ready), None)
+    order = [*resumable_issue_ids(issues, approved), *ready_issue_ids(issues, deps, approved)]
+    return next((i for i in issues if order and i.id == order[0]), None)
 
 
 def run_issue(
@@ -730,12 +822,15 @@ def run_issue(
     """이슈 하나를 브랜치 → 문서 부분 → 계획 → 테스트 → 구현 → 관문 → PR 로 돈다 (F-06).
 
     fe 이슈는 backend 승인이 유효해야 시작한다(BackendNotApproved). 끝난 이슈는 IssueNotRunnable.
+    다른 브랜치에 커밋하지 않은 파일이 있으면 시작하지 않는다(UncommittedFiles).
     """
     repo = ports.repo
     outcome = RunOutcome(None, "idle")
     issue = _select(repo, request, outcome)
     if issue is None:
         return outcome
+    if not request.human and (left := ports.workspace.uncommitted_elsewhere(_branch_of(issue))):
+        raise UncommittedFiles(left)
     outcome.issue = issue
     with repo.transaction():
         run_id = repo.start_run(request.run_key, request.device, clock().isoformat())

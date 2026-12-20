@@ -42,8 +42,16 @@ from sf.cli.output import Report, envelope, new_run_id, render_text, save_run
 from sf.cli.plan import run_plan, run_plan_from_impact
 from sf.cli.project import CommandEnv, Project, run_project_command
 from sf.cli.review import ReviewModelConfig, ReviewOptions, render_review, run_review
-from sf.cli.run import RunAdapters, RunConfig, RunOptions, render_run, run_run, spec_excerpt
-from sf.cli.status import render_status, run_issue_detail, run_status
+from sf.cli.run import (
+    RunAdapters,
+    RunConfig,
+    RunOptions,
+    draft_filter,
+    render_run,
+    run_run,
+    spec_excerpt,
+)
+from sf.cli.status import render_status, run_issue_detail, run_status, run_times
 from sf.cli.sync import SyncLinks, run_sync
 from sf.gate.ports import BackendProject, Reviewer
 from sf.production.ports import BenchSuite, CodingAgent
@@ -107,14 +115,17 @@ def make_review_model(config: ReviewModelConfig) -> ReviewModel:
 
 def make_run_adapters(project: Project, config: RunConfig) -> RunAdapters:
     """sf run 어댑터 조립 지점 (T-14·T-25): OpenCode, git, 관문, gh PR, 문서, 모델 서버, 목 서버."""
+    git = GitWorkspace(project.root)
     return RunAdapters(
         OpenCodeAgent(project.root, config.opencode_model, config.url),
-        GitWorkspace(project.root),
+        git,
         IssueGateTools(project.root, config.protect),
         GhCliPullRequests(project.root),
         spec_excerpt(project),
         OpenAICompatibleServer(config.server, config.profile.name, config.url),
         PrismMock(project.root),
+        draft_filter(project),
+        git,
     )
 
 
@@ -169,6 +180,8 @@ def _parser() -> _Parser:
         help="이슈 번호 또는 작업 번호 T-xx (없으면 준비된 다음 이슈)",
     )  # fmt: skip
     run.add_argument("--human", action="store_true", help="사람이 고친 커밋을 관문에 올린다")
+    run.add_argument("--minutes", type=_minutes, metavar="분",
+                     help="사람이 고치는 데 쓴 시간 (--human 에 필수)")  # fmt: skip
     run.add_argument("--max-retry", type=int, default=3, help="재시도 상한 (기본 3, BR-10)")
     bench = commands.add_parser("bench", parents=[common], help="자체 평가 세트")
     bench.add_argument("--models", help="쉼표로 나눈 OpenCode 모델 이름 (provider/model)")
@@ -190,6 +203,7 @@ def _parser() -> _Parser:
     commands.add_parser("sync", parents=[in_project], help="GitHub 와 공장 DB 맞추기")
     status = commands.add_parser("status", parents=[in_project], help="진행 현황·이슈 상세")
     status.add_argument("issue", nargs="?", metavar="번호", help="이슈 번호 또는 작업 번호(T-xx)")
+    status.add_argument("--time", action="store_true", help="이슈별 에이전트·사람 시간 표")
     impact = commands.add_parser("impact", parents=[in_project], help="변경 영향 범위")
     impact.add_argument("item_key", metavar="ID")
     impact.add_argument("--depth", type=_positive, help="추적 링크를 따라갈 단계 수")
@@ -200,6 +214,13 @@ def _positive(value: str) -> int:
     number = int(value)
     if number < 1:
         raise argparse.ArgumentTypeError("1 이상이어야 합니다")
+    return number
+
+
+def _minutes(value: str) -> int:
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError("0 이상이어야 합니다")
     return number
 
 
@@ -253,8 +274,9 @@ def _review(args: argparse.Namespace) -> int:
 
 def _run(args: argparse.Namespace) -> int:
     options = RunOptions(
-        args.number, args.human, args.max_retry, lambda p, c: make_run_adapters(p, c), _now
-    )
+        args.number, args.human, args.max_retry, lambda p, c: make_run_adapters(p, c), _now,
+        args.minutes,
+    )  # fmt: skip
     return run_project_command(
         "run",
         args.project,
@@ -326,13 +348,15 @@ def _sync(args: argparse.Namespace) -> int:
     def body(report: Report, project: Project, conn: sqlite3.Connection) -> None:
         git = GitWorkspace(project.root)
         tracker = make_issue_tracker() if git.has_remote() else None
-        run_sync(report, project, conn, SyncLinks(tracker, git.merged), now)
+        run_sync(report, project, conn, SyncLinks(tracker, git.merged, git), now)
 
     return run_project_command("sync", args.project, _env(args), body)
 
 
 def _status(args: argparse.Namespace) -> int:
     key = args.issue
+    if args.time:
+        return run_project_command("status", args.project, _env(args), run_times, render_status)
     body = run_status if key is None else (lambda r, p, c: run_issue_detail(r, p, c, key))
     return run_project_command("status", args.project, _env(args), body, render_status)
 

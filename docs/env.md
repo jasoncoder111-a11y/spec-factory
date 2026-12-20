@@ -48,7 +48,8 @@
 
 ```bash
 # 주 모델 (포트 8081). sf run 은 문맥 128K (T-21. 64K 로도 이슈 하나의 대화가 넘친다). llama.cpp b13512 로 띄움
-llama-server -m ~/models/Qwen3.5-9B-Q4_K_M.gguf -ngl 99 -c 131072 --host 127.0.0.1 --port 8081 --jinja
+llama-server -m ~/models/Qwen3.5-9B-Q4_K_M.gguf -ngl 99 -c 131072 --host 127.0.0.1 --port 8081 --jinja \
+  --timeout 1800 --chat-template-kwargs '{"enable_thinking":false}'
 
 # 리뷰 모델 (포트 8082). 문서 평가(sf review)는 큰 문서(스웨거 약 40KB)를 통째로 넣으므로 문맥 32K
 llama-server -m ~/models/gpt-oss-20b-MXFP4.gguf -ngl 99 -c 32768 --host 127.0.0.1 --port 8082 --jinja
@@ -84,6 +85,7 @@ curl -s http://127.0.0.1:8081/v1/chat/completions -H 'Content-Type: application/
 
 - 시스템 wired 메모리는 0.5초마다 `vm_stat`으로 재서 최댓값을 적었다. GPU 버퍼는 llama.cpp 시작 로그 값이다.
 - Qwen3.6은 기본으로 생각(thinking) 과정을 `reasoning_content`에 먼저 쓴다. 출력 상한이 작으면 `content`가 비어 돌아올 수 있으니 상한을 넉넉히 준다.
+- Qwen3.5-9B는 생각 모드를 끄고 띄운다(T-22). 켜 두면 도구 호출을 생각 과정 안에 써서 호출이 실행되지 않고, OpenCode가 정상 종료로 끝난다(시범 T-09 시도 2~4).
 
 ## 6. 동시 적재 시험: 불가
 

@@ -15,7 +15,7 @@ import sys
 import threading
 from pathlib import Path
 
-from sf.adapters.process import FolderRunner, run_in
+from sf.adapters.process import FolderRunner, ProcessLimitExceeded, run_in
 from sf.production.ports import TestTally
 
 TEST_TIMEOUT = 600.0
@@ -62,6 +62,8 @@ class FolderSuite:
                                 *args], cwd, TEST_TIMEOUT)  # fmt: skip
         except subprocess.TimeoutExpired:
             return TestTally(0, 0, f"시간 초과 ({TEST_TIMEOUT:.0f}초)\n")
+        except ProcessLimitExceeded as exc:
+            return TestTally(0, 0, f"{exc}\n")
         output = result.stdout + result.stderr
         passed, total = tally(output)
         return TestTally(passed, total, output)

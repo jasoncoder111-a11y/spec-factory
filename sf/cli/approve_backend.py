@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable
+from datetime import datetime
 
 from sf.adapters.git import backend_target
 from sf.adapters.store import (
@@ -20,9 +21,10 @@ from sf.adapters.store import (
     SqliteIssueRepository,
 )
 from sf.approval.domain import CHECK_RESULTS, CheckAnswer, ReasonRequired, backend_checklist
-from sf.approval.services import BackendApproval, approve_backend
+from sf.approval.ports import ChangeHistory
+from sf.approval.services import BackendApproval, approve_backend, invalidate_backend
 from sf.cli.approve import _DECISION_TEXT, ApproveOptions, _choose, _decide, input_ended
-from sf.cli.output import LABELS, Item, Report, header
+from sf.cli.output import LABELS, MAX_FAILURES, Item, Report, header
 from sf.cli.project import RUNS_DIR, Project, usage_error
 from sf.gate.backend import ReviewNote
 from sf.production.domain import PlanNotApproved, PlanTask
@@ -39,6 +41,31 @@ _RESULTS = {
 }
 _RESULT_TEXT = dict(zip(CHECK_RESULTS, ("통과", "실패", "건너뜀"), strict=True))
 _TITLE_WIDTH = 60
+REAPPROVE = "sf gate backend 후 sf approve backend"
+
+
+def check_backend_approval(
+    report: Report,
+    conn: sqlite3.Connection,
+    history: ChangeHistory,
+    clock: Callable[[], datetime],
+) -> bool:
+    """main 의 backend 가 바뀌었으면 승인을 무효로 하고 까닭을 알린다. 무효로 했으면 True (T-22)."""
+    result = invalidate_backend(SqliteApprovalRepository(conn), history, clock)
+    if result is None:
+        return False
+    shown = result.files[:MAX_FAILURES]
+    rest = len(result.files) - len(shown)
+    why = result.reason or (
+        f"승인한 커밋 {result.commit[:12]} 뒤로 main 에서 파일 {len(result.files)}개가 바뀜"
+    )
+    more = (f"외 {rest}개 (전체: {RUNS_DIR}/{report.run_id}/)",) if rest else ()
+    message = f"backend 승인이 무효가 되었습니다 — {why} (BR-14)"
+    report.items.append(Item("warn", message, (*shown, *more, f"다시 승인: {REAPPROVE}")))
+    report.data["backend_invalidated"] = {
+        "commit": result.commit, "files": list(result.files), "reason": result.reason,
+    }  # fmt: skip
+    return True
 
 
 def _read_review(project: Project, run_key: str, commit: str) -> tuple[list[ReviewNote], list[str]]:
