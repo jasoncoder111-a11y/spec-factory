@@ -243,6 +243,136 @@ def test_workspace_lists_uncommitted_tests_only(tmp_path: Path) -> None:
     }
 
 
+# ---------------------------------------------------------------- 커밋하지 않은 파일 (PR #33 검토)
+
+
+def _git(root: Path, *args: str) -> str:
+    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def _repository(root: Path, files: dict[str, str]) -> GitWorkspace:
+    """files 를 main 에 커밋한 저장소."""
+    root.mkdir(parents=True, exist_ok=True)
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "config", "user.email", "sf@example.invalid")
+    _git(root, "config", "user.name", "sf")
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    return GitWorkspace(root)
+
+
+def test_run_stops_when_other_branch_has_uncommitted_files(
+    project: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """사용자가 고치던 파일이나 다른 이슈의 잔여물이 있으면 시작하지 않고 파일을 보인다."""
+    project.workspace.elsewhere = ("docs/메모.md",)
+    assert cli.main(["run", "11"]) == 3
+    assert "docs/메모.md" in capsys.readouterr().out
+    assert project.workspace.events == [] and project.agent.calls == []
+    assert project.rows("SELECT COUNT(*) FROM attempt") == [(0,)]
+    assert project.rows("SELECT state FROM issue WHERE github_number = 11") == [("waiting",)]
+
+
+def test_uncommitted_files_count_only_on_another_branch(tmp_path: Path) -> None:
+    """이슈 브랜치에 남은 파일은 끊긴 실행이라 이어서 한다. 확인만으로 인덱스를 바꾸지 않는다."""
+    ws = _repository(tmp_path, {"a.md": "1"})
+    assert ws.uncommitted_elsewhere("feature-11") == ()
+    (tmp_path / "a.md").write_text("2", encoding="utf-8")
+    _git(tmp_path, "add", "a.md")
+    (tmp_path / ".sf").mkdir()
+    (tmp_path / ".sf/log").write_text("x", encoding="utf-8")
+    assert ws.uncommitted_elsewhere("feature-11") == ("a.md",)
+    assert _git(tmp_path, "diff", "--cached", "--name-only").split() == ["a.md"]
+    ws.start_branch("feature-11")
+    assert ws.uncommitted_elsewhere("feature-11") == ()
+
+
+def test_files_set_aside_are_always_shown(
+    project: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """통과한 실행이라도 치운 파일과 stash 이름을 [주의]로 보인다."""
+    project.workspace.strays = [("backend/apps/x/views.py",)]
+    assert cli.main(["run", "11"]) == 0
+    out = capsys.readouterr().out
+    assert "[주의]" in out and "backend/apps/x/views.py" in out
+    assert "git stash" in out and "시도 1" in out
+
+
+def test_rejected_drafts_do_not_reach_the_next_issue(
+    project: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """사람 필요로 끝나면 거른 초안도 치워, 다음 이슈 브랜치로 따라가지 않게 한다."""
+    project.workspace.drafts = [{"tests/test_a.py": "def test_a():\n    pass\n"}] * 3
+    project.workspace.leftovers = ("tests/test_a.py",)
+    project.test_filter = lambda files: draft_findings(files, SPEC)
+    assert cli.main(["run", "11"]) == 2
+    assert [e for e in project.workspace.events if e.startswith("aside")]
+    out = capsys.readouterr().out
+    assert "[주의]" in out and "tests/test_a.py" in out
+
+
+def test_set_aside_all_cleans_the_folder(tmp_path: Path) -> None:
+    ws = _repository(tmp_path, {"app/views.py": "1"})
+    (tmp_path / "app/tests").mkdir()
+    (tmp_path / "app/tests/test_a.py").write_text("t", encoding="utf-8")
+    (tmp_path / "app/views.py").write_text("2", encoding="utf-8")
+    assert ws.set_aside_all("남은 파일") == ("app/tests/test_a.py", "app/views.py")
+    assert _git(tmp_path, "status", "--porcelain") == ""
+    assert "남은 파일" in _git(tmp_path, "stash", "list")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [("rm", "-q", "app/views.py"), ("mv", "app/views.py", "app/v2.py"), ("add", "-N", "app/n.py")],
+)
+def test_set_aside_survives_a_touched_index(tmp_path: Path, command: tuple[str, ...]) -> None:
+    """에이전트가 git rm·mv·add -N 을 해도 멈추지 않고, 구현 삭제가 테스트 커밋에 들지 않는다."""
+    ws = _repository(tmp_path, {"app/views.py": "길이가 있는 본문\n" * 5})
+    (tmp_path / "app/n.py").write_text("새 파일", encoding="utf-8")
+    (tmp_path / "app/tests").mkdir()
+    (tmp_path / "app/tests/test_a.py").write_text("t", encoding="utf-8")
+    _git(tmp_path, *command)
+    assert ws.set_aside_code("시도 1")
+    assert ws.commit_all("테스트 작성")
+    changed = _git(tmp_path, "show", "--format=", "--name-status", "--no-renames", "HEAD")
+    assert changed.split() == ["A", "app/tests/test_a.py"]
+
+
+def test_workspace_in_a_subfolder_uses_its_own_paths(tmp_path: Path) -> None:
+    """프로젝트가 저장소의 하위 폴더에 있어도 고친 파일을 찾고 치운다."""
+    _repository(tmp_path, {"pkg/app/views.py": "1", "pkg/app/tests/test_a.py": "1"})
+    for name in ("views.py", "tests/test_a.py"):
+        (tmp_path / "pkg/app" / name).write_text("2", encoding="utf-8")
+    ws = GitWorkspace(tmp_path / "pkg")
+    assert ws.set_aside_code("시도 1") == ("app/views.py",)
+    assert ws.pending_tests() == {"app/tests/test_a.py": "2"}
+
+
+def test_interrupted_plan_keeps_dependencies(tmp_path: Path) -> None:
+    """GitHub 이슈를 만들다 멈춰도 선행 작업은 이미 기록돼 있다."""
+
+    class Interrupted:
+        def create_issue(self, *args: object) -> int:
+            raise KeyboardInterrupt
+
+    conn = open_store(tmp_path / "factory.db")
+    seed(conn)
+    meta = "  관련: FR-01 · 의존: {} · 영역: be · 복잡도: 하\n"
+    plan = "- [ ] T-01 가\n" + meta.format("없음") + "- [ ] T-02 나\n" + meta.format("T-01")
+    repo = SqliteIssueRepository(conn)
+    plan_issues(repo, None, PKG, plan)
+    with pytest.raises(KeyboardInterrupt):
+        plan_issues(repo, Interrupted(), PKG, plan + "- [ ] T-03 다\n" + meta.format("T-02"))  # type: ignore[arg-type]
+    count = conn.execute("SELECT COUNT(*) FROM issue_dependency").fetchone()[0]
+    conn.close()
+    assert count == 2
+
+
 # ---------------------------------------------------------------- 프로세스 제한
 
 # 자기 자신을 다시 부르는 테스트 (T-08 사례). 제한이 고장 나도 컴퓨터를 채우지 않게 깊이를 막는다.

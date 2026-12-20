@@ -362,6 +362,16 @@ class SqliteIssueRepository:
             "UPDATE issue SET github_number = NULL, state = ? WHERE id = ?", (state, issue_id)
         )
 
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        self._conn.execute("COMMIT")
+
     def replan_issue(self, issue_id: str, task: PlanTask) -> None:
         self._conn.execute(
             "UPDATE issue SET title = ?, area = ? WHERE id = ?", (task.title, task.area, issue_id)

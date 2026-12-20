@@ -30,6 +30,7 @@ from sf.production.domain import (
     PlanNotApproved,
     PlanTask,
     RunVerdict,
+    UncommittedFiles,
     blocked_fe_count,
     branch_name,
     close_interrupted,
@@ -177,10 +178,12 @@ def plan_issues(
     skipped = len(tasks) - len(new)
     if dry_run:
         return PlanResult(len(new), skipped, 0, planned)
-    _refresh_waiting(repo, package_id, tasks)
-    rows = [(repo.add_issue(package_id, task, initial_state(task)), task) for task in new]
+    # GitHub 에서 멈춰도 선행 작업이 빠지지 않게 공장 DB 를 한 번에 먼저 쓴다 (T-22)
+    with repo.transaction():
+        _refresh_waiting(repo, package_id, tasks)
+        rows = [(repo.add_issue(package_id, task, initial_state(task)), task) for task in new]
+        _record_dependencies(repo, package_id, tasks)
     created = _publish_all(repo, tracker, rows)
-    _record_dependencies(repo, package_id, tasks)
     return PlanResult(created, skipped, len(new) - created, planned)
 
 
@@ -394,6 +397,14 @@ class AttemptReport:
     rejected_tests: tuple[str, ...] = ()  # 커밋 전에 거른 테스트와 까닭 (T-22)
 
 
+@dataclass(frozen=True)
+class SetAside:
+    """공장이 작업 폴더에서 치워 둔 파일. label 은 되살릴 때 찾는 이름이다 (T-22)."""
+
+    label: str
+    paths: tuple[str, ...]
+
+
 @dataclass
 class RunOutcome:
     """sf run 한 번의 결과."""
@@ -408,6 +419,12 @@ class RunOutcome:
     mock_url: str | None = None
     mock_error: str | None = None
     branch: str | None = None  # PR 없이 검토 대기로 둔 브랜치 (원격 없는 프로젝트)
+    set_aside: list[SetAside] = field(default_factory=list)  # 치운 파일은 늘 알린다 (T-22)
+
+
+def _branch_of(issue: RunIssue) -> str:
+    number = issue.github_number
+    return branch_name(number) if number else f"feature-{issue.task_key}"
 
 
 @dataclass
@@ -439,11 +456,7 @@ class _IssueRun:
 
     @property
     def branch(self) -> str:
-        return (
-            branch_name(self.issue.github_number or 0)
-            if self.issue.github_number
-            else (f"feature-{self.issue.task_key}")
-        )
+        return _branch_of(self.issue)
 
     @property
     def issue_dir(self) -> Path:
@@ -628,10 +641,17 @@ def _test_attempt(run: _IssueRun, keys: Sequence[str]) -> str | None:
     return context if committed else ""
 
 
+def _note_aside(run: _IssueRun, label: str, paths: tuple[str, ...]) -> tuple[str, ...]:
+    if paths:
+        run.outcome.set_aside.append(SetAside(label, paths))
+    return paths
+
+
 def _reject_drafts(run: _IssueRun, seq: int) -> tuple[str, ...]:
     """구현 파일은 치워 두고 테스트만 거른다. 테스트가 하나도 없으면 그것이 까닭이다 (T-22)."""
     workspace = run.ports.workspace
-    moved = workspace.set_aside_code(f"sf {run.label} 시도 {seq}: 테스트 단계에서 쓴 구현")
+    label = f"sf {run.label} 시도 {seq}: 테스트 단계에서 쓴 구현"
+    moved = _note_aside(run, label, workspace.set_aside_code(label))
     drafts = workspace.pending_tests()
     if any(Path(path).name != "__init__.py" for path in drafts):
         return run.ports.test_filter(drafts)
@@ -757,6 +777,9 @@ def _agent_loop(run: _IssueRun) -> None:
             return
         failures = _failure_text(gate.failed)
     run.outcome.verdict = "needs_human"
+    # 거른 초안이 남으면 다음 이슈 브랜치로 따라가 그 이슈까지 실패시킨다 (T-22)
+    label = f"sf {run.label} {run.request.run_key}: 사람 필요로 끝날 때 남은 파일"
+    _note_aside(run, label, run.ports.workspace.set_aside_all(label))
 
 
 def _human_attempt(run: _IssueRun) -> None:
@@ -799,12 +822,15 @@ def run_issue(
     """이슈 하나를 브랜치 → 문서 부분 → 계획 → 테스트 → 구현 → 관문 → PR 로 돈다 (F-06).
 
     fe 이슈는 backend 승인이 유효해야 시작한다(BackendNotApproved). 끝난 이슈는 IssueNotRunnable.
+    다른 브랜치에 커밋하지 않은 파일이 있으면 시작하지 않는다(UncommittedFiles).
     """
     repo = ports.repo
     outcome = RunOutcome(None, "idle")
     issue = _select(repo, request, outcome)
     if issue is None:
         return outcome
+    if not request.human and (left := ports.workspace.uncommitted_elsewhere(_branch_of(issue))):
+        raise UncommittedFiles(left)
     outcome.issue = issue
     with repo.transaction():
         run_id = repo.start_run(request.run_key, request.device, clock().isoformat())

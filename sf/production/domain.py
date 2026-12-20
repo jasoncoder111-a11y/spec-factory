@@ -218,6 +218,14 @@ class IssueNotRunnable(Exception):
         super().__init__(f"#{number} 은 실행할 수 없습니다 ({reason})")
 
 
+class UncommittedFiles(Exception):
+    """다른 브랜치에 커밋하지 않은 파일이 있어 이슈 브랜치로 옮겨 갈 수 없다 (T-22, 종료 3)."""
+
+    def __init__(self, paths: Sequence[str]) -> None:
+        self.paths = tuple(paths)
+        super().__init__(f"커밋하지 않은 파일이 {len(self.paths)}개 있습니다")
+
+
 class RunnableIssue(Protocol):
     """실행 대상 판정에 필요한 이슈의 값."""
 

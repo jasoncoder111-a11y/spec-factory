@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from sf.adapters.process import FolderRunner, Runner, run_command, run_in
@@ -50,18 +51,35 @@ class GitWorkspace:
 
     def _pending(self) -> list[str]:
         """아직 커밋하지 않은 파일. 실행 기록 폴더 .sf/ 는 뺀다."""
-        changed = self._git("diff", "--name-only", "-z", "HEAD")
+        changed = self._git("diff", "--name-only", "--no-renames", "--relative", "-z", "HEAD")
         added = self._git("ls-files", "--others", "--exclude-standard", "-z")
         return sorted({p for p in (changed + "\0" + added).split("\0")
                        if p and not p.startswith(".sf/")})  # fmt: skip
 
-    def set_aside_code(self, label: str) -> tuple[str, ...]:
-        """테스트가 아닌 바뀐 파일을 git stash 에 넣는다. 지우지 않아 되살릴 수 있다 (T-22)."""
-        paths = tuple(p for p in self._pending() if "tests" not in Path(p).parts
-                      and not is_test_file(p))  # fmt: skip
+    def uncommitted_elsewhere(self, branch: str) -> tuple[str, ...]:
+        """지금 다른 브랜치에 있으면 커밋하지 않은 파일. branch 위의 것은 이어서 할 일이다."""
+        current = self._run(["git", "symbolic-ref", "--short", "-q", "HEAD"], self._root, None)
+        return () if current.stdout.strip() == branch else tuple(self._pending())
+
+    def _set_aside(self, label: str, chosen: Callable[[str], bool]) -> tuple[str, ...]:
+        """고른 파일을 git stash 에 넣는다. 지우지 않아 되살릴 수 있다 (T-22).
+
+        에이전트가 git rm·mv·add -N 을 했으면 stash 가 실패하거나 지운 파일이 빠지므로
+        인덱스를 먼저 비운다. 작업 폴더의 내용은 바뀌지 않는다.
+        """
+        self._git("reset", "-q")
+        paths = tuple(p for p in self._pending() if chosen(p))
         if paths:
             self._git("stash", "push", "-q", "--include-untracked", "-m", label, "--", *paths)
         return paths
+
+    def set_aside_code(self, label: str) -> tuple[str, ...]:
+        return self._set_aside(
+            label, lambda p: "tests" not in Path(p).parts and not is_test_file(p)
+        )
+
+    def set_aside_all(self, label: str) -> tuple[str, ...]:
+        return self._set_aside(label, lambda p: True)
 
     def pending_tests(self) -> dict[str, str]:
         """아직 커밋하지 않은(고쳤거나 새로 만든) 테스트 파일의 경로와 본문 (T-22)."""

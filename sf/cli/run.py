@@ -28,7 +28,12 @@ from sf.cli.project import CONFIG_FILE, RUNS_DIR, Project, usage_error
 from sf.cli.review import DEFAULT_AUTHOR, DEFAULT_SERVER, _models_section
 from sf.gate.backend import GUIDE_PATH
 from sf.gate.drafts import draft_findings
-from sf.production.domain import BackendNotApproved, IssueNotRunnable, parse_plan_tasks
+from sf.production.domain import (
+    BackendNotApproved,
+    IssueNotRunnable,
+    UncommittedFiles,
+    parse_plan_tasks,
+)
 from sf.production.ports import (
     CodingAgent,
     ContextSource,
@@ -241,7 +246,11 @@ def _report(report: Report, issue: RunIssue, outcome: RunOutcome, options: RunOp
         retries=outcome.retries,
         human=options.human,
         mock_url=outcome.mock_url,
+        set_aside=[{"label": a.label, "paths": list(a.paths)} for a in outcome.set_aside],
     )  # fmt: skip
+    for aside in outcome.set_aside:
+        message = f"파일 {len(aside.paths)}개를 git stash 에 치워 둠 (이름: {aside.label})"
+        report.items.append(Item("warn", message, aside.paths))
     changed = outcome.attempts[-1].changed_tests if outcome.attempts else ()
     if changed:
         message = f"테스트 작성 뒤 바뀐 테스트 {len(changed)}건 — 검토 때 확인 (BR-21)"
@@ -307,6 +316,9 @@ def run_run(
         return
     except IssueNotRunnable as exc:
         usage_error(report, str(exc), "sf status")
+        return
+    except UncommittedFiles as exc:
+        usage_error(report, f"{exc}: {', '.join(exc.paths)}", "커밋하거나 git stash 한 뒤 sf run")
         return
     if outcome.issue is None:
         _idle(report, outcome, invalidated)

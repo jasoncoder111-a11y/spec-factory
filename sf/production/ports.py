@@ -86,6 +86,8 @@ class IssueRepository(Protocol):
         """GitHub 번호를 비우고 state 로 되돌린다 (T-33, AC-18.3)."""
         ...
 
+    def transaction(self) -> AbstractContextManager[None]: ...
+
     def replan_issue(self, issue_id: str, task: PlanTask) -> None:
         """제목·영역을 계획대로 고치고 선행 작업을 비운다 (T-22)."""
         ...
@@ -134,6 +136,14 @@ class Workspace(Protocol):
     """대상 프로젝트의 git 작업 폴더."""
 
     def start_branch(self, name: str) -> None: ...
+
+    def uncommitted_elsewhere(self, branch: str) -> tuple[str, ...]:
+        """branch 가 아닌 곳에서 커밋하지 않은 파일. branch 위라면 빈 튜플 (T-22)."""
+        ...
+
+    def set_aside_all(self, label: str) -> tuple[str, ...]:
+        """커밋하지 않은 파일을 모두 치우고(되살릴 수 있게) 그 경로를 돌려준다 (T-22)."""
+        ...
 
     def set_aside_code(self, label: str) -> tuple[str, ...]:
         """테스트가 아닌 바뀐 파일을 치우고(되살릴 수 있게) 그 경로를 돌려준다 (T-22)."""
