@@ -47,12 +47,24 @@ class GitWorkspace:
             "checkout", "-q", "-b", name
         )
 
-    def pending_tests(self) -> dict[str, str]:
-        """아직 커밋하지 않은(고쳤거나 새로 만든) 테스트 파일의 경로와 본문 (T-22)."""
+    def _pending(self) -> list[str]:
+        """아직 커밋하지 않은 파일. 실행 기록 폴더 .sf/ 는 뺀다."""
         changed = self._git("diff", "--name-only", "-z", "HEAD")
         added = self._git("ls-files", "--others", "--exclude-standard", "-z")
-        paths = {p for p in (changed + "\0" + added).split("\0") if p and is_test_file(p)}
-        files = {path: self._root / path for path in sorted(paths)}
+        return sorted({p for p in (changed + "\0" + added).split("\0")
+                       if p and not p.startswith(".sf/")})  # fmt: skip
+
+    def set_aside_code(self, label: str) -> tuple[str, ...]:
+        """테스트가 아닌 바뀐 파일을 git stash 에 넣는다. 지우지 않아 되살릴 수 있다 (T-22)."""
+        paths = tuple(p for p in self._pending() if "tests" not in Path(p).parts
+                      and not is_test_file(p))  # fmt: skip
+        if paths:
+            self._git("stash", "push", "-q", "--include-untracked", "-m", label, "--", *paths)
+        return paths
+
+    def pending_tests(self) -> dict[str, str]:
+        """아직 커밋하지 않은(고쳤거나 새로 만든) 테스트 파일의 경로와 본문 (T-22)."""
+        files = {path: self._root / path for path in self._pending() if is_test_file(path)}
         return {p: f.read_text(encoding="utf-8", errors="replace")
                 for p, f in files.items() if f.is_file()}  # fmt: skip
 

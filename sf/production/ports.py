@@ -135,6 +135,10 @@ class Workspace(Protocol):
 
     def start_branch(self, name: str) -> None: ...
 
+    def set_aside_code(self, label: str) -> tuple[str, ...]:
+        """테스트가 아닌 바뀐 파일을 치우고(되살릴 수 있게) 그 경로를 돌려준다 (T-22)."""
+        ...
+
     def pending_tests(self) -> dict[str, str]:
         """아직 커밋하지 않은 테스트 파일 (경로 → 본문, T-22)."""
         ...

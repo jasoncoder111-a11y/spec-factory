@@ -102,12 +102,16 @@ class FakeWorkspace:
     commits: int = 0
     remote: bool = True
     drafts: list[dict[str, str]] = field(default_factory=list)  # 시도마다 쓴 테스트 파일
+    strays: list[tuple[str, ...]] = field(default_factory=list)  # 시도마다 잘못 쓴 구현 파일
 
     def start_branch(self, name: str) -> None:
         self.events.append(f"branch {name}")
 
+    def set_aside_code(self, label: str) -> tuple[str, ...]:
+        return self.strays.pop(0) if self.strays else ()
+
     def pending_tests(self) -> dict[str, str]:
-        return self.drafts.pop(0) if self.drafts else {}
+        return self.drafts.pop(0) if self.drafts else {"backend/apps/x/tests/test_x.py": ""}
 
     def commit_all(self, message: str) -> str | None:
         self.commits += 1

@@ -400,3 +400,55 @@ def test_reply_timeout_covers_the_largest_answer() -> None:
 
     OpenAICompatibleServer("llama.cpp", "m", transport=transport).chat([], PLAN_MAX_TOKENS)
     assert waited[0] >= PLAN_MAX_TOKENS / 5
+
+
+def test_test_stage_without_tests_retries_with_the_reason(tmp_path: Path) -> None:
+    """테스트 단계에서 구현만 쓰면 커밋하지 않고, 까닭을 다음 프롬프트에 넣는다."""
+    world = _world(tmp_path, gate=[True])
+    world.workspace.drafts = [{}, {"backend/apps/x/tests/test_x.py": "def test_x(): assert f()"}]
+    world.workspace.strays = [("backend/apps/x/views.py",)]
+    outcome = run_issue(world.ports(), _request(tmp_path, number=11), _clock)
+    assert [a.outcome for a in outcome.attempts][:2] == ["fail", "pass"]
+    assert "구현 파일만 고쳤다: backend/apps/x/views.py" in outcome.attempts[0].rejected_tests[0]
+    assert "테스트 파일(test_*.py)을 하나도 쓰지 않았다" in world.agent.calls[1][1]
+
+
+def test_set_aside_code_keeps_tests_and_can_be_restored(tmp_path: Path) -> None:
+    """구현 파일만 stash 로 옮긴다. 테스트와 .sf/ 는 그대로이고 구현은 되살릴 수 있다."""
+
+    def git(*args: str) -> str:
+        done = subprocess.run(["git", "-C", str(tmp_path), *args], capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    files = {"app/views.py": "old", "app/tests/test_v.py": "t", ".sf/run.json": "{}",
+             "app/new.html": "n", "app/tests/data.json": "{}"}  # fmt: skip
+    for name in files:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "app/views.py").write_text("base")
+    git("add", "app/views.py")
+    git("commit", "-q", "-m", "base")
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    ws = GitWorkspace(tmp_path)
+    assert ws.set_aside_code("시도 1") == ("app/new.html", "app/views.py")
+    assert (tmp_path / "app/views.py").read_text() == "base"
+    left = {n for n in files if (tmp_path / n).exists()}
+    assert left == set(files) - {"app/new.html"}
+    assert "시도 1" in git("stash", "list")
+    git("stash", "pop", "-q")
+    assert (tmp_path / "app/views.py").read_text() == "old"
+    assert ws.set_aside_code("x") and ws.set_aside_code("x") == ()
+
+
+def test_agent_may_not_open_or_kill_servers() -> None:
+    """에이전트가 개발 서버를 외부 주소로 열거나 남의 프로세스를 이름으로 죽이지 못한다."""
+    template = Path(__file__).parents[1] / "templates/project/opencode.json"
+    rules = json.loads(template.read_text(encoding="utf-8"))["permission"]["bash"]
+    assert list(rules)[0] == "*"  # 나중 규칙이 이긴다
+    assert {k for k, v in rules.items() if v == "deny"} == {
+        "*runserver*", "*0.0.0.0*", "*pkill*", "*killall*"
+    }  # fmt: skip

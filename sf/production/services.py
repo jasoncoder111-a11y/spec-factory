@@ -327,7 +327,7 @@ def ask_model(server: ModelServer, messages: Sequence[ChatMessage], max_tokens: 
 
 # ---------------------------------------------------------------- T-14 이슈 실행 루프
 
-PROMPT_VERSION = "t22-v1"
+PROMPT_VERSION = "t22-v2"
 # 사람 시도의 기록 형식. 이 값이 있으면 started_at 이 고치기 시작한 시각이다 (T-22).
 HUMAN_RECORD_VERSION = "human-t22"
 
@@ -553,16 +553,20 @@ def _rejected_note(run: _IssueRun) -> str:
     if not run.rejected_tests:
         return ""
     listed = "\n".join(f"- {line}" for line in run.rejected_tests)
-    return f"\n지난번에 쓴 테스트가 아래 까닭으로 걸러졌다. 그 파일을 고쳐라:\n{listed}\n"
+    return f"\n지난번 시도가 아래 까닭으로 걸러졌다. 고쳐라:\n{listed}\n"
 
 
 def _test_prompt(run: _IssueRun, context: str) -> str:
     return (
         f"이슈 #{run.label} {run.issue.title} 의 테스트만 작성하라. 구현 코드는 쓰지 않는다.\n"
+        f"`backend/apps/<앱>/tests/` 아래 test_*.py 만 만들거나 고친다. 다른 파일은 치워진다.\n"
+        f"서버를 띄우지 말고 Django 테스트 클라이언트로 확인하라.\n"
         f"완료 조건마다 구현 전에는 실패하고 구현하면 통과하는 테스트가 하나 이상 있어야 한다.\n"
         f"늘 실패하는 자리표시 테스트와 명세에 없는 API 주소·필드는 쓰지 마라.\n"
         f"테스트 파일 docstring 에 {run.issue.task_key} 와 관련 ID 를 적어라 (추적성 검사 11).\n\n"
-        f"{_work(run.task)}완료 조건:\n{_conditions(run.task)}\n\n계획:\n{run.plan}\n\n"
+        f"완료 조건:\n{_conditions(run.task)}\n\n"
+        f"아래는 다음 단계에서 구현할 내용이다. 지금 만들지 말고 확인할 것만 참고하라.\n"
+        f"{_work(run.task)}구현 계획:\n{run.plan}\n\n"
         f"관련 문서:\n{context}\n{run.mock_note}{_rejected_note(run)}"
     )
 
@@ -611,7 +615,7 @@ def _test_attempt(run: _IssueRun, keys: Sequence[str]) -> str | None:
         attempt.close(close_interrupted())
         return None
     attempt.stage("test", attempt.response_path)
-    run.rejected_tests = run.ports.test_filter(run.ports.workspace.pending_tests())
+    run.rejected_tests = _reject_drafts(run, attempt.seq)
     if run.rejected_tests:
         attempt.rejected_tests = run.rejected_tests
         listed = "\n".join(run.rejected_tests) + "\n"
@@ -621,6 +625,17 @@ def _test_attempt(run: _IssueRun, keys: Sequence[str]) -> str | None:
     committed = run.test_commit is not None
     attempt.close(close_judged(committed))
     return context if committed else ""
+
+
+def _reject_drafts(run: _IssueRun, seq: int) -> tuple[str, ...]:
+    """구현 파일은 치워 두고 테스트만 거른다. 테스트가 하나도 없으면 그것이 까닭이다 (T-22)."""
+    workspace = run.ports.workspace
+    moved = workspace.set_aside_code(f"sf {run.label} 시도 {seq}: 테스트 단계에서 쓴 구현")
+    drafts = workspace.pending_tests()
+    if any(Path(path).name != "__init__.py" for path in drafts):
+        return run.ports.test_filter(drafts)
+    wrote = f" 구현 파일만 고쳤다: {', '.join(moved)}" if moved else ""
+    return (f"테스트 파일(test_*.py)을 하나도 쓰지 않았다.{wrote}",)
 
 
 def _test_message(run: _IssueRun) -> str:
