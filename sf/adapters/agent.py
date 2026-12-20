@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from sf.adapters.process import FolderRunner, run_in
+from sf.adapters.process import FolderRunner, ProcessLimitExceeded, run_in
 from sf.production.ports import AgentRun, ModelServerDown
 
 AGENT_TIMEOUT = 3600.0
@@ -70,6 +70,9 @@ class OpenCodeAgent:
         except subprocess.TimeoutExpired:
             transcript.write_text(f"시간 초과 ({AGENT_TIMEOUT:.0f}초)\n", encoding="utf-8")
             return AgentRun(False, "시간 초과")
+        except ProcessLimitExceeded as exc:
+            transcript.write_text(f"{exc}\n", encoding="utf-8")
+            return AgentRun(False, "하위 프로세스 개수 초과")
         except OSError as exc:
             transcript.write_text(f"opencode 실행 불가: {exc}\n", encoding="utf-8")
             return AgentRun(False, "opencode 실행 불가")

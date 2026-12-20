@@ -109,7 +109,7 @@ erDiagram
 | 작업 | `issue` | → package, task_key, github_number, title, area, state, retry_count, branch, pr_number, synced_at | task_key는 패키지 안에서 유일(AC-05.1). state·area는 §1.3 |
 | 작업 | `issue_dependency` | → issue, → depends_on | 복합 기본 키, 자기 참조 금지. 순환 금지(BR-08)는 서비스가 확인 |
 | 작업 | `model_profile` | model_hash, quantization, context_length, sampling, license, model_card_path | 바꾸지 않는다. 설정이 바뀌면 새 행 |
-| 작업 | `attempt` | → issue, seq, role, author, → model_profile, prompt_version, prompt_path, response_path, outcome, counted, started_at, ended_at | role ∈ test·implement. author ∈ agent·human(BR-23). outcome ∈ pass·fail·aborted. 모델 서버 중단은 counted=0 (BR-10, AC-07.1) |
+| 작업 | `attempt` | → issue, seq, role, author, → model_profile, prompt_version, prompt_path, response_path, outcome, counted, started_at, ended_at | role ∈ test·implement. author ∈ agent·human(BR-23). outcome ∈ pass·fail·aborted. 사람 시도는 prompt_version이 `human-t22`이면 started_at이 고치기 시작한 시각이다(그 값이 없는 옛 기록은 시간을 모른다). 모델 서버 중단은 counted=0 (BR-10, AC-07.1) |
 | 실행 | `run` | run_key, kind, device, commit_sha, started_at, ended_at, verdict | run_key 유일(RUN-yyyymmdd-n). kind ∈ run·gate·build·replay·bench |
 | 실행 | `gate_result` | → run, → attempt(선택), gate, verdict | gate ∈ issue·backend·build. 이슈 관문은 attempt 필수 |
 | 실행 | `check_result` | → gate_result, check_no, check_name, tool, tool_version, verdict, metric, output_path | check_no는 PRD §7.2 표의 번호(1~17). output_path 필수 (BR-11) |

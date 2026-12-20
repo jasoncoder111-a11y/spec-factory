@@ -225,7 +225,7 @@ $ sf status 12
 
 자세히: .sf/runs/RUN-20270112-1/12/attempt-3/ (prompt.md, response.md, gate.json, dev.log)
 멈춘 이슈: #13, #15
-다음: 명세를 고치면 sf approve domain 후 sf run 12 · 코드를 직접 고치면 커밋 후 sf run 12 --human
+다음: 명세를 고치면 sf approve domain 후 sf run 12 · 코드를 직접 고치면 커밋 후 sf run 12 --human --minutes <분>
 ```
 
 ## 6. WF-F07 승인 · WF-F08 Windows 빌드 · WF-F09 증거 요약 · WF-F10 영향 범위
@@ -494,7 +494,7 @@ v0.1에서 나온 후보는 모두 PRD v0.4에 반영했습니다.
 | --- | --- | --- |
 | 종료 코드 0/1/2/3과 모든 명령의 `--json` | §3.1 | NFR-15 (상세는 명령 인터페이스 명세) |
 | `sf sync` (GitHub 재연결 후 이슈·PR 동기화) | WF-F01 | F-05, AC-05.5, AC-01.4 |
-| `sf run --verbose`, `sf run <번호> --human` (사람 작성 커밋 표시) | WF-F04, F06 | AC-06.5, AC-06.6 |
+| `sf run --verbose`, `sf run <번호> --human --minutes <분>` (사람 작성 커밋 표시) | WF-F04, F06 | AC-06.5, AC-06.6 |
 | 문서 승인 때 평가 지적별 "반영함/반영 안 함(사유)" 기록 | WF-F03, F07 | AC-09.5 |
 | 승인 항목 "건너뜀"은 의견 필수, 실패 항목은 새 이슈로 | WF-F07 | AC-09.6 |
 | `sf plan --from-impact <ID>` | WF-F10 | AC-18.3 |

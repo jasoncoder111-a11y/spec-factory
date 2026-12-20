@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from sf.adapters.process import ProcessLimitExceeded, run_in
 from sf.gate.domain import ModelInfo, SchemaEntry
 
 SETTINGS_MODULE = "config.settings.dev"
@@ -88,15 +89,13 @@ class DjangoBackend:
         }
         with tempfile.TemporaryDirectory(prefix="sf-docsync-") as tmp:
             db = str(Path(tmp) / "inspect.sqlite3")
-            done = subprocess.run(  # nosec B603
-                [sys.executable, "-c", INSPECT_SCRIPT, db],
-                cwd=self._dir,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=TIMEOUT_SECONDS,
-                check=False,
-            )
+            command = [sys.executable, "-c", INSPECT_SCRIPT, db]
+            try:
+                done = run_in(command, self._dir, TIMEOUT_SECONDS, env)
+            except ProcessLimitExceeded as exc:
+                raise BackendInspectionError(str(exc)) from exc
+            except subprocess.TimeoutExpired as exc:
+                raise BackendInspectionError(f"시간 초과 ({TIMEOUT_SECONDS}초)") from exc
         if done.returncode != 0:
             raise BackendInspectionError(done.stderr[-STDERR_TAIL:])
         lines = done.stdout.strip().splitlines()

@@ -131,6 +131,10 @@ class Workspace(Protocol):
 
     def start_branch(self, name: str) -> None: ...
 
+    def pending_tests(self) -> dict[str, str]:
+        """아직 커밋하지 않은 테스트 파일 (경로 → 본문, T-22)."""
+        ...
+
     def commit_all(self, message: str) -> str | None:
         """바뀐 파일을 모두 커밋하고 커밋 해시를 돌려준다. 바뀐 것이 없으면 None."""
         ...
@@ -215,6 +219,10 @@ class ContextSource(Protocol):
     """관련 ID 의 문서 부분만 꺼낸다 (AC-06.2)."""
 
     def excerpt(self, keys: Sequence[str]) -> str: ...
+
+    def screen(self, keys: Sequence[str]) -> str:
+        """화면 이슈에 넘길 것: 와이어프레임 해당 부분과 통합 가이드만 (T-22)."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -380,6 +388,17 @@ class FailedCheck:
 
 
 @dataclass(frozen=True)
+class AttemptTime:
+    """시도 하나에 든 시간의 원자료 (T-22). 사람 시도는 기록 형식이 없으면 시간을 모른다."""
+
+    issue_id: str
+    author: str
+    record_version: str | None
+    started_at: str
+    ended_at: str | None
+
+
+@dataclass(frozen=True)
 class AttemptTrace:
     """시도 하나의 결과와 기록 위치, 실패 검사 (T-32, AC-14.2)."""
 
@@ -401,6 +420,8 @@ class IssueDetailRepository(Protocol):
     def attempt_traces(self, issue_id: str) -> list[AttemptTrace]:
         """시도 순서대로. 실패 검사는 그 시도의 이슈 관문 결과에서."""
         ...
+
+    def attempt_times(self, package_id: str) -> list[AttemptTime]: ...
 
     def dependents(self, issue_id: str) -> list[DetailIssue]:
         """이 이슈에 의존하는 이슈들."""

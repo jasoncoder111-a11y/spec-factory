@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from sf.adapters.process import FolderRunner, Runner, run_command, run_in
+from sf.gate.protection import is_test_file
 from sf.production.ports import TrackerUnavailable
 
 
@@ -45,6 +46,15 @@ class GitWorkspace:
         self._git("checkout", "-q", name) if exists.returncode == 0 else self._git(
             "checkout", "-q", "-b", name
         )
+
+    def pending_tests(self) -> dict[str, str]:
+        """아직 커밋하지 않은(고쳤거나 새로 만든) 테스트 파일의 경로와 본문 (T-22)."""
+        changed = self._git("diff", "--name-only", "-z", "HEAD")
+        added = self._git("ls-files", "--others", "--exclude-standard", "-z")
+        paths = {p for p in (changed + "\0" + added).split("\0") if p and is_test_file(p)}
+        files = {path: self._root / path for path in sorted(paths)}
+        return {p: f.read_text(encoding="utf-8", errors="replace")
+                for p, f in files.items() if f.is_file()}  # fmt: skip
 
     def commit_all(self, message: str) -> str | None:
         """실행 기록 폴더 .sf/ 는 커밋하지 않는다(공장 기록은 공장 DB 와 .sf/runs 에만 둔다)."""

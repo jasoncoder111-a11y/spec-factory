@@ -19,6 +19,7 @@ from sf.gate.backend import BackendChecks
 from sf.production.domain import AttemptClose, PlanTask
 from sf.production.ports import (
     AttemptRow,
+    AttemptTime,
     AttemptTrace,
     DetailIssue,
     FailedCheck,
@@ -715,6 +716,14 @@ class SqliteIssueDetailRepository:
             AttemptTrace(seq, role, author, outcome, prompt, self._failed(str(attempt_id)))
             for attempt_id, seq, role, author, outcome, prompt in rows
         ]
+
+    def attempt_times(self, package_id: str) -> list[AttemptTime]:
+        rows = self._conn.execute(
+            "SELECT a.issue_id, a.author, a.prompt_version, a.started_at, a.ended_at "
+            "FROM attempt a JOIN issue i ON i.id = a.issue_id WHERE i.package_id = ?",
+            (package_id,),
+        )
+        return [AttemptTime(*row) for row in rows]
 
     def _failed(self, attempt_id: str) -> tuple[FailedCheck, ...]:
         rows = self._conn.execute(

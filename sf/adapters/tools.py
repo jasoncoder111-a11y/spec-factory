@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from sf.adapters.django_backend import BackendInspectionError, DjangoBackend
-from sf.adapters.process import FolderRunner, run_in
+from sf.adapters.process import FolderRunner, ProcessLimitExceeded, run_in
 from sf.gate.domain import ENT_RE
 from sf.gate.ports import BackendInspector
 from sf.gate.protection import FileChange, protection_findings
@@ -133,6 +133,8 @@ class _Tools:
             result = self._run(args, cwd or self.backend, GATE_TIMEOUT)
         except subprocess.TimeoutExpired:
             return _Run(None, f"시간 초과 ({GATE_TIMEOUT:.0f}초): {' '.join(args[:3])}\n")
+        except ProcessLimitExceeded as exc:
+            return _Run(None, f"{exc}: {' '.join(args[:3])}\n")
         except OSError as exc:
             return _Run(None, f"실행 불가: {exc}\n")
         return _Run(result.returncode, result.stdout + result.stderr)

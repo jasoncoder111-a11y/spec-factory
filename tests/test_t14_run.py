@@ -101,9 +101,13 @@ class FakeWorkspace:
     events: list[str] = field(default_factory=list)
     commits: int = 0
     remote: bool = True
+    drafts: list[dict[str, str]] = field(default_factory=list)  # 시도마다 쓴 테스트 파일
 
     def start_branch(self, name: str) -> None:
         self.events.append(f"branch {name}")
+
+    def pending_tests(self) -> dict[str, str]:
+        return self.drafts.pop(0) if self.drafts else {}
 
     def commit_all(self, message: str) -> str | None:
         self.commits += 1
@@ -171,6 +175,9 @@ class FakeContext:
         self.asked.append(tuple(keys))
         return "\n".join(f"### {k}\n{k} 본문" for k in keys)
 
+    def screen(self, keys: Sequence[str]) -> str:
+        return "와이어프레임 절과 통합 가이드"
+
 
 @dataclass
 class FakeModel:
@@ -223,6 +230,7 @@ class World:
     context: FakeContext
     model: FakeModel
     mock: Any = None
+    test_filter: Any = lambda files: ()
 
     def ports(self) -> RunPorts:
         return RunPorts(
@@ -234,6 +242,7 @@ class World:
             self.context,
             self.model,
             self.mock,
+            self.test_filter,
         )
 
     def rows(self, sql: str) -> list[tuple[object, ...]]:
@@ -532,7 +541,7 @@ def test_changed_tests_are_listed_in_the_pr(tmp_path: Path) -> None:
 def test_cli_run_shows_changed_tests(project: World, capsys: pytest.CaptureFixture[str]) -> None:
     """SC-03.E1a: 원격이 없으면 PR 이 없으므로 화면에서도 목록을 보인다."""
     project.gate.changed_tests = ("tests/test_ops.py:3 단언 약화",)
-    assert cli.main(["run", "11", "--human"]) == 0
+    assert cli.main(["run", "11", "--human", "--minutes", "5"]) == 0
     out = capsys.readouterr().out
     assert "바뀐 테스트 1건" in out and "tests/test_ops.py:3 단언 약화" in out
 
@@ -644,7 +653,7 @@ def test_cli_run_server_down_exit_one(project: World, capsys: pytest.CaptureFixt
 
 
 def test_cli_run_human_option(project: World, capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["run", "11", "--human"]) == 0
+    assert cli.main(["run", "11", "--human", "--minutes", "5"]) == 0
     assert "사람 작성" in capsys.readouterr().out
     assert project.rows("SELECT author FROM attempt") == [("human",)]
 

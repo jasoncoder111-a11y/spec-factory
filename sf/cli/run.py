@@ -24,6 +24,8 @@ from sf.cli.check import DOCS_DIR, _read_docs
 from sf.cli.output import LABELS, Item, Report, header
 from sf.cli.project import CONFIG_FILE, RUNS_DIR, Project, usage_error
 from sf.cli.review import DEFAULT_AUTHOR, DEFAULT_SERVER, _models_section
+from sf.gate.backend import GUIDE_PATH
+from sf.gate.drafts import draft_findings
 from sf.production.domain import BackendNotApproved, IssueNotRunnable, parse_plan_tasks
 from sf.production.ports import (
     CodingAgent,
@@ -36,8 +38,15 @@ from sf.production.ports import (
     RunIssue,
     Workspace,
 )
-from sf.production.services import AttemptReport, RunOutcome, RunPorts, RunRequest, run_issue
-from sf.spec.domain import excerpt
+from sf.production.services import (
+    AttemptReport,
+    RunOutcome,
+    RunPorts,
+    RunRequest,
+    TestFilter,
+    run_issue,
+)
+from sf.spec.domain import excerpt, screen_excerpt
 
 DEFAULT_AUTHOR_URL = "http://127.0.0.1:8081"
 # docs/env.md §3: 주 모델 파일과 크기. 큰 파일을 실행마다 해시하지 않고 이름·크기로 식별한다.
@@ -75,7 +84,8 @@ class RunAdapters:
     pulls: PullRequests
     context: ContextSource
     model: ModelServer
-    mock: MockServer | None = None
+    mock: MockServer | None
+    test_filter: TestFilter
 
 
 @dataclass(frozen=True)
@@ -87,20 +97,41 @@ class RunOptions:
     max_retry: int
     make_adapters: Callable[[Project, RunConfig], RunAdapters]
     clock: Callable[[], datetime]
+    human_minutes: int | None = None
 
 
 class SpecExcerpt:
     """docs/ 의 문서 8종에서 관련 ID 부분만 꺼낸다 (AC-06.2)."""
 
-    def __init__(self, docs: Mapping[str, str]) -> None:
+    def __init__(self, docs: Mapping[str, str], guide: str = "") -> None:
         self._docs = docs
+        self._guide = guide
 
     def excerpt(self, keys: Sequence[str]) -> str:
         return excerpt(self._docs, keys)
 
+    def screen(self, keys: Sequence[str]) -> str:
+        """화면 이슈: 와이어프레임 해당 절과 통합 가이드만 (T-22)."""
+        wireframe = screen_excerpt(self._docs, keys) or "(관련 와이어프레임 절이 없음)"
+        return f"{wireframe}\n\n{self._guide or f'({GUIDE_PATH} 가 없음)'}".strip()
+
 
 def spec_excerpt(project: Project) -> SpecExcerpt:
-    return SpecExcerpt(_read_docs(project))
+    guide = project.root / GUIDE_PATH
+    return SpecExcerpt(
+        _read_docs(project), guide.read_text(encoding="utf-8") if guide.is_file() else ""
+    )
+
+
+def draft_filter(project: Project) -> TestFilter:
+    """테스트 초안을 이 프로젝트의 7-swagger.json 과 견준다 (T-22). 명세가 없으면 형식만 본다."""
+    swagger = project.root / DOCS_DIR / "7-swagger.json"
+
+    def check(files: Mapping[str, str]) -> tuple[str, ...]:
+        spec = json.loads(swagger.read_text(encoding="utf-8")) if swagger.is_file() else {}
+        return draft_findings(files, spec)
+
+    return check
 
 
 def run_config(project: Project) -> RunConfig:
@@ -169,6 +200,7 @@ def _attempt_rows(outcome: RunOutcome, max_retry: int) -> list[dict[str, Any]]:
                     for c in attempt.failed_checks
                 ],
                 "changed_tests": list(attempt.changed_tests),
+                "rejected_tests": list(attempt.rejected_tests),
             }
         )  # fmt: skip
     return rows
@@ -185,7 +217,7 @@ def _next_step(outcome: RunOutcome, label: str) -> str:
         return f"모델 서버를 띄운 뒤 다시 sf run {label} (docs/env.md §7)"
     if outcome.pr_error:
         return f"gh auth status 로 GitHub 연결을 확인한 뒤 다시 sf run {label}"
-    return f"고친 뒤 다시 sf run {label} --human 또는 sf status {label}"
+    return f"고친 뒤 다시 sf run {label} --human --minutes <분> 또는 sf status {label}"
 
 
 def _relative(project: Project, path: Path) -> str:
@@ -243,17 +275,22 @@ def run_run(
     report: Report, project: Project, conn: sqlite3.Connection, options: RunOptions
 ) -> None:
     """이슈 하나를 돌리고 결과를 report 에 넣는다. 종료 코드는 7-cli-spec §4."""
+    if options.human != (options.human_minutes is not None):
+        message = "--human 과 --minutes <사람이 고친 시간(분)> 은 함께 씁니다"
+        usage_error(report, message, "sf run <번호> --human --minutes <분>")
+        return
     plan = project.root / DOCS_DIR / "8-plan.md"
     tasks = parse_plan_tasks(plan.read_text(encoding="utf-8")) if plan.is_file() else []
     config = run_config(project)
     adapters = options.make_adapters(project, config)
     ports = RunPorts(SqliteRunRepository(conn), adapters.agent, adapters.workspace,
                      adapters.gate, adapters.pulls, adapters.context, adapters.model,
-                     adapters.mock)  # fmt: skip
+                     adapters.mock, adapters.test_filter)  # fmt: skip
     run_dir = project.root / RUNS_DIR / report.run_id
     request = RunRequest(project.name, report.run_id, platform.node() or "unknown", run_dir,
                          options.number, options.human, options.max_retry,
-                         {t.key: t for t in tasks}, config.profile)  # fmt: skip
+                         {t.key: t for t in tasks}, config.profile,
+                         options.human_minutes or 0)  # fmt: skip
     report.data["model"] = {
         "name": config.profile.name,
         "quantization": config.profile.quantization,
@@ -284,6 +321,7 @@ def _attempt_lines(issue_line: str, row: dict[str, Any]) -> list[str]:
         lines.append(
             f"      실패: {failed['check_no']} {failed['name']}{metric} — {failed['output']}"
         )
+    lines.extend(f"      거른 테스트: {line}" for line in row["rejected_tests"])
     return lines
 
 
