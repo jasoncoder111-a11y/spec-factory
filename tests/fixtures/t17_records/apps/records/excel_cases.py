@@ -325,8 +325,8 @@ class SameVersionCases(ExcelCase):
                 assert self.counts(log) == (0, 1, 0)
 
 
-class ReceivedRowCases(ExcelCase):
-    """T-21, AC-16.4, SC-06.6: 규칙 2. 파일과 같은 PC 에서 받은 행만 묻지 않고 갱신한다.
+class OtherPcCase(ExcelCase):
+    """다른 PC 의 파일을 만들어 가져오는 보조 (T-21, AC-16.4).
 
     DB 는 PC B 의 것이다. 다른 PC 의 파일은 행을 잠시 그 PC 의 상태로 바꿔 만든다.
     """
@@ -355,6 +355,10 @@ class ReceivedRowCases(ExcelCase):
         assert (log.rows_updated, log.rows_conflict, log.rows_rejected) == (0, 1, 0)
         self.apply(log, sheet, {})
         assert self.row() == before
+
+
+class ReceivedRowCases(OtherPcCase):
+    """T-21, AC-16.4, SC-06.6: 규칙 2. 파일과 같은 PC 에서 받은 행만 묻지 않고 갱신한다."""
 
     def test_next_file_from_same_pc_is_update(self) -> None:
         """A 에게서 받은 뒤 A 의 새 파일은 updated_at 이 비어도 충돌 없이 갱신한다."""
@@ -422,6 +426,76 @@ class ReceivedRowCases(ExcelCase):
             self.preview(self.export("PC-A"))
         reads = [q for q in seen if q["sql"].startswith("SELECT") and "core_import_log" in q["sql"]]
         assert len(reads) == 1
+
+
+class NewerFileCases(OtherPcCase):
+    """T-21, AC-16.4: 파일의 버전이 더 큰 행과, 새로 받은 행의 버전."""
+
+    def receive_new(self, version: int) -> None:
+        """PC A 의 행을 새 행으로 받는다."""
+        data = self.file_of("PC-A", "A새값", version)
+        Record.objects.filter(id=IDS[0]).delete()
+        log, sheet = self.preview(data, "a-new.xlsx")
+        assert log.rows_added == 1
+        self.apply(log, sheet, {})
+
+    def test_row_edited_only_on_the_other_pc_is_conflict(self) -> None:
+        """거부하지 않고 묻는다. 고르지 않으면 내 값이 남고 사유가 남는다."""
+        data = self.file_of("PC-A", "A수정", 4)
+        self.assert_conflict(data)
+        issue = ImportIssue.objects.get()
+        assert (issue.kind, issue.resolution) == ("conflict", "mine")
+        assert "DB 보다 큽니다" in issue.message
+
+    def test_choosing_the_newer_file_goes_above_its_version(self) -> None:
+        """file 을 고르면 버전이 파일보다 커져, 같은 PC 의 옛 파일이 새 값을 덮지 못한다."""
+        old = self.file_of("PC-A", "A옛값", 2)
+        self.receive(self.file_of("PC-A", "A수정", 4), "a4.xlsx")
+        assert self.row() == ("A수정", 5, "import:a4.xlsx")
+        self.assert_conflict(old)
+
+    def test_newer_file_with_same_values_is_unchanged(self) -> None:
+        """고를 값이 없으면 묻지 않는다."""
+        before = self.row()
+        data = self.file_of("PC-A", before[0], 4)
+        log, sheet = self.preview(data)
+        assert (log.rows_updated, log.rows_conflict, log.rows_rejected) == (0, 0, 0)
+        self.apply(log, sheet, {2: "file"})
+        assert self.row() == before
+
+    def test_old_file_does_not_overwrite_a_new_row(self) -> None:
+        """새로 받은 행은 파일의 버전을 이어받아, 같은 PC 의 옛 파일과 충돌한다."""
+        old = self.file_of("PC-A", "A옛값", 1)
+        self.receive_new(5)
+        assert self.row() == ("A새값", 5, "import:a-new.xlsx")
+        self.assert_conflict(old)
+
+    def test_next_file_after_a_new_row_is_conflict_until_chosen(self) -> None:
+        """새로 받은 뒤 상대 PC 가 더 고친 파일은 고를 수 있다."""
+        self.receive_new(5)
+        self.receive(self.file_of("PC-A", "A다음값", 6), "a6.xlsx")
+        assert self.row() == ("A다음값", 7, "import:a6.xlsx")
+
+    def test_row_version_missing_or_too_big_is_rejected(self) -> None:
+        """버전이 없는 기존 행과 DB 에 담지 못할 버전은 기존 행이든 새 행이든 거부한다."""
+        edited = self.set_cell(self.export(), 2, "이름", "엑셀수정")
+        big = self.set_cell(edited, 2, "row_version", 10**30)
+        for data in (self.set_cell(edited, 2, "row_version", ""), big):
+            log, _ = self.preview(data)
+            assert (log.rows_conflict, log.rows_rejected) == (0, 1)
+        Record.objects.filter(id=IDS[0]).delete()
+        log, sheet = self.preview(big)
+        assert (log.rows_added, log.rows_rejected) == (0, 1)
+        self.apply(log, sheet, {})
+        assert not Record.objects.filter(id=IDS[0]).exists()
+
+    def test_row_added_by_hand_starts_at_version_one(self) -> None:
+        """엑셀에서 손으로 추가해 id·버전이 빈 행은 버전 1 이다."""
+        data = self.set_cell(self.export(), 2, "id", "")
+        data = self.set_cell(data, 2, "row_version", "")
+        Record.objects.filter(id=IDS[0]).delete()
+        self.receive(data, "hand.xlsx")
+        assert Record.objects.get(employee_no="E001").row_version == 1
 
 
 class RejectCases(ExcelCase):

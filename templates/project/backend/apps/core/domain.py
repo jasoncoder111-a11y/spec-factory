@@ -19,6 +19,8 @@ ESCAPE_PREFIX = "'"
 # 어긋난다(실측).
 # 그 오차는 덮고, 사람이 따로 고친 두 시각이 우연히 들어올 틈은 거의 없도록 1ms 로 둔다.
 UPDATED_AT_TOLERANCE = timedelta(milliseconds=1)
+# 파일의 버전을 DB 에 이어받으므로 PositiveIntegerField 가 담는 값까지만 받는다.
+MAX_ROW_VERSION = 2_147_483_647
 
 
 class BusinessRuleViolation(Exception):
@@ -117,6 +119,18 @@ def edited_on_both_sides(row: SheetRow, current: BaseRecord, received: Collectio
     if row.updated_at is None:
         return True
     return abs(row.updated_at - current.updated_at) > UPDATED_AT_TOLERANCE
+
+
+def next_row_version(file_version: int | None, current: BaseRecord | None) -> int:
+    """가져온 행의 새 row_version (T-21, AC-16.4).
+
+    새 행은 파일의 버전을 이어받는다. 1 로 되돌리면 같은 PC 의 옛 파일이 새 값을 덮는다.
+    고친 행은 DB 와 파일 가운데 큰 값보다 1 크다. 손으로 추가해 버전이 빈 행은 1 이다.
+    """
+    version = file_version or 0
+    if current is None:
+        return max(version, 1)
+    return max(version, current.row_version) + 1
 
 
 def escape_formula(value: object) -> object:

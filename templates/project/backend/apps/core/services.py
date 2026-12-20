@@ -20,6 +20,7 @@ from django.db.migrations.recorder import MigrationRecorder
 
 from apps.core.domain import (
     IMPORT_SOURCE_PREFIX,
+    MAX_ROW_VERSION,
     ROW_ERROR_KEY,
     BusinessRuleViolation,
     ExcelForm,
@@ -27,12 +28,15 @@ from apps.core.domain import (
     SheetData,
     SheetRow,
     edited_on_both_sides,
+    next_row_version,
 )
 from apps.core.models import AppInfo, Backup, BaseRecord, ImportIssue, ImportLog
 
 BACKUP_KEEP = 10
 RESOLUTION_FILE = "file"
-VERSION_REJECT = "파일의 row_version 이 DB 보다 크거나 없습니다."
+VERSION_REJECT = "파일의 row_version 이 없거나 너무 큽니다."
+BOTH_EDITED = "파일과 DB 양쪽에서 고친 행입니다."
+FILE_NEWER = "파일의 row_version 이 DB 보다 큽니다. 어느 쪽 값을 쓸지 고르세요."
 
 
 class RowKind(StrEnum):
@@ -69,22 +73,27 @@ def _classify(
 ) -> tuple[RowKind, BaseRecord | None]:
     """행을 추가·갱신·변화 없음·충돌·거부로 나눈다 (T-17, T-21, AC-16.3, AC-16.4).
 
-    버전도 값도 같은 행은 변화 없음이다. 반영하면 row_version 만 올라 다른 PC 와 충돌한다.
+    값이 같고 파일의 버전이 낮지 않으면 변화 없음이다. 반영하면 row_version 만 올라 다른 PC 와
+    충돌한다. 파일의 버전이 더 크면 다른 PC 가 더 고친 행이므로 충돌로 묻는다.
     버전만 같고 값이 다르면 updated_at 과 받은 PC 로 양쪽 수정인지 가린다.
     """
     if ROW_ERROR_KEY in row.values:
+        return RowKind.REJECTED, None
+    if row.row_version is not None and row.row_version >= MAX_ROW_VERSION:
         return RowKind.REJECTED, None
     current = None
     if row.record_id is not None:
         current = form.model._default_manager.filter(id=row.record_id).first()
     if current is None:
         return RowKind.ADD, None
-    if row.row_version is None or row.row_version > current.row_version:
+    if row.row_version is None:
         return RowKind.REJECTED, current
     if row.row_version < current.row_version:
         return RowKind.CONFLICT, current
     if all(column.holds(current, row.values[column.field]) for column in form.columns):
         return RowKind.UNCHANGED, current
+    if row.row_version > current.row_version:
+        return RowKind.CONFLICT, current
     if edited_on_both_sides(row, current, received):
         return RowKind.CONFLICT, current
     return RowKind.UPDATE, current
@@ -135,7 +144,8 @@ def _preview_row(
         reason = str(row.values.get(ROW_ERROR_KEY, VERSION_REJECT))
         _issue(log, row, ImportIssue.Kind.REJECTED, "", reason)
     elif kind is RowKind.CONFLICT:
-        _issue(log, row, ImportIssue.Kind.CONFLICT, "", "파일과 DB 양쪽에서 고친 행입니다.")
+        newer = current is not None and (row.row_version or 0) > current.row_version
+        _issue(log, row, ImportIssue.Kind.CONFLICT, "", FILE_NEWER if newer else BOTH_EDITED)
     elif kind is not RowKind.UNCHANGED:
         found = _check_rules(form, _target(form, row, current), row.values)
         if found is not None:
@@ -171,19 +181,23 @@ def preview_import(form: ExcelForm, sheet: SheetData, file_name: str) -> ImportL
 def _apply_row(
     form: ExcelForm, row: SheetRow, choice: str, source: str, received: Collection[str]
 ) -> None:
-    """한 행을 반영한다. 충돌은 file 선택일 때만, BR 위반은 건너뜀 (T-17, AC-16.4, AC-16.8)."""
+    """한 행을 반영한다. 충돌은 file 선택일 때만, BR 위반은 건너뜀 (T-17, AC-16.4, AC-16.8).
+
+    업무 앱의 쓰기 함수가 버전을 스스로 매겨도 되도록 row_version 은 쓴 뒤에 여기서 정한다.
+    """
     kind, current = _classify(form, row, received)
     if kind in (RowKind.REJECTED, RowKind.UNCHANGED):
         return
     if kind is RowKind.CONFLICT and choice != RESOLUTION_FILE:
         return
     instance = _target(form, row, current)
-    if current is not None:
-        instance.row_version = current.row_version + 1
+    version = next_row_version(row.row_version, current)
+    instance.row_version = version
     instance.updated_source = source
     try:
         with transaction.atomic():
             form.write(instance, dict(row.values))
+            form.model._default_manager.filter(id=instance.id).update(row_version=version)
     except BusinessRuleViolation:
         return
 

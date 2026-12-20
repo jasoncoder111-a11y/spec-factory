@@ -19,6 +19,7 @@ from apps.core.domain import (
     edited_on_both_sides,
     escape_formula,
     export_filename,
+    next_row_version,
     unescape_formula,
 )
 from apps.core.models import BaseRecord
@@ -50,6 +51,21 @@ class FormulaEscapeTests(SimpleTestCase):
 
     def test_round_trip(self) -> None:
         self.assertEqual(unescape_formula(escape_formula("=SUM(A1:A3)")), "=SUM(A1:A3)")
+
+
+class NextRowVersionTests(SimpleTestCase):
+    """T-21, AC-16.4: 가져온 행이 받을 row_version."""
+
+    def test_new_row_takes_the_file_version(self) -> None:
+        for file_version, expected in ((5, 5), (1, 1), (0, 1), (-3, 1), (None, 1)):
+            with self.subTest(file_version=file_version):
+                self.assertEqual(next_row_version(file_version, None), expected)
+
+    def test_changed_row_is_one_above_both(self) -> None:
+        current = cast("BaseRecord", SimpleNamespace(row_version=3))
+        for file_version, expected in ((1, 4), (3, 4), (7, 8), (None, 4)):
+            with self.subTest(file_version=file_version):
+                self.assertEqual(next_row_version(file_version, current), expected)
 
 
 class BothSidesEditedTests(SimpleTestCase):
