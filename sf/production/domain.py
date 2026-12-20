@@ -17,6 +17,7 @@ from typing import Literal, Protocol
 ISSUE_STATES = ("waiting", "ready", "in_progress", "review", "done", "needs_human")
 
 _TASK_RE = re.compile(r"^- \[([ xX])\] (T-\d+) (.+)$")
+_WORK_RE = re.compile(r"^\s+작업:\s*(.+)$")
 _META_RE = re.compile(r"^\s+관련:")
 _CONDITION_RE = re.compile(r"^\s+- \[[ xX]\] (.+)$")
 _FIELD_SEP = " · "
@@ -67,6 +68,7 @@ class PlanTask:
     depends: tuple[str, ...]
     conditions: tuple[str, ...]
     done: bool
+    work: str = ""  # `작업:` 줄: 무엇을 어느 파일에 만드는가 (T-22)
 
 
 def _outside_code_blocks(text: str) -> Iterator[str]:
@@ -94,7 +96,7 @@ def _meta_fields(line: str) -> dict[str, str]:
     return fields
 
 
-def _task(head: re.Match[str], meta: dict[str, str], conditions: list[str]) -> PlanTask:
+def _task(head: re.Match[str], meta: dict[str, str], conditions: list[str], work: str) -> PlanTask:
     area = meta.get("영역", "").split(" ")[0]
     return PlanTask(
         key=head.group(2),
@@ -105,6 +107,7 @@ def _task(head: re.Match[str], meta: dict[str, str], conditions: list[str]) -> P
         depends=_split_list(meta.get("의존", "")),
         conditions=tuple(conditions),
         done=head.group(1) != " ",
+        work=work,
     )
 
 
@@ -114,18 +117,21 @@ def parse_plan_tasks(text: str) -> list[PlanTask]:
     head: re.Match[str] | None = None
     meta: dict[str, str] = {}
     conditions: list[str] = []
+    work = ""
     for line in _outside_code_blocks(text):
         match = _TASK_RE.match(line)
         if match:
             if head:
-                tasks.append(_task(head, meta, conditions))
-            head, meta, conditions = match, {}, []
+                tasks.append(_task(head, meta, conditions, work))
+            head, meta, conditions, work = match, {}, [], ""
         elif head and _META_RE.match(line):
             meta = _meta_fields(line)
+        elif head and (described := _WORK_RE.match(line)):
+            work = described.group(1).strip()
         elif head and (condition := _CONDITION_RE.match(line)):
             conditions.append(condition.group(1).strip())
     if head:
-        tasks.append(_task(head, meta, conditions))
+        tasks.append(_task(head, meta, conditions, work))
     return tasks
 
 
@@ -145,6 +151,7 @@ def issue_body(task: PlanTask) -> str:
         f"관련: {', '.join(task.related) or _NONE}",
         f"영역: {task.area} · 복잡도: {task.complexity}",
         f"선행 작업: {', '.join(task.depends) or _NONE}",
+        *([f"작업: {task.work}"] if task.work else []),
         "",
         "## 완료 조건",
         *(f"- [ ] {condition}" for condition in task.conditions),

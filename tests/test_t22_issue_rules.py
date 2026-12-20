@@ -20,11 +20,14 @@ from sf import cli
 from sf.adapters.agent import OpenCodeAgent
 from sf.adapters.git import GitWorkspace
 from sf.adapters.process import ProcessLimitExceeded, run_in
+from sf.adapters.store import SqliteIssueRepository, open_store
 from sf.adapters.tools import IssueGateTools
 from sf.cli.run import SpecExcerpt
 from sf.gate.drafts import draft_findings
-from sf.production.services import run_issue
+from sf.production.domain import parse_plan_tasks
+from sf.production.services import plan_issues, run_issue
 from sf.spec.domain import screen_excerpt
+from tests.test_t13_issues import PKG, seed
 from tests.test_t14_run import World, _clock, _close_connections, _request, _world, project
 
 __all__ = ["_close_connections", "project"]  # 픽스처를 이 모듈에서도 쓴다
@@ -343,3 +346,44 @@ def test_human_and_minutes_go_together(
     assert cli.main(["run", "11", *args]) == 3
     assert "--minutes" in capsys.readouterr().out
     assert project.rows("SELECT COUNT(*) FROM attempt") == [(0,)]
+
+
+# ---------------------------------------------------------------- 나눈 계획
+
+
+def test_work_line_reaches_every_prompt(tmp_path: Path) -> None:
+    """`작업:` 줄에 적은 파일과 주소가 테스트·구현 프롬프트에 들어간다."""
+    (task,) = parse_plan_tasks(
+        "- [ ] T-01 모델\n  관련: FR-01 · 의존: 없음 · 영역: db · 복잡도: 하\n"
+        "  작업: 파일 두 개만 고친다\n  - [ ] 조건\n"
+    )
+    assert (task.work, task.conditions) == ("파일 두 개만 고친다", ("조건",))
+    world = _world(tmp_path, gate=[True])
+    run_issue(world.ports(), _request(tmp_path, number=11, tasks={"T-01": task}), _clock)
+    assert len(world.agent.calls) == 2
+    assert all("작업: 파일 두 개만 고친다" in prompt for _, prompt in world.agent.calls)
+
+
+def test_changed_plan_updates_waiting_issues_only(tmp_path: Path) -> None:
+    """나눈 계획을 다시 옮기면 시작 전 이슈의 제목·선행 작업이 바뀌고, 끝난 이슈는 그대로다."""
+    conn = open_store(tmp_path / "factory.db")
+    seed(conn)
+    meta = "  관련: FR-01 · 의존: {} · 영역: fe · 복잡도: 하\n"
+    old = "- [x] T-01 가\n" + meta.format("없음") + "- [ ] T-02 나\n" + meta.format("T-01")
+    new = (
+        "- [x] T-01 바뀐 가\n" + meta.format("없음")
+        + "- [ ] T-02 좁힌 나\n" + meta.format("T-03")
+        + "- [ ] T-03 다\n" + meta.format("T-01")
+    )  # fmt: skip
+    repo = SqliteIssueRepository(conn)
+    plan_issues(repo, None, PKG, old)
+    plan_issues(repo, None, PKG, new, dry_run=True)
+    assert [i.title for i in repo.issues("pkg-1")] == ["가", "나"]
+    plan_issues(repo, None, PKG, new)
+    assert [i.title for i in repo.issues("pkg-1")] == ["가", "좁힌 나", "다"]
+    links = conn.execute(
+        "SELECT i.task_key, d.task_key FROM issue_dependency x JOIN issue i ON i.id = x.issue_id "
+        "JOIN issue d ON d.id = x.depends_on_id ORDER BY 1"
+    ).fetchall()
+    conn.close()
+    assert [tuple(row) for row in links] == [("T-02", "T-03"), ("T-03", "T-01")]

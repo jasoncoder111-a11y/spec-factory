@@ -124,6 +124,14 @@ def _record_dependencies(repo: IssueRepository, package_id: str, tasks: Sequence
                 repo.add_dependency(ids[task.key], ids[key])
 
 
+def _refresh_waiting(repo: IssueRepository, package_id: str, tasks: Sequence[PlanTask]) -> None:
+    """고친 계획을 아직 시작하지 않은 이슈에 옮긴다 (T-22). 시작한 이슈는 그대로 둔다."""
+    planned = {task.key: task for task in tasks}
+    for record in repo.issues(package_id):
+        if record.state == "waiting" and record.task_key in planned:
+            repo.replan_issue(record.id, planned[record.task_key])
+
+
 def _ready_package(repo: IssueRepository, package: str) -> str:
     """실행계획 승인과 최신 명세 점검 통과를 확인하고 패키지 id 를 돌려준다 (BR-05)."""
     package_id = repo.package_id(package)
@@ -168,6 +176,7 @@ def plan_issues(
     skipped = len(tasks) - len(new)
     if dry_run:
         return PlanResult(len(new), skipped, 0, planned)
+    _refresh_waiting(repo, package_id, tasks)
     rows = [(repo.add_issue(package_id, task, initial_state(task)), task) for task in new]
     created = _publish_all(repo, tracker, rows)
     _record_dependencies(repo, package_id, tasks)
@@ -510,6 +519,11 @@ def _conditions(task: PlanTask | None) -> str:
     return "\n".join(f"- {c}" for c in task.conditions) or "- (완료 조건 없음)"
 
 
+def _work(task: PlanTask | None) -> str:
+    """실행계획의 `작업:` 줄. 다룰 파일과 주소가 적혀 있다 (T-22)."""
+    return f"작업: {task.work}\n\n" if task and task.work else ""
+
+
 def _write(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -523,7 +537,7 @@ def _plan_messages(run: _IssueRun, context: str) -> list[ChatMessage]:
         ),
         ChatMessage(
             "user",
-            f"이슈: {run.issue.title}\n\n완료 조건:\n{_conditions(run.task)}\n\n"
+            f"이슈: {run.issue.title}\n\n{_work(run.task)}완료 조건:\n{_conditions(run.task)}\n\n"
             f"관련 문서:\n{context}",
         ),
     ]
@@ -548,8 +562,8 @@ def _test_prompt(run: _IssueRun, context: str) -> str:
         f"완료 조건마다 구현 전에는 실패하고 구현하면 통과하는 테스트가 하나 이상 있어야 한다.\n"
         f"늘 실패하는 자리표시 테스트와 명세에 없는 API 주소·필드는 쓰지 마라.\n"
         f"테스트 파일 docstring 에 {run.issue.task_key} 와 관련 ID 를 적어라 (추적성 검사 11).\n\n"
-        f"완료 조건:\n{_conditions(run.task)}\n\n계획:\n{run.plan}\n\n관련 문서:\n{context}\n"
-        f"{run.mock_note}{_rejected_note(run)}"
+        f"{_work(run.task)}완료 조건:\n{_conditions(run.task)}\n\n계획:\n{run.plan}\n\n"
+        f"관련 문서:\n{context}\n{run.mock_note}{_rejected_note(run)}"
     )
 
 
@@ -558,7 +572,7 @@ def _implement_prompt(run: _IssueRun, context: str, failures: str) -> str:
     return (
         f"이슈 #{run.label} {run.issue.title} 를 구현하라. 이미 커밋된 테스트를 모두 통과시켜라.\n"
         f"테스트를 고치지 말고, 지우거나 건너뛰지도 마라 (BR-21).\n\n"
-        f"완료 조건:\n{_conditions(run.task)}\n\n계획:\n{run.plan}\n\n"
+        f"{_work(run.task)}완료 조건:\n{_conditions(run.task)}\n\n계획:\n{run.plan}\n\n"
         f"관련 문서:\n{context}\n{run.mock_note}{retry}"
     )
 

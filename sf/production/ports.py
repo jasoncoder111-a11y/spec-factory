@@ -86,6 +86,10 @@ class IssueRepository(Protocol):
         """GitHub 번호를 비우고 state 로 되돌린다 (T-33, AC-18.3)."""
         ...
 
+    def replan_issue(self, issue_id: str, task: PlanTask) -> None:
+        """제목·영역을 계획대로 고치고 선행 작업을 비운다 (T-22)."""
+        ...
+
     def set_synced_at(self, issue_id: str, synced_at: datetime) -> None: ...
 
 

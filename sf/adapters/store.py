@@ -362,6 +362,12 @@ class SqliteIssueRepository:
             "UPDATE issue SET github_number = NULL, state = ? WHERE id = ?", (state, issue_id)
         )
 
+    def replan_issue(self, issue_id: str, task: PlanTask) -> None:
+        self._conn.execute(
+            "UPDATE issue SET title = ?, area = ? WHERE id = ?", (task.title, task.area, issue_id)
+        )
+        self._conn.execute("DELETE FROM issue_dependency WHERE issue_id = ?", (issue_id,))
+
     def set_synced_at(self, issue_id: str, synced_at: datetime) -> None:
         self._conn.execute(
             "UPDATE issue SET synced_at = ? WHERE id = ?", (_iso(synced_at), issue_id)
