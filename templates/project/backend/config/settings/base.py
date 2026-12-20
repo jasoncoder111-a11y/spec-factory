@@ -109,4 +109,6 @@ SPECTACULAR_SETTINGS = {
     # 기본 후처리는 선택지를 따로 빼며 이름을 지어내 스웨거 문서와 어긋난다.
     # 문서처럼 속성 안에 그대로 둔다 (T-21, 검사 12).
     "POSTPROCESSING_HOOKS": [],
+    # PATCH 입력을 따로 만들면 필수인 row_version 이 선택으로 적힌다 (T-21).
+    "COMPONENT_SPLIT_PATCH": False,
 }

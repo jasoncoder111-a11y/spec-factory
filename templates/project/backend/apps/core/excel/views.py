@@ -18,7 +18,7 @@ from django.utils import timezone
 from django.utils.http import content_disposition_header
 from django.views.decorators.http import require_GET
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import extend_schema, extend_schema_field
 from openpyxl.utils.exceptions import InvalidFileException
 from rest_framework import serializers, status
 from rest_framework.parsers import JSONParser, MultiPartParser
@@ -39,10 +39,15 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 RESOLUTIONS = ("file", "mine")
 
 
+@extend_schema_field(OpenApiTypes.BINARY)
+class _UploadField(serializers.FileField):
+    """올리는 파일. 기본 스키마는 응답용 주소(uri)라 파일 내용(binary)으로 적는다 (T-21)."""
+
+
 class ImportUploadSerializer(serializers.Serializer):
     """API-C06 입력: xlsx 파일과 양식 이름 (T-17, AC-16.5)."""
 
-    file = serializers.FileField()
+    file = _UploadField()
     form = serializers.CharField(max_length=100)
 
     def validate_file(self, value: Any) -> Any:

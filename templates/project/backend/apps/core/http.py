@@ -7,11 +7,20 @@ from rest_framework.authentication import SessionAuthentication
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+ERROR_CODES = (
+    "validation_error",
+    "business_rule_violation",
+    "form_version_mismatch",
+    "conflict",
+    "not_found",
+    "server_error",
+)
+
 
 class ErrorSerializer(serializers.Serializer):
     """공통 오류 형식 (T-17, docs 7-cli-spec §7)."""
 
-    code = serializers.CharField()
+    code = serializers.ChoiceField(choices=ERROR_CODES)
     message = serializers.CharField()
     br_id = serializers.CharField(allow_null=True, required=False)
     # 오류 응답의 필드 이름이 fields 다 (7-cli-spec §7). Serializer.fields 와 이름이 겹친다.
