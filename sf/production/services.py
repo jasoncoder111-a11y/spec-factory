@@ -368,6 +368,7 @@ class AttemptReport:
     outcome: str
     stages: tuple[str, ...]
     failed_checks: tuple[CheckOutcome, ...] = ()
+    changed_tests: tuple[str, ...] = ()  # 사람 예외로 통과한 테스트 변경 (SC-03.E1a)
 
 
 @dataclass
@@ -445,6 +446,7 @@ class _Attempt:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.stages: list[str] = []
         self.failed: tuple[CheckOutcome, ...] = ()
+        self.changed_tests: tuple[str, ...] = ()
         profile = None if author == "human" else repo.profile_id(run.request.profile, run.now())
         prompt, response = (self.dir / f"{role}-prompt.md", self.dir / f"{role}-response.md")
         self.prompt_path, self.response_path = prompt, response
@@ -472,7 +474,7 @@ class _Attempt:
                            self.run.branch)  # fmt: skip
         self.run.outcome.attempts.append(
             AttemptReport(self.seq, self.role, self.author, close.outcome, tuple(self.stages),
-                          self.failed)
+                          self.failed, self.changed_tests)
         )  # fmt: skip
 
 
@@ -582,11 +584,20 @@ def _gate(run: _IssueRun, attempt: _Attempt) -> GateOutcome:
         attempt.dir / "gate", GateRequest(base, related, human=attempt.author == "human")
     )
     attempt.failed = gate.failed
+    attempt.changed_tests = gate.changed_tests
     attempt.stage("gate", attempt.dir / "gate")
     repo = run.ports.repo
     with repo.transaction():
         repo.add_gate(run.run_id, attempt.id, run.ports.workspace.head(), gate, run.now())
     return gate
+
+
+def _changed_tests_text(changed: tuple[str, ...]) -> str:
+    """PR 에 싣는 바뀐 테스트 목록. 에이전트가 바꾼 것도 섞일 수 있어 검토자가 본다 (SC-03.E1a)."""
+    if not changed:
+        return ""
+    listed = "\n".join(f"- {line}" for line in changed)
+    return f"\n## 테스트 작성 뒤 바뀐 테스트 (검토 필요)\n\n{listed}\n"
 
 
 def _open_pr(run: _IssueRun, attempt: _Attempt) -> None:
@@ -597,6 +608,7 @@ def _open_pr(run: _IssueRun, attempt: _Attempt) -> None:
         f"Closes #{run.label}\n\n관련: {related or '없음'}\n\n"
         f"공장 실행 {run.request.run_key}, 시도 {attempt.seq}회째 ({author}).\n"
         "공장은 PR 을 열기만 하고 병합하지 않는다 (BR-12).\n"
+        f"{_changed_tests_text(attempt.changed_tests)}"
     )
     title = f"#{run.label} [{run.issue.area.upper()}] {run.issue.task_key} {run.issue.title}"
     if not run.ports.workspace.has_remote():

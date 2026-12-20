@@ -12,7 +12,7 @@ import shutil
 import subprocess  # nosec B404
 import sys
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from sf.adapters.django_backend import BackendInspectionError, DjangoBackend
@@ -322,8 +322,11 @@ class IssueGateTools:
         human_ok = ctx.request.human and all(f.rule in HUMAN_TEST_RULES for f in found)
         if findings and human_ok:
             # 에이전트가 쓴 테스트가 틀렸을 때 사람만 고칠 수 있다. 실패 대신 경고로 남긴다.
-            text = "사람이 고친 테스트 (BR-21 사람 예외)\n" + _findings_text(findings)
-            return _outcome(ctx, head, "warn", f"사람이 고친 테스트 {len(findings)}건", text)
+            # 기준은 테스트 작성 커밋이라 에이전트가 바꾼 것도 섞인다. 검토자가 볼 목록으로 넘긴다.
+            listed = _findings_text(findings)
+            text = "사람이 고친 테스트 (BR-21 사람 예외)\n" + listed
+            passed = _outcome(ctx, head, "warn", f"사람이 고친 테스트 {len(findings)}건", text)
+            return replace(passed, warnings=tuple(listed.splitlines()))
         return _scan(ctx, head, findings)
 
     def _c14_excel(self, ctx: _Context) -> CheckOutcome:

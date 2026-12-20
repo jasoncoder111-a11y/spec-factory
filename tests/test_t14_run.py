@@ -130,6 +130,7 @@ class FakeGate:
     verdicts: list[bool]
     calls: int = 0
     requests: list[GateRequest] = field(default_factory=list)
+    changed_tests: tuple[str, ...] = ()
 
     def check(self, out_dir: Path, request: GateRequest) -> GateOutcome:
         self.requests.append(request)
@@ -142,6 +143,9 @@ class FakeGate:
             CheckOutcome(1, "테스트", "pytest", "9.0.0", "pass", "12 passed", str(out_dir / "1")),
             CheckOutcome(
                 2, "커버리지", "coverage", "7.13", "pass" if passed else "fail", "76%", str(out)
+            ),
+            CheckOutcome(
+                13, "테스트 보호", "sf", "t15", "warn", None, str(out), self.changed_tests
             ),
         )
         return GateOutcome(passed, checks)
@@ -512,6 +516,25 @@ def test_human_commit_is_gated_and_recorded_as_human(tmp_path: Path) -> None:
     assert world.rows("SELECT state, retry_count FROM issue WHERE id='i1'") == [("review", 0)]
     assert world.rows("SELECT commit_sha FROM gate_result") == [("sha0",)]
     assert [r.human for r in world.gate.requests] == [True]  # 테스트 수정은 경고 (T-21)
+
+
+def test_changed_tests_are_listed_in_the_pr(tmp_path: Path) -> None:
+    """SC-03.E1a, BR-21: 사람 예외로 통과한 테스트 변경은 검토자가 PR 에서 본다."""
+    world = _world(tmp_path, gate=[True])
+    world.gate.changed_tests = ("tests/test_ops.py:3 단언 약화",)
+    world.conn.execute("UPDATE issue SET state='needs_human' WHERE id='i1'")
+    run_issue(world.ports(), _request(tmp_path, number=11, human=True), _clock)
+    ((_, _, body),) = world.pulls.opened
+    assert "바뀐 테스트 (검토 필요)" in body
+    assert "- tests/test_ops.py:3 단언 약화" in body
+
+
+def test_cli_run_shows_changed_tests(project: World, capsys: pytest.CaptureFixture[str]) -> None:
+    """SC-03.E1a: 원격이 없으면 PR 이 없으므로 화면에서도 목록을 보인다."""
+    project.gate.changed_tests = ("tests/test_ops.py:3 단언 약화",)
+    assert cli.main(["run", "11", "--human"]) == 0
+    out = capsys.readouterr().out
+    assert "바뀐 테스트 1건" in out and "tests/test_ops.py:3 단언 약화" in out
 
 
 def test_human_commit_failing_gate_goes_back_to_needs_human(tmp_path: Path) -> None:

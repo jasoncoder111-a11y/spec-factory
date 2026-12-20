@@ -487,6 +487,7 @@ def test_human_attempt_may_fix_agent_tests_with_warning(project: Path) -> None:
     assert 13 not in [c.check_no for c in gate.failed]
     assert gate.checks[12].verdict == "warn"
     assert "사람이 고친 테스트" in Path(gate.checks[12].output_path).read_text(encoding="utf-8")
+    assert gate.changed_tests and all("tests/test_ops.py" in line for line in gate.changed_tests)
 
 
 def test_human_attempt_still_fails_on_coverage_exclusion(project: Path) -> None:

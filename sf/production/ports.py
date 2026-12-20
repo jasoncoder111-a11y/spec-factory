@@ -159,6 +159,7 @@ class CheckOutcome:
     verdict: str
     metric: str | None
     output_path: str
+    warnings: tuple[str, ...] = ()  # 통과시켰지만 검토자가 볼 것
 
 
 @dataclass(frozen=True)
@@ -171,6 +172,11 @@ class GateOutcome:
     @property
     def failed(self) -> tuple[CheckOutcome, ...]:
         return tuple(c for c in self.checks if c.verdict == "fail")
+
+    @property
+    def changed_tests(self) -> tuple[str, ...]:
+        """사람 예외로 통과한 테스트 변경 목록 (검사 13 경고, BR-21)."""
+        return tuple(line for c in self.checks if c.check_no == 13 for line in c.warnings)
 
 
 @dataclass(frozen=True)

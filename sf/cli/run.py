@@ -168,6 +168,7 @@ def _attempt_rows(outcome: RunOutcome, max_retry: int) -> list[dict[str, Any]]:
                      "output": c.output_path}
                     for c in attempt.failed_checks
                 ],
+                "changed_tests": list(attempt.changed_tests),
             }
         )  # fmt: skip
     return rows
@@ -206,6 +207,10 @@ def _report(report: Report, issue: RunIssue, outcome: RunOutcome, options: RunOp
         human=options.human,
         mock_url=outcome.mock_url,
     )  # fmt: skip
+    changed = outcome.attempts[-1].changed_tests if outcome.attempts else ()
+    if changed:
+        message = f"테스트 작성 뒤 바뀐 테스트 {len(changed)}건 — 검토 때 확인 (BR-21)"
+        report.items.append(Item("warn", message, changed))
     if outcome.mock_url:
         report.items.append(
             Item("pass", f"스웨거 목 서버 {outcome.mock_url} (docs/7-swagger.json)")
@@ -310,7 +315,9 @@ def render_run(report: Report, verbose: bool = False) -> str:
         lines.extend(_attempt_lines(issue_line, row))
         if n == len(rows) - 1 and row["outcome"] == "pass" and data.get("pr_number"):
             lines[len(lines) - 1 - len(row["failed"])] += f" PR #{data['pr_number']}"
-    lines.extend(f"{LABELS[i.verdict]} {i.message}" for i in report.items)
+    for item in report.items:
+        lines.append(f"{LABELS[item.verdict]} {item.message}")
+        lines.extend(f"      {detail}" for detail in item.detail)
     if "log" in data and rows:
         lines.append(f"로그: {data['log']} (중단: Ctrl+C, 다음 실행에서 이어서 함)")
     lines.extend(["", f"다음: {report.next or '없음'}"])
