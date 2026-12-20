@@ -41,15 +41,31 @@ _RESULT_TEXT = dict(zip(CHECK_RESULTS, ("통과", "실패", "건너뜀"), strict
 _TITLE_WIDTH = 60
 
 
-def _review_notes(project: Project, run_key: str, commit: str) -> list[ReviewNote]:
-    """그 관문 실행의 review.json 에서 이 커밋의 의견만 읽는다 (AC-09.7)."""
+def _read_review(project: Project, run_key: str, commit: str) -> tuple[list[ReviewNote], list[str]]:
+    """그 관문 실행의 review.json 에서 이 커밋의 의견과 검토하지 않은 파일을 읽는다 (AC-09.7)."""
     path = project.root / RUNS_DIR / run_key / "backend" / "review.json"
     if not path.is_file():
-        return []
+        return [], []
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("commit") != commit:
-        return []
-    return [ReviewNote(n["area"], n.get("location"), n["text"]) for n in data.get("notes", [])]
+        return [], []
+    notes = [ReviewNote(n["area"], n.get("location"), n["text"]) for n in data.get("notes", [])]
+    return notes, [s["path"] for s in data.get("skipped", [])]
+
+
+def _warn_partial(
+    report: Report, skipped: list[str], ask: Callable[[str], str]
+) -> Callable[[str], str]:
+    """일부만 검토했으면 결과에 남기고, 답하기 전에 보이게 첫 질문 앞에도 붙인다."""
+    if not skipped:
+        return ask
+    notice = (
+        f"검토 모델이 일부만 검토했습니다. 검토하지 않은 파일 {len(skipped)}개: "
+        f"{', '.join(skipped)}"
+    )
+    report.items.append(Item("warn", notice))
+    pending = [f"[주의] {notice}\n"]
+    return lambda prompt: ask((pending.pop() if pending else "") + prompt)
 
 
 def _ask_item(n: int, total: int, text: str, ask: Callable[[str], str]) -> CheckAnswer:
@@ -96,7 +112,8 @@ def run_approve_backend(
         message = f"커밋 {commit[:12]} 의 마감 관문 통과 기록이 없습니다 (BR-16)"
         usage_error(report, message, "sf gate backend")
         return
-    notes = _review_notes(project, gate[1], commit)
+    notes, skipped = _read_review(project, gate[1], commit)
+    ask = _warn_partial(report, skipped, options.ask)
     items = backend_checklist(n.item_text for n in notes)
     report.data = {
         "target": commit,
@@ -105,7 +122,7 @@ def run_approve_backend(
         "review": {area: sum(1 for n in notes if n.area == area) for area in ("보안", "SOLID")},
     }
     try:
-        answers = [_ask_item(n, len(items), text, options.ask) for n, text in
+        answers = [_ask_item(n, len(items), text, ask) for n, text in
                    enumerate(items, start=1)]  # fmt: skip
         decision, comment = _decide(options)
         tracker = make_tracker()

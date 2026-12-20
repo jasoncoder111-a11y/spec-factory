@@ -322,6 +322,30 @@ def test_cli_review_notes_of_other_commit_are_ignored(
     assert "검수 모델 의견 0건" in capsys.readouterr().out
 
 
+def test_cli_approve_backend_shows_partial_review(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """일부만 검토한 관문이면 첫 질문에서(답하기 전에) 못 본 파일을 알리고 결과에도 남긴다."""
+    _pass_gate(world)
+    review = world["root"] / ".sf" / "runs" / "RUN-20270120-2" / "backend" / "review.json"
+    data = json.loads(review.read_text(encoding="utf-8"))
+    data["skipped"] = [{"path": "backend/apps/records/views.py", "reason": "빈 답"}]
+    review.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    answers, prompts = ["1"] * 12 + ["승인", ""], []
+
+    def ask(prompt: str) -> str:
+        prompts.append(prompt)
+        return answers.pop(0)
+
+    monkeypatch.setattr(cli, "ask_user", ask)
+    assert cli.main(["approve", "backend"]) == 0
+    notice = (
+        "검토 모델이 일부만 검토했습니다. 검토하지 않은 파일 1개: backend/apps/records/views.py"
+    )
+    assert notice in prompts[0] and not any(notice in p for p in prompts[1:])
+    assert f"[주의] {notice}" in capsys.readouterr().out
+
+
 def test_cli_failed_item_without_package_row(
     world: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:

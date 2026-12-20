@@ -9,7 +9,7 @@ from __future__ import annotations
 import platform
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -63,8 +63,14 @@ def _review_items(project: Project, outcome: BackendGateOutcome) -> list[Item]:
     if outcome.review_path is None:
         return []
     where = _relative(project, outcome.review_path)
-    return [Item("warn", f"검토 의견 {len(outcome.notes)}건 (판정 아님, backend 확인 목록으로)",
-                 (f"기록: {where}",))]  # fmt: skip
+    reasons: dict[str, list[str]] = {}
+    for skipped in outcome.review_skipped:
+        reasons.setdefault(skipped.reason, []).append(skipped.path)
+    count = len(outcome.review_skipped)
+    partial = f" — 일부만 검토함, 검토하지 않은 파일 {count}개" if count else ""
+    missed = [f"검토하지 않음({why}): {', '.join(paths)}" for why, paths in reasons.items()]
+    message = f"검토 의견 {len(outcome.notes)}건{partial} (판정 아님, backend 확인 목록으로)"
+    return [Item("warn", message, (*missed, f"기록: {where}"))]
 
 
 def _next(outcome: BackendGateOutcome) -> str:
@@ -110,6 +116,7 @@ def run_gate_backend(
                 "notes": [n.item_text for n in outcome.notes],
                 "path": outcome.review_path and _relative(project, outcome.review_path),
                 "error": outcome.review_error,
+                "skipped": [asdict(s) for s in outcome.review_skipped],
             },
         }
     )
