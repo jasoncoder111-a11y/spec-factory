@@ -15,7 +15,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.core.domain import RestoreFailed
+from apps.core.domain import BackupFailed, RestoreFailed
 from apps.core.http import ErrorSerializer, csrf_denied, error_response
 from apps.core.models import AppInfo, Backup
 from apps.core.selectors import find_backup, list_backups, read_notices
@@ -128,9 +128,12 @@ class BackupListView(APIView):
         denied = csrf_denied(request)
         if denied is not None:
             return denied
-        item = create_backup(
-            Backup.Reason.MANUAL, settings.DATA_DIR, settings.APP_VERSION, timezone.now()
-        )
+        try:
+            item = create_backup(
+                Backup.Reason.MANUAL, settings.DATA_DIR, settings.APP_VERSION, timezone.now()
+            )
+        except BackupFailed as error:
+            return error_response("server_error", str(error), 500)
         return Response(BackupSerializer(item).data, status=201)
 
 

@@ -10,7 +10,6 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from zipfile import BadZipFile
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse
@@ -19,7 +18,6 @@ from django.utils.http import content_disposition_header
 from django.views.decorators.http import require_GET
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_field
-from openpyxl.utils.exceptions import InvalidFileException
 from rest_framework import serializers, status
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
@@ -27,7 +25,15 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.core.domain import BusinessRuleViolation, ExcelForm, FormVersionMismatch, export_filename
+from apps.core.domain import (
+    BackupFailed,
+    BusinessRuleViolation,
+    ConflictChoices,
+    ExcelForm,
+    FormVersionMismatch,
+    UnreadableFile,
+    export_filename,
+)
 from apps.core.excel.registry import get_form
 from apps.core.excel.workbook import has_macro, read_import, write_export, write_issues
 from apps.core.http import ErrorSerializer, csrf_denied, error_response
@@ -161,8 +167,8 @@ class ImportCreateView(APIView):
             sheet = read_import(data, form)
         except FormVersionMismatch as error:
             return error_response("form_version_mismatch", str(error), 409)
-        except BadZipFile, InvalidFileException, KeyError:
-            return _invalid({"file": ["xlsx 파일을 읽을 수 없습니다."]})
+        except UnreadableFile as error:
+            return _invalid({"file": [str(error)]})
         log = preview_import(form, sheet, upload.name)
         path = _stored_file(log.id)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -202,11 +208,13 @@ class ImportApplyView(APIView):
             return _invalid(given.errors)
         form = get_form(log.form_name)
         sheet = read_import(_stored_file(log.id).read_bytes(), form)
-        resolutions = given.validated_data.get("resolutions", {})
+        choices = ConflictChoices(given.validated_data.get("resolutions", {}))
         try:
-            applied = apply_import(log, form, sheet, resolutions, _backup)
+            applied = apply_import(log, form, sheet, choices, _backup)
         except BusinessRuleViolation as error:
             return error_response("business_rule_violation", error.message, 422, br_id=error.br_id)
+        except BackupFailed as error:
+            return error_response("server_error", str(error), 500)
         return Response(ImportLogSerializer(applied).data)
 
 

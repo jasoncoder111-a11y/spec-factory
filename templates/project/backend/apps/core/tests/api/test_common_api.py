@@ -111,6 +111,43 @@ class BackupTests(TransactionTestCase):
         self.assertEqual(_marks(), {"old", "new"})
         self.assertIn(target["id"], self.ids())
 
+    def test_unwritable_backup_is_reported(self) -> None:
+        """디스크 부족·권한 오류는 JSON 오류로 알리고 목록에 남기지 않는다."""
+        target = self.backup()
+        with mock.patch.object(Path, "write_bytes", side_effect=OSError(28, "full")):
+            responses = [self.client.post(BACKUPS), self.restore(target["id"])]
+        for response in responses:
+            self.assertEqual((response.status_code, response.json()["code"]), (500, "server_error"))
+            self.assertIn("백업", response.json()["message"])
+        self.assertEqual(self.ids(), [target["id"]])
+
+    def test_full_disk_while_copying_is_reported(self) -> None:
+        target = self.backup()
+        with mock.patch("apps.core.services.shutil.copy2", side_effect=OSError(28, "full")):
+            response = self.restore(target["id"])
+        self.assertEqual((response.status_code, response.json()["code"]), (500, "server_error"))
+        self.assertEqual(self.ids(), [target["id"]])
+
+    def test_locked_old_backup_does_not_stop_a_new_one(self) -> None:
+        """윈도에서 오래된 파일이 열려 있어 지우지 못하면 목록에 남겨 두고 다음에 지운다."""
+        for _ in range(10):
+            self.backup()
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("locked")):
+            self.backup()
+        self.assertEqual(len(self.ids()), 11)
+        self.backup()
+        self.assertEqual(len(self.ids()), 10)
+
+    def test_failed_recovery_does_not_claim_data_is_safe(self) -> None:
+        """지금 데이터로 돌아오는 것까지 실패하면 그대로라고 말하지 않고 백업 이름을 알린다."""
+        target = self.backup()
+        with mock.patch("apps.core.services._load_database", side_effect=OSError("x")):
+            response = self.restore(target["id"])
+        message = response.json()["message"]
+        self.assertEqual(response.status_code, 500)
+        self.assertNotIn("그대로", message)
+        self.assertIn(Backup.objects.get(reason="restore").file_name, message)
+
     def test_damaged_file_is_refused_without_new_backup(self) -> None:
         target = self.backup()
         (self.data_dir / "backups" / target["file_name"]).write_bytes(b"broken")

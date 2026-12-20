@@ -24,6 +24,7 @@ from apps.core.domain import (
     FormVersionMismatch,
     SheetData,
     SheetRow,
+    UnreadableFile,
     escape_formula,
     unescape_formula,
 )
@@ -32,6 +33,10 @@ from apps.core.models import BaseRecord, ImportLog
 META_SHEET = "_meta"
 SYSTEM_HEADERS = ("id", "row_version", "updated_at")
 ISSUE_HEADERS = ("행 번호", "id", "구분", "BR", "사유")
+# 작은 파일이 메모리를 다 쓰지 못하게 막는 상한. 빈 칸도 셀로 읽히므로 행 수를 먼저 본다.
+MAX_UNPACKED_BYTES = 64 * 1024 * 1024
+MAX_ROWS = 50_000
+META_ROWS = 20
 LOCKED_FILL = PatternFill(fill_type="solid", start_color="D9D9D9", end_color="D9D9D9")
 
 
@@ -79,7 +84,10 @@ def _meta(book: Workbook, form: ExcelForm) -> dict[Any, Any]:
     """_meta 시트를 읽고 양식 이름·버전을 확인한다 (T-17, AC-16.5, BR-26)."""
     if META_SHEET not in book.sheetnames:
         raise FormVersionMismatch(form.version, None)
-    meta = {row[0].value: row[1].value for row in book[META_SHEET].iter_rows(max_col=2)}
+    meta = {
+        row[0].value: row[1].value
+        for row in book[META_SHEET].iter_rows(max_row=META_ROWS, max_col=2)
+    }
     version = meta.get("form_version")
     if meta.get("form_name") != form.name or str(version) != str(form.version):
         raise FormVersionMismatch(form.version, version)
@@ -104,9 +112,12 @@ def _convert(field: Field | ForeignObjectRel, value: object) -> object:
 
 def _value(form: ExcelForm, column: Column, raw: object) -> object:
     """셀 값 하나를 write 가 받을 값으로 바꾼다 (T-17, AC-16.1)."""
-    if column.from_cell:
-        return column.from_cell(raw)
-    return _convert(form.model._meta.get_field(column.field), raw)
+    try:
+        if column.from_cell:
+            return column.from_cell(raw)
+        return _convert(form.model._meta.get_field(column.field), raw)
+    except (TypeError, OverflowError) as error:
+        raise ValueError(f"{column.header} 칸의 형식이 맞지 않습니다.") from error
 
 
 def _positions(sheet: Worksheet, form: ExcelForm) -> dict[str, int]:
@@ -144,15 +155,34 @@ def _row(
     return SheetRow(number, record_id, row_version, values, updated_at)
 
 
+def _open(data: bytes) -> Workbook:
+    """통합 문서를 연다. 깨졌거나 압축을 풀면 너무 큰 파일은 UnreadableFile (T-17, API-C06)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            unpacked = sum(item.file_size for item in archive.infolist())
+        if unpacked > MAX_UNPACKED_BYTES:
+            raise UnreadableFile("파일 내용이 너무 큽니다. 행을 나눠 여러 파일로 가져오세요.")
+        return load_workbook(io.BytesIO(data), data_only=False)
+    except UnreadableFile:
+        raise
+    except Exception as error:  # 깨진 위치에 따라 zip·zlib·XML·openpyxl 예외가 제각각이다
+        raise UnreadableFile("xlsx 파일을 읽을 수 없습니다.") from error
+
+
 def read_import(data: bytes, form: ExcelForm) -> SheetData:
     """가져올 파일을 읽는다. 수식은 계산하지 않는다 (T-17, API-C06, AC-16.5, BR-26, BR-27)."""
-    book = load_workbook(io.BytesIO(data), data_only=False)
+    book = _open(data)
     meta = _meta(book, form)
     sheet = cast(Worksheet, book.worksheets[0])
+    if sheet.max_row > MAX_ROWS:
+        raise UnreadableFile(
+            f"{MAX_ROWS:,}행까지만 읽을 수 있습니다. 마지막 행이 {sheet.max_row:,}행입니다. "
+            "아래쪽 빈 행을 지우고 다시 저장하세요."
+        )
     at = _positions(sheet, form)
     rows = tuple(
         _row(form, cells[0].row or 0, cells, at)
-        for cells in sheet.iter_rows(min_row=2)
+        for cells in sheet.iter_rows(min_row=2, max_col=max(at.values()) + 1)
         if any(c.value not in (None, "") for c in cells)
     )
     return SheetData(form.name, form.version, str(meta.get("source_pc") or ""), rows)
