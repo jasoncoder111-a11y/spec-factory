@@ -228,6 +228,8 @@ def _ensure_seen(form: ExcelForm, sheet: SheetData, choices: ConflictChoices) ->
         number = row.row_number
         if choices.pick(number) != RESOLUTION_FILE or number not in choices.seen:
             continue
+        if row.record_id is None:  # 충돌 행에는 늘 id 가 있다
+            continue
         found = form.model._default_manager.filter(id=row.record_id)
         if found.values_list("row_version", flat=True).first() != choices.seen[number]:
             changed.append(number)
