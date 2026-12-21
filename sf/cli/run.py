@@ -196,12 +196,20 @@ def _attempt_marks(attempt: AttemptReport, gate_passed: bool | None) -> str:
 
 
 def _attempt_rows(outcome: RunOutcome, max_retry: int) -> list[dict[str, Any]]:
+    """시도 행. retry 는 그 시도 단계의 실패 수/상한이다 (BR-10 단계별, T-22).
+
+    이어서 한 실행이면 지난 시도의 단계별 실패부터 센다.
+    """
     rows = []
-    failures = 0
+    failures = dict(outcome.stage_failures)
+    for attempt in outcome.attempts:
+        if attempt.outcome == "fail" and attempt.author == "agent":
+            failures[attempt.role] = failures.get(attempt.role, 0) - 1
     for attempt in outcome.attempts:
         gate = None if "gate" not in attempt.stages else attempt.outcome == "pass"
-        if attempt.outcome == "fail":
-            failures += 1
+        failed = attempt.outcome == "fail"
+        if failed:
+            failures[attempt.role] = failures.get(attempt.role, 0) + 1
         rows.append(
             {
                 "seq": attempt.seq,
@@ -210,7 +218,7 @@ def _attempt_rows(outcome: RunOutcome, max_retry: int) -> list[dict[str, Any]]:
                 "outcome": attempt.outcome,
                 "stages": list(attempt.stages),
                 "marks": _attempt_marks(attempt, gate),
-                "retry": f"{failures}/{max_retry}" if attempt.outcome == "fail" else "",
+                "retry": f"{failures[attempt.role]}/{max_retry}" if failed else "",
                 "failed": [
                     {"check_no": c.check_no, "name": c.name, "metric": c.metric,
                      "output": c.output_path}
