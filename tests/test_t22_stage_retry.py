@@ -54,11 +54,13 @@ def _run(
 ) -> tuple[base.World, RunOutcome, ScriptedAgent]:
     agent = ScriptedAgent({"test": tests})
     world = base._world(tmp_path, list(gate), agent=agent)
-    outcome = run_issue(world.ports(), base._request(tmp_path, **request), base._clock)
+    outcome = run_issue(world.ports(), base._request(tmp_path, None, **request), base._clock)
     return world, outcome, agent
 
 
-def _seed_attempts(world: base.World, rows: Sequence[tuple[str, str]], state: str, retry: int):
+def _seed_attempts(
+    world: base.World, rows: Sequence[tuple[str, str]], state: str, retry: int
+) -> None:
     """저장소에 지난 시도를 심는다 (role, outcome). 이슈 #11 은 주어진 상태·실패 합계."""
     repo = SqliteRunRepository(world.conn)
     profile = repo.profile_id(base.PROFILE, base.NOW.isoformat())
