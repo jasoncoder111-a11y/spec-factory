@@ -142,6 +142,15 @@ def draft_filter(project: Project) -> TestFilter:
     return check
 
 
+def combine_filters(*filters: TestFilter) -> TestFilter:
+    """테스트 거르기를 차례로 모두 부르고 사유를 이어 붙인다 (T-22: 명세 대조 + 린트)."""
+
+    def check(files: Mapping[str, str]) -> tuple[str, ...]:
+        return tuple(reason for one in filters for reason in one(files))
+
+    return check
+
+
 def run_config(project: Project) -> RunConfig:
     """sf.toml [models] 와 [models.author_profile], SF_AUTHOR_URL 로 생성 모델 설정을 만든다."""
     models = _models_section(project)

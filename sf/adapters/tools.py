@@ -52,6 +52,11 @@ _DOC_FILES = {
 
 Inspect = Callable[[Path], BackendInspector]
 Head = tuple[int, str, str, str]
+# sf.production.services.TestFilter 와 같은 모양 (어댑터가 서비스를 import 하지 않게 직접 적는다)
+DraftFilter = Callable[[Mapping[str, str]], tuple[str, ...]]
+DRAFT_REASON_LINES = 20
+# 테스트는 구현보다 먼저 쓴다. 아직 없는 이름·모듈·인자 오류는 테스트 단계에서 보지 않는다
+PENDING_CODE_ERRORS = ("attr-defined", "name-defined", "import-not-found", "call-arg")
 
 
 @dataclass(frozen=True)
@@ -371,3 +376,44 @@ class IssueGateTools:
     @property
     def tools(self) -> _Tools:
         return self._t
+
+
+def _draft_reason(label: str, run: _Run) -> tuple[str, ...]:
+    if run.code == 0:
+        return ()
+    lines = [line for line in run.text.splitlines() if line.strip()][:DRAFT_REASON_LINES]
+    return (f"{label}: " + ("\n".join(lines) or "출력 없음"),)
+
+
+def _ignored_codes() -> list[str]:
+    return [arg for code in PENDING_CODE_ERRORS for arg in ("--disable-error-code", code)]
+
+
+def lint_drafts(root: Path, runner: FolderRunner = run_in) -> DraftFilter:
+    """테스트 초안(.py)을 ruff 로 고치고, 남은 린트·형식·타입 오류를 사유로 낸다 (T-22).
+
+    시범 실행에서 테스트 단계가 커밋한 테스트에 ruff(E501 등)·mypy 오류가 남았고, 구현 단계는
+    테스트를 고칠 수 없어(BR-21, 검사 13) 관문 검사 3·4를 통과하지 못했다. 그래서 커밋 전에
+    ruff format → ruff check --fix 로 고칠 수 있는 것은 고치고, 남은 것은 거른다.
+    mypy 는 아직 구현이 없어 나는 오류(PENDING_CODE_ERRORS)를 빼고 본다. 그 탓에 테스트 코드
+    자체의 attr-defined 실수(T-05)는 여기서 못 잡고 관문 검사 4에서 드러난다.
+    """
+    tools = _Tools(root, runner)
+
+    def check(files: Mapping[str, str]) -> tuple[str, ...]:
+        paths = []
+        for name in files:
+            path = tools.root / name
+            if path.suffix == ".py" and path.is_relative_to(tools.backend):
+                paths.append(str(path.relative_to(tools.backend)))
+        if not paths:
+            return ()
+        tools.tool("ruff", "format", *paths)
+        tools.tool("ruff", "check", "--fix", *paths)
+        return (
+            _draft_reason("린트", tools.tool("ruff", "check", "--output-format", "concise", *paths))
+            + _draft_reason("형식", tools.tool("ruff", "format", "--check", *paths))
+            + _draft_reason("타입", tools.module("mypy", *_ignored_codes(), *paths))
+        )
+
+    return check

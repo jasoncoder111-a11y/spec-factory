@@ -3,6 +3,8 @@
 역할(test·implement)마다 `opencode run` 을 따로 한 번씩 부른다.
 모델 서버는 localhost 만 쓰고(NFR-03),
 실행 앞뒤로 살아 있는지 확인해 죽었으면 ModelServerDown 을 낸다(재시도 횟수에 넣지 않음, AC-07.1).
+시간 초과 때도 그때까지의 출력을 transcript 에 남긴다. 시범 실행에서 "시간 초과" 한 줄만 남아
+무엇을 하다 멈췄는지 알 수 없었다 (T-22).
 """
 
 from __future__ import annotations
@@ -38,6 +40,13 @@ def _summary(output: str) -> str:
     return lines[-1][:_SUMMARY_WIDTH] if lines else ""
 
 
+def _text(data: str | bytes | None) -> str:
+    """시간 초과 예외에 담긴 출력 (T-22). bytes 는 utf-8 로 풀고 깨진 바이트는 바꾼다."""
+    if data is None:
+        return ""
+    return data.decode("utf-8", errors="replace") if isinstance(data, bytes) else data
+
+
 class OpenCodeAgent:
     """프로젝트 폴더에서 opencode run --model <provider/model> 을 부른다."""
 
@@ -67,8 +76,10 @@ class OpenCodeAgent:
         transcript.parent.mkdir(parents=True, exist_ok=True)
         try:
             result = self._run(args, self._root, AGENT_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            transcript.write_text(f"시간 초과 ({AGENT_TIMEOUT:.0f}초)\n", encoding="utf-8")
+        except subprocess.TimeoutExpired as exc:
+            lines = [_text(exc.output), _text(exc.stderr), f"시간 초과 ({AGENT_TIMEOUT:.0f}초)"]
+            body = "\n".join(line.rstrip("\n") for line in lines if line)
+            transcript.write_text(body + "\n", encoding="utf-8")
             return AgentRun(False, "시간 초과")
         except ProcessLimitExceeded as exc:
             transcript.write_text(f"{exc}\n", encoding="utf-8")
