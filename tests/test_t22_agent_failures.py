@@ -176,7 +176,7 @@ def test_lint_drafts_real_ruff_fixes_imports_and_reports_e501(tmp_path: Path) ->
         '[tool.ruff]\nline-length = 100\n\n[tool.ruff.lint]\nselect = ["E", "F", "I"]\n',
         encoding="utf-8",
     )
-    long_line = "x" * 110
+    long_line = "xxxx " * 22  # ruff 는 공백 없는 한 단어 줄을 E501 에서 뺀다
     long = f'"""{long_line}"""\n\n\ndef test_a() -> None:\n    assert True\n'
     unsorted = "import sys\nimport os\n\n\ndef test_b() -> None:\n    assert os and sys\n"
     (tests / "test_long.py").write_text(long, encoding="utf-8")
