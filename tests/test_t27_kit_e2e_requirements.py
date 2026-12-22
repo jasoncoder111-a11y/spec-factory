@@ -2,7 +2,7 @@
 
 관련: T-27, F-15, AC-15.2, BR-18, 7-cli-spec §5, PRD §7.1. 설계: sf-pilot/t27-design.md §1.
 구현 없이 먼저 작성한 테스트다. 값은 모두 지어낸 고정값이다. 기존 T-26 테스트(요구 파일 5개)는
-고치지 않았으므로, 구현 뒤에는 T-26 의 world 가 e2e/requirements.txt 를 갖도록 사람이 맞춰야 한다.
+고치지 않았고, 구현 때 T-26 의 world 픽스처에 e2e/requirements.txt 를 더했다.
 
 구현이 맞춰야 할 것
     `sf build-kit` 의 요구 파일이 6개가 된다: 기존 5개 + e2e/requirements.txt.
