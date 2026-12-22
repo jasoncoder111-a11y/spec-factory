@@ -138,7 +138,7 @@ erDiagram
 | BR-01 ID 유일 | `spec_item` UNIQUE (package_id, item_key) | `sf check` R-01 |
 | BR-05 점검 후 이슈 | - | 작업 컨텍스트 서비스가 최신 `spec_check.verdict='pass'`와 package_hash 일치 확인 |
 | BR-08 선행 이슈 | `issue_dependency` 자기 참조 CHECK | 순환 검사는 서비스, R-08 |
-| BR-10 재시도 상한 | `attempt.counted` | 서비스가 counted=1인 시도 수로 판단 |
+| BR-10 재시도 상한 | `attempt.counted`, `attempt.role` | 서비스가 단계(role)별 counted=1인 실패 수로 판단 |
 | BR-11 원본 출력 | `check_result.output_path` NOT NULL | 관문 서비스 |
 | BR-14 승인 무효 | `approval.invalidated_at` | 승인 서비스가 target_hash 비교. backend 승인은 `target_ref` 커밋 뒤로 바뀐 파일 목록도 본다 |
 | BR-15 반려 사유 | `approval` CHECK | - |

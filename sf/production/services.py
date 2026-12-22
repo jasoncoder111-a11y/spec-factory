@@ -47,6 +47,7 @@ from sf.production.domain import (
     ready_issue_ids,
     resumable_issue_ids,
     retry_exhausted,
+    stage_failure_counts,
     sync_action,
 )
 from sf.production.ports import (
@@ -414,7 +415,10 @@ class RunOutcome:
     attempts: list[AttemptReport] = field(default_factory=list)
     pr_number: int | None = None
     pr_error: str | None = None
-    retries: int = 0
+    retries: int = 0  # 두 단계 실패 합계 = issue.retry_count (BR-10)
+    # 단계(test·implement)별 세는 에이전트 실패 수. 이어서 하면 지난 시도부터 잇는다
+    # (BR-10 단계별, T-22)
+    stage_failures: dict[str, int] = field(default_factory=dict)
     blocked_fe: int = 0
     mock_url: str | None = None
     mock_error: str | None = None
@@ -509,6 +513,9 @@ class _Attempt:
         repo = self.run.ports.repo
         if counts_as_failure(close):
             self.run.outcome.retries += 1
+            if self.author == "agent":  # 단계별 상한은 에이전트 시도만 센다 (BR-10 단계별, T-22)
+                stages = self.run.outcome.stage_failures
+                stages[self.role] = stages.get(self.role, 0) + 1
         with repo.transaction():
             repo.close_attempt(self.id, close, self.run.now())
             repo.set_issue(self.run.issue.id, "in_progress", self.run.outcome.retries,
@@ -525,6 +532,11 @@ def _test_passed(repo: RunRepository, issue_id: str) -> bool:
         a.role == "test" and a.close is not None and a.close.outcome == "pass"
         for a in repo.attempts(issue_id)
     )
+
+
+def _prior_stage_failures(repo: RunRepository, issue_id: str) -> dict[str, int]:
+    """이어서 하기: 저장소의 지난 시도에서 단계별 에이전트 실패 수 (BR-10 단계별, T-22)."""
+    return stage_failure_counts((a.role, a.author, a.close) for a in repo.attempts(issue_id))
 
 
 def _conditions(task: PlanTask | None) -> str:
@@ -755,13 +767,21 @@ def _set_state(run: _IssueRun, state: str) -> None:
 
 
 def _agent_loop(run: _IssueRun) -> None:
-    """테스트 시도(통과 전까지) → 구현 시도. 세는 실패가 상한에 이르면 사람 필요 (BR-10)."""
+    """테스트 시도(통과 전까지) → 구현 시도. 지금 단계의 세는 실패가 상한에 이르면 사람 필요.
+
+    BR-10 단계별(T-22): 테스트 단계는 test 실패 수, 구현 단계는 implement 실패 수로 상한을
+    따로 판단한다. 이슈에 저장하는 retries 는 두 단계 합계 그대로다.
+    """
     repo, limit = run.ports.repo, run.request.max_retry
     task = run.task
     keys = (run.issue.task_key, *(task.related if task else ()))
     context, failures = "", ""
-    while not retry_exhausted(run.outcome.retries, limit):
-        if not _test_passed(repo, run.issue.id):
+    while True:
+        testing = not _test_passed(repo, run.issue.id)
+        stage = "test" if testing else "implement"
+        if retry_exhausted(run.outcome.stage_failures.get(stage, 0), limit):
+            break
+        if testing:
             written = _test_attempt(run, keys)
             if written is None:
                 run.outcome.verdict = "aborted"
@@ -836,8 +856,11 @@ def run_issue(
         run_id = repo.start_run(request.run_key, request.device, clock().isoformat())
     run = _IssueRun(ports, request, issue, run_id, clock, outcome)
     run.issue_dir.mkdir(parents=True, exist_ok=True)
-    # 사람 필요에서 다시 돌리면 시도 횟수를 처음부터 센다 (도메인정의서 §4.1, BR-23)
-    outcome.retries = 0 if issue.state == "needs_human" else issue.retry_count
+    # 사람 필요에서 다시 돌리면 시도 횟수를 처음부터 센다 (도메인정의서 §4.1, BR-23).
+    # 아니면 지난 시도의 단계별 실패를 이어 센다 (BR-10 단계별, T-22)
+    fresh = issue.state == "needs_human"
+    outcome.retries = 0 if fresh else issue.retry_count
+    outcome.stage_failures = {} if fresh else _prior_stage_failures(repo, issue.id)
     _set_state(run, "in_progress")
     mock = ports.mock if issue.area == "fe" and not request.human else None
     _start_mock(run, mock)

@@ -142,6 +142,15 @@ def draft_filter(project: Project) -> TestFilter:
     return check
 
 
+def combine_filters(*filters: TestFilter) -> TestFilter:
+    """테스트 거르기를 차례로 모두 부르고 사유를 이어 붙인다 (T-22: 명세 대조 + 린트)."""
+
+    def check(files: Mapping[str, str]) -> tuple[str, ...]:
+        return tuple(reason for one in filters for reason in one(files))
+
+    return check
+
+
 def run_config(project: Project) -> RunConfig:
     """sf.toml [models] 와 [models.author_profile], SF_AUTHOR_URL 로 생성 모델 설정을 만든다."""
     models = _models_section(project)
@@ -187,12 +196,20 @@ def _attempt_marks(attempt: AttemptReport, gate_passed: bool | None) -> str:
 
 
 def _attempt_rows(outcome: RunOutcome, max_retry: int) -> list[dict[str, Any]]:
+    """시도 행. retry 는 그 시도 단계의 실패 수/상한이다 (BR-10 단계별, T-22).
+
+    이어서 한 실행이면 지난 시도의 단계별 실패부터 센다.
+    """
     rows = []
-    failures = 0
+    failures = dict(outcome.stage_failures)
+    for attempt in outcome.attempts:
+        if attempt.outcome == "fail" and attempt.author == "agent":
+            failures[attempt.role] = failures.get(attempt.role, 0) - 1
     for attempt in outcome.attempts:
         gate = None if "gate" not in attempt.stages else attempt.outcome == "pass"
-        if attempt.outcome == "fail":
-            failures += 1
+        failed = attempt.outcome == "fail"
+        if failed:
+            failures[attempt.role] = failures.get(attempt.role, 0) + 1
         rows.append(
             {
                 "seq": attempt.seq,
@@ -201,7 +218,7 @@ def _attempt_rows(outcome: RunOutcome, max_retry: int) -> list[dict[str, Any]]:
                 "outcome": attempt.outcome,
                 "stages": list(attempt.stages),
                 "marks": _attempt_marks(attempt, gate),
-                "retry": f"{failures}/{max_retry}" if attempt.outcome == "fail" else "",
+                "retry": f"{failures[attempt.role]}/{max_retry}" if failed else "",
                 "failed": [
                     {"check_no": c.check_no, "name": c.name, "metric": c.metric,
                      "output": c.output_path}

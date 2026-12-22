@@ -22,7 +22,7 @@ from sf.adapters.github import GhCliGitHub, GhCliIssues, GhCliPullRequests
 from sf.adapters.mock_server import PrismMock
 from sf.adapters.model_server import GateReviewer, OpenAICompatibleServer, ServerReviewModel
 from sf.adapters.store import SchemaVersionError, open_store
-from sf.adapters.tools import IssueGateTools
+from sf.adapters.tools import IssueGateTools, lint_drafts
 from sf.cli.approve import ApproveOptions, render_approve, run_approve
 from sf.cli.approve_backend import render_approve_backend, run_approve_backend
 from sf.cli.bench import (
@@ -46,6 +46,7 @@ from sf.cli.run import (
     RunAdapters,
     RunConfig,
     RunOptions,
+    combine_filters,
     draft_filter,
     render_run,
     run_run,
@@ -117,7 +118,10 @@ def make_review_model(config: ReviewModelConfig) -> ReviewModel:
 
 
 def make_run_adapters(project: Project, config: RunConfig) -> RunAdapters:
-    """sf run 어댑터 조립 지점 (T-14·T-25): OpenCode, git, 관문, gh PR, 문서, 모델 서버, 목 서버."""
+    """sf run 어댑터 조립 지점 (T-14·T-25): OpenCode, git, 관문, gh PR, 문서, 모델 서버, 목 서버.
+
+    테스트 거르기는 명세 대조에 초안 린트를 더한다 (T-22).
+    """
     git = GitWorkspace(project.root)
     return RunAdapters(
         OpenCodeAgent(project.root, config.opencode_model, config.url),
@@ -127,7 +131,7 @@ def make_run_adapters(project: Project, config: RunConfig) -> RunAdapters:
         spec_excerpt(project),
         OpenAICompatibleServer(config.server, config.profile.name, config.url),
         PrismMock(project.root),
-        draft_filter(project),
+        combine_filters(draft_filter(project), lint_drafts(project.root)),
         git,
     )
 

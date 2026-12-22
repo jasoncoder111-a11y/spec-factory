@@ -202,6 +202,20 @@ def counted_failures(closes: Iterable[AttemptClose]) -> int:
     return sum(1 for close in closes if counts_as_failure(close))
 
 
+def stage_failure_counts(
+    rows: Iterable[tuple[str, str, AttemptClose | None]],
+) -> dict[str, int]:
+    """(role, author, close) 시도들에서 단계별로 세는 에이전트 실패 수 (BR-10 단계별, T-22).
+
+    재시도 상한은 테스트 작성·구현 단계마다 따로 센다. 사람 시도·끊긴 시도는 넣지 않는다.
+    """
+    counts: dict[str, int] = {}
+    for role, author, close in rows:
+        if author == "agent" and close is not None and counts_as_failure(close):
+            counts[role] = counts.get(role, 0) + 1
+    return counts
+
+
 class BackendNotApproved(Exception):
     """backend 승인이 유효하지 않아 화면(fe) 이슈를 시작할 수 없다 (BR-09, AC-06.1)."""
 

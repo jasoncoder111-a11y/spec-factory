@@ -89,6 +89,7 @@ def run_in(
     OpenCode(Bun) 하위 프로세스가 fd 0 오류로 죽는다 (T-21 시범 실행에서 확인).
     하위 프로세스가 max_processes 개를 넘으면 ProcessLimitExceeded. 자기를 다시 부르는 테스트가
     300개를 넘겨 디스크를 채운 일이 있었다 (8-plan §8.1). 제한을 넘거나 중단되면 자손까지 멈춘다.
+    시간 초과 예외의 output·stderr 에는 멈출 때까지 모인 출력이 담긴다 (T-22).
     """
     process = subprocess.Popen(  # nosec B603
         args,
@@ -113,7 +114,10 @@ def run_in(
                     raise subprocess.TimeoutExpired(args, timeout or 0.0) from None
             if len(tree.alive()) > max_processes:
                 raise ProcessLimitExceeded(max_processes)
-    except BaseException:  # Ctrl+C 도 새 세션의 자손에게는 가지 않아 여기서 멈춘다
+    except BaseException as exc:  # Ctrl+C 도 새 세션의 자손에게는 가지 않아 여기서 멈춘다
         tree.kill()
-        process.communicate()
+        out, err = process.communicate()
+        if isinstance(exc, subprocess.TimeoutExpired):
+            # T-22: 시간 초과 때도 그때까지 모인 출력을 넘긴다 (시범 실행에서 출력이 사라졌다)
+            raise subprocess.TimeoutExpired(args, timeout or 0.0, out, err) from None
         raise
