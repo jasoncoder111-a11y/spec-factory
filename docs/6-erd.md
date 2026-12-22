@@ -53,7 +53,7 @@
 | 문서 (`spec_document.status`) | 초안 `draft`, 평가완료 `reviewed`, 승인 `approved`, 재확인 필요 `needs_recheck` |
 | 영역 (`issue.area`) | DB `db`, BE `be`, FE `fe`, PKG `pkg`, QA `qa` |
 | 승인 (`approval`) | 유효 = `invalidated_at IS NULL`, 무효 = 값 있음 |
-| 릴리스 (`release.status`) | 빌드 묶음 생성 `kit_created`, 빌드 중 `building`, 빌드 실패 `build_failed`, 반입 가능 `ready`, 납품 `delivered` |
+| 릴리스 (`release.status`) | 빌드 묶음 생성 `kit_created`, 빌드 중 `building`(허용값만, 지금은 쓰지 않음), 빌드 실패 `build_failed`, 반입 가능 `ready`, 납품 `delivered` |
 
 ## 2. 공장 ERD
 
@@ -116,10 +116,10 @@ erDiagram
 | 승인 | `approval` | stage, target_kind, target_ref, target_hash, approver, decision, comment, decided_at, invalidated_at | stage ∈ 문서 8종·backend·final. 반려면 comment 필수 (BR-15, AC-09.2) |
 | 승인 | `approval_finding` | → approval, → review(선택), finding_text, decision, reason | 문서 승인 때 평가 지적별 기록. decision ∈ applied·not_applied. not_applied면 reason 필수 (AC-09.5) |
 | 승인 | `approval_check_item` | → approval, item_no, item_text, result, comment, → created_issue(선택) | 수동 확인 목록(BR-16). result ∈ pass·fail·skipped. skipped면 comment 필수, fail이면 새 이슈 (AC-09.6) |
-| 릴리스 | `release` | → package, version, commit_sha, → final_approval, status | (package, version) 유일. final_approval 필수 (BR-17). status는 §1.3. 전이: `kit_created`(`sf build-kit`) → `building`(통과한 빌드 결과를 `sf evidence --import`로 가져옴, 증거 묶음 대기) 또는 `build_failed`(실패한 결과를 가져옴) → `ready`(T-29의 증거 묶음까지 만든 뒤, BR-19) → `delivered`. 전이는 릴리스 컨텍스트의 `domain.py`가 지킨다 |
+| 릴리스 | `release` | → package, version, commit_sha, → final_approval, status | (package, version) 유일. final_approval 필수 (BR-17). status는 §1.3. 전이: `kit_created`(`sf build-kit`) → `ready`(통과한 빌드 결과를 `sf evidence --import`로 가져옴: 결과가 맥북에 돌아와 묶음 해시가 맞고 final 승인이 있는 커밋의 묶음, BR-19) 또는 `build_failed`(실패한 결과를 가져옴). `build_failed`에서 같은 묶음으로 다시 빌드한 결과를 가져오면 그 결과를 따른다(통과면 `ready`). → `delivered`. T-29의 증거 묶음은 상태를 바꾸지 않는다. `building`은 허용값에만 남고 지금은 쓰지 않는다. 전이는 릴리스 컨텍스트의 `domain.py`가 지킨다 |
 | 릴리스 | `build_kit` | → release, path, sha256, python_version, wheel_count | release당 여러 개 가능(재빌드). sha256은 묶음 안 SHA256SUMS 파일의 해시(묶음의 다른 파일은 SHA256SUMS가 묶는다). python_version은 `sf.toml [build] python`의 x.y.z |
 | 릴리스 | `sbom_component` | → build_kit, name, version, license, source, verdict | verdict ∈ allowed·conditional·forbidden·unknown. forbidden·unknown·승인 없는 conditional이면 묶음 생성 중단이고, 이때는 이 테이블에 쓰지 않는다(판정표는 `.sf/runs/<RUN-ID>/build-kit/sbom.json`) (BR-28, AC-15.6). source: `wheel`(wheelhouse의 wheel), `static_asset`(`packaging/notices.json`의 화면 자원), `font`(같은 목록의 글꼴), `generated_code`(프로젝트 자신 1행). license는 판정에 쓴 라이선스(허용 목록 예외가 있으면 예외의 것). 쓰임(runtime·build·gate)·메타데이터 라이선스·예외 승인자는 묶음의 `sbom.json`과 `--json`에만 있다 |
-| 릴리스 | `build_result` | → build_kit, built_at, device, package_sha256, gate_verdict, smoke_verdict, imported_at | USB로 돌아온 `build-result.json`을 `sf evidence --import`가 넣는다 (AC-15.5, BR-19). 파일의 `kit_sha256`이 `build_kit.sha256`과 같아야 하고, build_kit당 하나만 받는다(서비스가 막음). device는 빌드 PC 메모(파일의 `memo`, `build.ps1 -Memo`), package_sha256은 `package-SHA256SUMS.txt` 파일의 해시(패키지 파일별 해시는 그 파일이 묶는다), gate_verdict는 빌드 관문 전체 판정(파일의 `verdict`, 어느 단계에서든 멈췄으면 fail), smoke_verdict는 검사 17(돌기 전에 멈췄으면 NULL). 검사별 판정은 같은 가져오기의 `gate_result`(gate=build)·`check_result`에 있고, `skipped` 검사는 `check_result`에 쓰지 않는다. 형식은 `7-cli-spec.md` §5 |
+| 릴리스 | `build_result` | → build_kit, built_at, device, package_sha256, gate_verdict, smoke_verdict, imported_at | USB로 돌아온 `build-result.json`을 `sf evidence --import`가 넣는다 (AC-15.5, BR-19). 파일의 `kit_sha256`이 `build_kit.sha256`과 같고 `commit`이 그 릴리스의 `commit_sha`와 같아야 한다. 통과 결과(gate_verdict `pass`)는 build_kit당 하나만 받는다(서비스가 막음). 실패 결과 뒤에는 같은 묶음으로 다시 빌드한 결과를 더 받는다. device는 빌드 PC 메모(파일의 `memo`, `build.ps1 -Memo`), package_sha256은 `package-SHA256SUMS.txt` 파일의 해시(패키지 파일별 해시는 그 파일이 묶는다), gate_verdict는 빌드 관문 전체 판정(파일의 `verdict`, 어느 단계에서든 멈췄으면 fail), smoke_verdict는 검사 17(돌기 전에 멈췄으면 NULL). 검사별 판정은 같은 가져오기의 `gate_result`(gate=build)·`check_result`에 있고, `skipped` 검사는 `check_result`에 쓰지 않는다. 형식은 `7-cli-spec.md` §5 |
 | 릴리스 | `release_bundle` | → release, → build_result, path, sha256 | release당 하나 |
 | 릴리스 | `evidence_pack` | → release, path, sha256, summary_path, → previous(선택) | previous가 있으면 차이 보고 포함 (AC-10.5) |
 
@@ -580,4 +580,4 @@ ERD와 코드가 어긋나면 이슈 관문이 실패합니다(F-08). 문서를 
 | v0.2 (보완) | 2026-12-20 | §4.1 대응표의 BR-14 보완(T-22): backend 승인은 승인 커밋 뒤로 바뀐 파일도 본다. 표와 열은 바꾸지 않음 |
 | v0.2 (보완 2) | 2026-12-22 | `sf gate e2e` 반영(T-23, 사람 결정): `gate_result.gate`에 `e2e` 추가, 스키마 버전 1 → 2, §4.3 스키마 버전과 v1 → v2 업그레이드 규칙(백업 `.v1.bak`, 데이터·보존 트리거·외래 키·인덱스 유지). `schema.sql`도 같게 고침 |
 | v0.2 (보완 3) | 2026-12-22 | `sf build-kit` 반영(T-26, 사람 결정): §3 `build_kit.sha256`은 SHA256SUMS 파일의 해시, `sbom_component.source` 값의 쓰임, 묶음을 멈추면 `sbom_component`에 쓰지 않음, 쓰임(runtime·build·gate)·메타데이터 라이선스·승인자는 `sbom.json`에만. 스키마는 바꾸지 않음 |
-| v0.2 (보완 4) | 2026-12-22 | 빌드 결과 가져오기 반영(T-27): §3 `build_result` 열의 뜻(device = 빌드 PC 메모, package_sha256 = `package-SHA256SUMS.txt`의 해시, gate_verdict = 빌드 전체 판정, smoke_verdict = 검사 17, build_kit당 하나), `release.status` 전이(`kit_created` → `building`·`build_failed` → `ready`는 T-29). 표·열·DDL은 바꾸지 않음(스키마 버전 그대로) |
+| v0.2 (보완 4) | 2026-12-22 | 빌드 결과 가져오기 반영(T-27): §3 `build_result` 열의 뜻(device = 빌드 PC 메모, package_sha256 = `package-SHA256SUMS.txt`의 해시, gate_verdict = 빌드 전체 판정, smoke_verdict = 검사 17, 통과 결과는 build_kit당 하나, 실패 뒤 다시 빌드한 결과는 받음), `release.status` 전이(`kit_created` → `ready`·`build_failed`, 마지막 결과를 따름. 증거 묶음 T-29는 상태를 바꾸지 않고 `building`은 쓰지 않음, 구현 때 사용자 결정). 표·열·DDL은 바꾸지 않음(스키마 버전 그대로) |

@@ -191,7 +191,7 @@
       "additionalProperties": false,
       "properties": {
         "verdict": {"enum": ["pass", "fail"]},
-        "release_status": {"enum": ["building", "build_failed"]},
+        "release_status": {"enum": ["ready", "build_failed"]},
         "build_result_id": {"type": "string"},
         "kit_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "package_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},

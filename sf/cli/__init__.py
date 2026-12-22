@@ -39,6 +39,7 @@ from sf.cli.bench import (
 from sf.cli.build_kit import BuildKitOptions, render_build_kit, run_build_kit
 from sf.cli.check import render_check, run_check
 from sf.cli.draft import DraftOptions, run_draft
+from sf.cli.evidence import EvidenceOptions, run_evidence
 from sf.cli.gate import GateOptions, render_gate, render_gate_e2e, run_gate_backend, run_gate_e2e
 from sf.cli.impact import render_impact, run_impact
 from sf.cli.new import NewEnv, run_new
@@ -239,6 +240,7 @@ def _parser() -> _Parser:
     status.add_argument("issue", nargs="?", metavar="번호", help="이슈 번호 또는 작업 번호(T-xx)")
     status.add_argument("--time", action="store_true", help="이슈별 에이전트·사람 시간 표")
     _add_build_kit(commands, in_project)
+    _add_evidence(commands, in_project)
     impact = commands.add_parser("impact", parents=[in_project], help="변경 영향 범위")
     impact.add_argument("item_key", metavar="ID")
     impact.add_argument("--depth", type=_positive, help="추적 링크를 따라갈 단계 수")
@@ -249,6 +251,14 @@ def _add_build_kit(commands: Any, in_project: _Parser) -> None:
     kit = commands.add_parser("build-kit", parents=[in_project], help="USB 빌드 묶음 만들기")
     kit.add_argument("--version", help="릴리스 버전 x.y.z (기본: sf.toml [project] version)")
     kit.add_argument("--out", metavar="경로", help="묶음 폴더 (기본: build-kit/<RUN-ID>)")
+
+
+def _add_evidence(commands: Any, in_project: _Parser) -> None:
+    evidence = commands.add_parser("evidence", parents=[in_project], help="빌드 결과 가져오기")
+    evidence.add_argument(
+        "--import", dest="import_path", metavar="build-result.json",
+        help="Windows 빌드 결과를 공장 DB 에 기록 (증거 묶음은 T-29)",
+    )  # fmt: skip
 
 
 def _positive(value: str) -> int:
@@ -412,6 +422,16 @@ def _build_kit(args: argparse.Namespace) -> int:
     )
 
 
+def _evidence(args: argparse.Namespace) -> int:
+    options = EvidenceOptions(args.import_path, _now)
+    return run_project_command(
+        "evidence",
+        args.project,
+        _env(args),
+        lambda report, project, conn: run_evidence(report, project, conn, options),
+    )
+
+
 def _impact(args: argparse.Namespace) -> int:
     return run_project_command(
         "impact",
@@ -529,6 +549,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "status": _status,
         "impact": _impact,
         "build-kit": _build_kit,
+        "evidence": _evidence,
     }
     if args.command in commands:
         return commands[args.command](args)

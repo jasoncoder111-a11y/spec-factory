@@ -183,6 +183,8 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     _write(root, "backend/requirements/base.txt", BASE)
     _write(root, "backend/requirements/dev.txt", DEV)
     _write(root, "packaging/requirements-build.txt", BUILD)
+    # T-27: 요구 파일에 e2e/requirements.txt 가 더해졌다. 이 시험에서는 고정 줄 없이 둔다.
+    _write(root, "e2e/requirements.txt", "# e2e 의존성 (이 시험에서는 비움)\n")
     _write(root, "packaging/build.ps1", PS1)
     _write(root, "packaging/notices.json", json.dumps(NOTICES))
     _write(root, "frontend/static/htmx.js", "// htmx\n")

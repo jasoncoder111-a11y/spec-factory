@@ -4,6 +4,8 @@ T-26: sf build-kit (F-15, AC-15.6, BR-17, BR-18, BR-28, NFR-08, A-05, 7-cli-spec
 선행 조건이 모자라면 아무것도 만들지 않고 종료 3. 묶음을 만들다 멈추면(내려받기 실패 3, 빠진 간접
 의존성 3, 금지 1, 불명·승인 없는 조건부 2) 묶음 폴더를 지우고 판정표는 기록 폴더에 남긴다.
 통과하면 release·build_kit·sbom_component 를 한 트랜잭션으로 쓴다. run 은 선행 조건을 넘으면 남는다.
+T-27: sf evidence --import (AC-15.5, BR-19, 7-cli-spec §5). build-result.json 을 검사하고, 거부하면
+아무것도 쓰지 않는다. 받으면 파일을 실행 기록 폴더에 복사하고 한 트랜잭션으로 기록한다.
 """
 
 from __future__ import annotations
@@ -23,9 +25,12 @@ from sf.release.domain import (
     EXIT_PREREQUISITE,
     REAPPROVE_FINAL,
     SUMS_FILE,
+    BuildResult,
+    BuildResultError,
     Component,
     Source,
     Use,
+    accepts_another_result,
     final_message,
     final_state,
     is_exact_version,
@@ -39,15 +44,20 @@ from sf.release.domain import (
     normalize_name,
     notice_source,
     own_code,
+    parse_build_result,
     python_installer_name,
+    release_status_after,
     requires_dist,
     sha256sums_text,
+    smoke_verdict,
     summary,
 )
 from sf.release.markers import MarkerError
 from sf.release.ports import (
+    BuildImport,
     DownloadFailed,
     FinalApprovalRecord,
+    KitRecord,
     KitSource,
     NewKit,
     PythonFetcher,
@@ -59,10 +69,11 @@ from sf.release.requirements import Pin, RequirementsError, read_pins
 BASE_REQ = "backend/requirements/base.txt"
 DEV_REQ = "backend/requirements/dev.txt"
 BUILD_REQ = "packaging/requirements-build.txt"
+E2E_REQ = "e2e/requirements.txt"  # 패키지 실행 시험(검사 17)의 Playwright (T-27)
 BUILD_SCRIPT = "packaging/build.ps1"
 ALLOWLIST = "license-allowlist.toml"
 NOTICES = "packaging/notices.json"
-REQUIRED_FILES = (BASE_REQ, DEV_REQ, BUILD_REQ, BUILD_SCRIPT, ALLOWLIST)
+REQUIRED_FILES = (BASE_REQ, DEV_REQ, BUILD_REQ, E2E_REQ, BUILD_SCRIPT, ALLOWLIST)
 KIT_DIR = "build-kit"
 FILTERED_LIST = "requirements.filtered.txt"
 DOWNLOAD_ERROR = "download-error.txt"
@@ -240,9 +251,9 @@ def _out_problems(out: Path) -> list[Problem]:
 
 
 def _pins(root: Path, python: str) -> tuple[tuple[Pin, ...], dict[str, Use], list[Problem]]:
-    """받을 목록(실행 + 빌드 + 관문)과 쓰임: runtime(base) > build > gate(dev)."""
+    """받을 목록(실행 + 빌드 + 관문)과 쓰임: runtime(base) > build > gate(dev, e2e)."""
     files: tuple[tuple[str, Use], ...] = ((BASE_REQ, "runtime"), (BUILD_REQ, "build"),
-                                          (DEV_REQ, "gate"))  # fmt: skip
+                                          (DEV_REQ, "gate"), (E2E_REQ, "gate"))  # fmt: skip
     try:
         pins = read_pins([root / rel for rel, _ in files], python)
         uses: dict[str, Use] = {}
@@ -458,3 +469,109 @@ def make_kit(ports: KitPorts, request: KitRequest, clock: Callable[[], datetime]
             ports.repo.finish_run(run_id, clock().isoformat(),
                                   _RUN_VERDICT.get(outcome.exit_code, "fail"))  # fmt: skip
     return outcome
+
+
+# ---------------------------------------------------------------- 빌드 결과 가져오기 (T-27)
+
+EXIT_REFUSED = 1
+RESULT_COPY = "build-result.json"
+RETRY_IMPORT = "맞는 묶음으로 빌드한 build-result.json 으로 sf evidence --import"
+
+
+@dataclass(frozen=True)
+class ImportRequest:
+    """가져오기 요청. copy_dir 는 .sf/runs/<RUN-ID>/build."""
+
+    project: str
+    path: Path
+    copy_dir: Path
+    run_key: str
+    device: str
+    started_at: str
+
+
+@dataclass(frozen=True)
+class ImportOutcome:
+    """가져오기 결과. problems 가 있으면 거부(1)나 사용 오류(3)이고 아무것도 쓰지 않았다."""
+
+    exit_code: int
+    problems: tuple[Problem, ...] = ()
+    result: BuildResult | None = None
+    kit: KitRecord | None = None
+    build_result_id: str = ""
+    status: str = ""
+    copy: Path | None = None
+
+
+def _refused(code: int, message: str, next_step: str = RETRY_IMPORT) -> ImportOutcome:
+    return ImportOutcome(code, (Problem(message, next_step),))
+
+
+def _read_result(path: Path) -> BuildResult | ImportOutcome:
+    fix = "build.ps1 이 남긴 build-result.json 경로로 sf evidence --import"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return _refused(EXIT_PREREQUISITE, f"빌드 결과 파일이 없습니다: {path}", fix)
+    except (OSError, ValueError) as exc:
+        return _refused(EXIT_PREREQUISITE, f"JSON 으로 읽지 못했습니다: {path} ({exc})", fix)
+    try:
+        return parse_build_result(data)
+    except BuildResultError as exc:
+        return _refused(EXIT_PREREQUISITE, f"{path.name} 형식이 다릅니다 — {exc.field}: "
+                        f"{exc.expected}", fix)  # fmt: skip
+
+
+def _kit_for(
+    repo: ReleaseRepository, request: ImportRequest, result: BuildResult
+) -> KitRecord | ImportOutcome:
+    """BR-19: 묶음 방식 결과이고, 이 프로젝트의 것이며, 공장 DB 의 묶음·커밋과 맞아야 한다."""
+    if result.kit_sha256 is None:
+        return _refused(EXIT_REFUSED, "저장소 방식 결과(kit_sha256 null)는 받지 않습니다 — "
+                        "묶음 폴더에서 build.ps1 -Kit 로 빌드한 결과만 받습니다")  # fmt: skip
+    if result.project != request.project:
+        return _refused(EXIT_REFUSED, f"다른 프로젝트의 빌드 결과입니다: {result.project} "
+                        f"(이 프로젝트 {request.project})")  # fmt: skip
+    package_id = repo.package_id(request.project)
+    if package_id is None:
+        return _refused(
+            EXIT_PREREQUISITE, "공장 DB 에 이 프로젝트가 없습니다", "sf check 후 sf plan"
+        )
+    kit = repo.kit_by_sha(package_id, result.kit_sha256)
+    if kit is None:
+        return _refused(EXIT_REFUSED, f"묶음 해시 불일치 — {result.kit_sha256[:12]} 가 공장 DB "
+                        "build_kit 에 없음")  # fmt: skip
+    if result.commit != kit.commit:
+        return _refused(EXIT_REFUSED, f"커밋이 묶음의 릴리스와 다릅니다: {result.commit} "
+                        f"(릴리스 {kit.version} 는 {kit.commit[:12]})")  # fmt: skip
+    if not accepts_another_result(repo.build_verdicts(kit.id)):
+        return _refused(EXIT_REFUSED, f"이 묶음의 통과한 빌드 결과를 이미 가져왔습니다 "
+                        f"(릴리스 {kit.version} · {kit.status})",
+                        "새로 빌드하려면 sf build-kit 으로 새 묶음을 만든다")  # fmt: skip
+    return kit
+
+
+def import_build_result(
+    repo: ReleaseRepository, request: ImportRequest, clock: Callable[[], datetime]
+) -> ImportOutcome:
+    """build-result.json 을 검사해 기록한다. 0 통과 결과, 1 실패 결과·거부(BR-19), 3 형식 오류."""
+    result = _read_result(request.path)
+    if isinstance(result, ImportOutcome):
+        return result
+    kit = _kit_for(repo, request, result)
+    if isinstance(kit, ImportOutcome):
+        return kit
+    request.copy_dir.mkdir(parents=True, exist_ok=True)
+    copy = request.copy_dir / RESULT_COPY
+    shutil.copyfile(request.path, copy)
+    status = release_status_after(result.verdict)
+    record = BuildImport(kit, result, request.run_key, request.device, request.started_at,
+                         clock().isoformat(), str(copy), status, smoke_verdict(result))  # fmt: skip
+    try:
+        with repo.transaction():
+            build_result_id = repo.add_build_import(record)
+    except BaseException:
+        copy.unlink(missing_ok=True)
+        raise
+    code = 0 if result.verdict == "pass" else EXIT_REFUSED
+    return ImportOutcome(code, (), result, kit, build_result_id, status, copy)

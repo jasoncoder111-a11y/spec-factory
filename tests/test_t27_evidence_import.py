@@ -21,7 +21,9 @@ build-result.json (schema "sf.build-result.v1"):
 종료 코드 (정한 것)
     3  사용 오류: 파일 없음·JSON 아님·schema 다름·필수 필드 없음/형식 틀림 (기존 CLI 의 usage_error)
     1  kit_sha256 이 null(저장소 방식 결과)이거나 공장 DB 의 build_kit.sha256 에 없음 (BR-19),
-       이미 가져온 묶음의 결과, 가져온 결과의 verdict 가 fail(기록은 남기고 종료 1)
+       project 가 이 프로젝트가 아님, commit 이 그 묶음 release 의 commit_sha 와 다름,
+       그 묶음의 통과한 결과를 이미 가져옴(실패한 결과 뒤에는 다시 빌드한 결과를 받는다),
+       가져온 결과의 verdict 가 fail(기록은 남기고 종료 1)
     0  verdict pass 로 가져옴
     거부(1·3)는 DB 행도, 복사본도 만들지 않는다.
 
@@ -31,7 +33,7 @@ build-result.json (schema "sf.build-result.v1"):
     gate_result(gate='build', verdict, commit_sha=commit, run_id=이번 실행)
     check_result: 검사 번호별 (pass/fail 만. skipped 는 기록하지 않는다), output_path 는
                  .sf/runs/<RUN-ID>/build/build-result.json (가져온 파일의 바이트 복사본)
-    release.status: pass -> 'building', fail -> 'build_failed'
+    release.status: pass -> 'ready'(BR-19 반입 가능), fail -> 'build_failed' (마지막 결과를 따른다)
 출력: 마지막 줄 다음 할 일에 pass 면 "T-29"(증거 묶음은 아직 못 만든다는 안내), fail 이면 새 묶음.
 --json data: verdict, release_status, build_result_id, kit_sha256, package_sha256, result_copy.
 """
@@ -290,12 +292,12 @@ def test_import_copies_result_under_run_build_folder(
     assert Path(envelope["data"]["result_copy"]).resolve() == copy.resolve()
 
 
-def test_import_pass_moves_release_to_building(
+def test_import_pass_moves_release_to_ready(
     world: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """T-27, 설계 §4: 통과하면 release 는 'building' (ready 는 증거 묶음을 만든 T-29 뒤)."""
+    """T-27, BR-19: 통과한 결과가 돌아와 해시가 맞고 final 승인이 있으면 release 는 'ready'."""
     assert _import(_write_result(world)) == 0
-    assert _rows(world, "SELECT status FROM release") == [("building",)]
+    assert _rows(world, "SELECT status FROM release") == [("ready",)]
 
 
 def test_import_pass_output_points_to_t29(
@@ -315,7 +317,7 @@ def test_import_json_envelope(world: dict[str, Any], capsys: pytest.CaptureFixtu
     assert envelope["schema"] == "sf.v1" and envelope["command"] == "evidence"
     assert envelope["exit_code"] == 0 and "T-29" in envelope["next"]
     data = envelope["data"]
-    assert data["verdict"] == "pass" and data["release_status"] == "building"
+    assert data["verdict"] == "pass" and data["release_status"] == "ready"
     assert data["kit_sha256"] == KIT_SHA and data["package_sha256"] == PACKAGE_SHA
     assert data["build_result_id"] == _rows(world, "SELECT id FROM build_result")[0][0]
 
@@ -351,7 +353,7 @@ def test_import_failed_build_is_recorded_and_release_build_failed(
 def test_import_same_result_twice_is_rejected(
     world: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """T-27, BR-20: 같은 묶음 결과를 두 번 가져오면 두 번째는 종료 1(이미 있음), 기록이 안 는다."""
+    """T-27, BR-20: 같은 묶음 통과 결과를 두 번 가져오면 두 번째는 종료 1(이미 있음), 기록 불변."""
     path = _write_result(world)
     assert _import(path) == 0
     capsys.readouterr()
@@ -365,6 +367,82 @@ def test_import_same_result_twice_is_rejected(
     assert "이미" in out and out.splitlines()[-1].startswith("다음: ")
     for table in ("build_result", "gate_result", "check_result"):
         assert _rows(world, f"SELECT count(*) FROM {table}") == before[table], table
-    assert _rows(world, "SELECT status FROM release") == [("building",)]
+    assert _rows(world, "SELECT status FROM release") == [("ready",)]
     runs_after = sorted(p.name for p in (world["root"] / ".sf" / "runs").glob("RUN-*/build/*"))
     assert runs_after == runs_before
+
+
+_FAILED_CHECKS = [{"no": 1, "name": "테스트", "verdict": "fail", "note": "2 failed"}]
+
+
+def test_import_pass_after_failed_result_is_accepted(
+    world: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """T-27 (사용자 결정 2): 실패 결과 뒤 같은 묶음으로 다시 빌드한 통과 결과는 받고 ready."""
+    failed = _write_result(world, "first.json", verdict="fail", failed_step="관문",
+                           checks=_FAILED_CHECKS)  # fmt: skip
+    assert _import(failed) == 1
+    assert _rows(world, "SELECT status FROM release") == [("build_failed",)]
+    assert _import(_write_result(world, "second.json")) == 0
+    assert _rows(world, "SELECT status FROM release") == [("ready",)]
+    assert _rows(world, "SELECT gate_verdict FROM build_result ORDER BY rowid") == [
+        ("fail",),
+        ("pass",),
+    ]
+    assert _rows(world, "SELECT count(*) FROM gate_result WHERE gate = 'build'") == [(2,)]
+
+
+def test_import_failed_result_after_failed_result_is_accepted(
+    world: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """T-27 (사용자 결정 2): 실패 뒤 또 실패한 결과도 받는다. 상태는 build_failed 그대로."""
+    for name in ("first.json", "second.json"):
+        path = _write_result(world, name, verdict="fail", failed_step="관문",
+                             checks=_FAILED_CHECKS)  # fmt: skip
+        assert _import(path) == 1
+    assert _rows(world, "SELECT count(*) FROM build_result") == [(2,)]
+    assert _rows(world, "SELECT status FROM release") == [("build_failed",)]
+
+
+def test_import_failed_result_after_pass_is_rejected(
+    world: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """T-27 (사용자 결정 2): 통과 결과가 이미 있으면 뒤의 실패 결과도 거부하고 ready 를 지킨다."""
+    assert _import(_write_result(world, "first.json")) == 0
+    capsys.readouterr()
+    failed = _write_result(world, "second.json", verdict="fail", failed_step="관문",
+                           checks=_FAILED_CHECKS)  # fmt: skip
+    assert _import(failed) == 1
+    assert "이미" in capsys.readouterr().out
+    assert _rows(world, "SELECT count(*) FROM build_result") == [(1,)]
+    assert _rows(world, "SELECT status FROM release") == [("ready",)]
+
+
+def test_import_result_of_other_project_is_rejected(
+    world: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """T-27 (사용자 결정 3): build-result 의 project 가 이 프로젝트가 아니면 종료 1, 쓰지 않는다."""
+    assert _import(_write_result(world, project="other-project")) == 1
+    out = capsys.readouterr().out
+    assert "other-project" in out and out.splitlines()[-1].startswith("다음: ")
+    _nothing_recorded(world)
+
+
+def test_import_result_with_other_commit_is_rejected(
+    world: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """T-27 (사용자 결정 3): commit 이 묶음 release 의 commit_sha 와 다르면 종료 1, 쓰지 않는다."""
+    other = "0" * 40
+    assert _import(_write_result(world, commit=other)) == 1
+    out = capsys.readouterr().out
+    assert other in out and "커밋" in out
+    _nothing_recorded(world)
+
+
+def test_evidence_without_import_points_to_t29(
+    world: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """T-27, 7-cli-spec §3: --import 없이 실행하면 증거 묶음은 T-29 라는 안내와 종료 3."""
+    assert cli.main(["evidence"]) == 3
+    assert "T-29" in capsys.readouterr().out
+    _nothing_recorded(world)

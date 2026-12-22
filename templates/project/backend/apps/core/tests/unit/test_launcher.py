@@ -23,6 +23,7 @@ import contextlib
 import importlib.util
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -37,6 +38,8 @@ BACKEND = Path(__file__).resolve().parents[4]
 LAUNCHER = BACKEND.parent / "packaging" / "launcher.py"
 HAS_WAITRESS = importlib.util.find_spec("waitress") is not None
 NEEDS_SERVER = skipUnless(HAS_WAITRESS, "waitress 가 없어 서버를 열 수 없다")
+# 템플릿에는 첫 화면("/")이 없다(업무 앱이 더한다). 서버가 응답하는지는 앱 정보 API 로 본다.
+INFO = "api/v1/core/info"
 # 브라우저를 여는 대신 주소를 표준 오류로 알린다.
 WRAPPER = """
 import runpy, sys, webbrowser
@@ -163,9 +166,10 @@ class StartTests(LauncherCase):
     def test_first_run_serves_the_app_on_loopback(self) -> None:
         """T-27, API-C01: 빈 폴더에서 시작해 정적 파일·앱 정보를 내려주고 백업은 없다."""
         with self.running() as url:
-            self.assertRegex(url, r"^http://127\.0\.0\.1:\d+/$")
+            # 정규식 이스케이프를 손으로 쓰면 외부 주소 정적 검사가 주소로 오인한다.
+            self.assertRegex(url, "^" + re.escape("http://127.0.0.1:") + r"\d+/$")
             self.get(url + "static/vendor/htmx/htmx.min.js")
-            info = json.loads(self.get(url + "api/v1/core/info"))
+            info = json.loads(self.get(url + INFO))
         self.assertEqual(info["app_version"], "0.1.0")
         self.assertTrue((self.data_dir / "data.sqlite3").is_file())
         self.assertEqual(self.backup_files(), [])
@@ -180,7 +184,7 @@ class StartTests(LauncherCase):
         self.sql("INSERT INTO keep_marker VALUES ('남는 값')")
         before = self.applied()
         with self.running() as url:
-            self.get(url)
+            self.get(url + INFO)
         self.assertEqual(self.applied(), before)
         self.assertEqual(self.sql("SELECT note FROM keep_marker"), [("남는 값",)])
         self.assertEqual(self.backup_files(), [])
@@ -254,9 +258,9 @@ class SingleInstanceTests(LauncherCase):
     def test_launch_after_the_first_ended_serves_again(self) -> None:
         """T-27, BR-24: 첫 실행이 끝난 뒤(남은 주소 파일 포함)에는 다시 정상 시작한다."""
         with self.running() as first:
-            self.get(first)
+            self.get(first + INFO)
         with self.running() as url:
-            self.get(url)
+            self.get(url + INFO)
         self.assertIn(f"주소: {url}", self.window)
 
 
