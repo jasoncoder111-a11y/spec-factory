@@ -3,6 +3,8 @@
 
 [project]
 name = "{{project}}"
+# 릴리스 버전 x.y.z. sf build-kit --version 이 덮어쓴다 (T-26).
+version = "0.1.0"
 
 # 보호 파일: 테스트 보호와 같은 보호 대상이다 (아키텍처 §3.3, BR-21).
 [protect]
@@ -32,3 +34,8 @@ model_card = "docs/env.md"
 # 이 값이 없으면 환경 변수 SF_E2E_PYTHON, 그것도 없으면 e2e/.venv/bin/python 을 쓴다.
 [e2e]
 python = "e2e/.venv/bin/python"
+
+# 빌드 묶음 (sf build-kit, T-26). Windows wheel 과 Python 설치 파일의 버전이다. 정확한 x.y.z 로 적는다.
+# 빌드 PC 에 설치할 Python 이 이것이고, wheel 은 이 버전(cp<xy>)으로 받는다 (PRD NFR-12, A-05).
+[build]
+python = "3.15.1"

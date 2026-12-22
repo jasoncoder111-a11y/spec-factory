@@ -222,8 +222,9 @@ def _approve_final(
     commit = commit or world["commit"]
     conn = open_store(world["db"])
     repo = SqliteApprovalRepository(conn)
+    reason = None if decision == "approved" else "반려 사유"  # BR-15: 반려에는 사유 (DB CHECK)
     approval_id = repo.add_approval(NewApproval(NOW.isoformat(), "final", "commit", commit, commit,
-                                                "이품질", decision, None))  # fmt: skip
+                                                "이품질", decision, reason))  # fmt: skip
     if invalid:
         repo.invalidate(approval_id, NOW.isoformat())
     conn.commit()

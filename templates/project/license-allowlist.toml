@@ -9,3 +9,14 @@ conditional = ["LGPL", "MPL 2.0", "GPL+예외(PyInstaller 부트로더)"]
 
 # 금지: 출처 불명도 금지와 같이 멈춘다
 forbidden = ["그 밖의 GPL", "AGPL", "SSPL", "비상업·내부 사용 한정", "출처 불명"]
+
+# 예외: 위 분류로 판정할 수 없거나 사람이 확인한 라이선스를 적는 곳 (PRD NFR-08, 아키텍처 §6).
+# package(pip 이름)가 같은 wheel 은 메타데이터 대신 이 license 로 다시 판정한다(sf build-kit).
+# 그 결과가 조건부면 approved_by·approved_on 이 모두 채워져야 통과한다. 비어 있으면 승인 전이다.
+# [[exception]]
+# name = "PyInstaller 부트로더"
+# package = "pyinstaller"
+# license = "GPL-2.0-or-later WITH Bootloader-exception"
+# reason = "부트로더 예외 조항으로 묶인 프로그램에 GPL 이 번지지 않는다. 부트로더를 고치지 않고 쓴다"
+# approved_by = ""
+# approved_on = ""

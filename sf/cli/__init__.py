@@ -12,7 +12,7 @@ import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from sf.adapters.agent import OpenCodeAgent, server_alive
 from sf.adapters.backend_gate import BackendGateTools
@@ -20,6 +20,7 @@ from sf.adapters.bench import FolderSuite, VmStatProbe
 from sf.adapters.e2e_gate import E2EGateTools
 from sf.adapters.git import GitWorkspace
 from sf.adapters.github import GhCliGitHub, GhCliIssues, GhCliPullRequests
+from sf.adapters.kit_download import PipWheelDownloader, PythonOrgFetcher
 from sf.adapters.mock_server import PrismMock
 from sf.adapters.model_server import GateReviewer, OpenAICompatibleServer, ServerReviewModel
 from sf.adapters.store import SchemaVersionError, open_store
@@ -35,6 +36,7 @@ from sf.cli.bench import (
     render_bench,
     run_bench_command,
 )
+from sf.cli.build_kit import BuildKitOptions, render_build_kit, run_build_kit
 from sf.cli.check import render_check, run_check
 from sf.cli.draft import DraftOptions, run_draft
 from sf.cli.gate import GateOptions, render_gate, render_gate_e2e, run_gate_backend, run_gate_e2e
@@ -58,11 +60,14 @@ from sf.cli.status import render_status, run_issue_detail, run_status, run_times
 from sf.cli.sync import SyncLinks, run_sync
 from sf.gate.ports import BackendProject, E2EProject, Reviewer
 from sf.production.ports import BenchSuite, CodingAgent
+from sf.release.ports import PythonFetcher, WheelDownloader
 from sf.spec.domain import DOCUMENT_KINDS
 from sf.spec.ports import ReviewModel
 
 EXIT_USAGE = 3
 DEFAULT_DB = Path(".sf") / "factory.sqlite3"
+# 공장 캐시: 빌드 묶음의 Windows wheel(pip/)·Python 설치 파일(python/) (T-26, 아키텍처 §6).
+DEFAULT_CACHE = Path(".cache") / "specfactory"
 RUNS_DIR = Path(".sf") / "runs"
 # 템플릿 원본은 공장 저장소의 templates/project/ (아키텍처 §7.1).
 TEMPLATE_ROOT = Path(__file__).resolve().parents[2] / "templates" / "project"
@@ -97,6 +102,12 @@ def _db_path() -> Path:
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _cache_dir() -> Path:
+    """공장 캐시: SF_CACHE_DIR, 없으면 ~/.cache/specfactory (T-26)."""
+    configured = os.environ.get("SF_CACHE_DIR")
+    return Path(configured) if configured else Path.home() / DEFAULT_CACHE
 
 
 def _header(command: str) -> str:
@@ -143,6 +154,16 @@ def make_draft_model(config: ReviewModelConfig) -> ReviewModel:
     return make_review_model(config)
 
 
+def make_wheel_downloader() -> WheelDownloader:
+    """Windows wheel 내려받기 조립 지점 (T-26): 공장 파이썬의 pip download."""
+    return PipWheelDownloader()
+
+
+def make_python_fetcher() -> PythonFetcher:
+    """Python 설치 파일 내려받기 조립 지점 (T-26): python.org."""
+    return PythonOrgFetcher()
+
+
 def ask_user(prompt: str) -> str:
     """대화형 입력 조립 지점 (sf approve, T-12)."""
     return input(prompt)
@@ -158,8 +179,10 @@ __all__ = [
     "ask_user",
     "main",
     "make_draft_model",
+    "make_python_fetcher",
     "make_review_model",
     "make_run_adapters",
+    "make_wheel_downloader",
 ]
 
 
@@ -215,10 +238,17 @@ def _parser() -> _Parser:
     status = commands.add_parser("status", parents=[in_project], help="진행 현황·이슈 상세")
     status.add_argument("issue", nargs="?", metavar="번호", help="이슈 번호 또는 작업 번호(T-xx)")
     status.add_argument("--time", action="store_true", help="이슈별 에이전트·사람 시간 표")
+    _add_build_kit(commands, in_project)
     impact = commands.add_parser("impact", parents=[in_project], help="변경 영향 범위")
     impact.add_argument("item_key", metavar="ID")
     impact.add_argument("--depth", type=_positive, help="추적 링크를 따라갈 단계 수")
     return parser
+
+
+def _add_build_kit(commands: Any, in_project: _Parser) -> None:
+    kit = commands.add_parser("build-kit", parents=[in_project], help="USB 빌드 묶음 만들기")
+    kit.add_argument("--version", help="릴리스 버전 x.y.z (기본: sf.toml [project] version)")
+    kit.add_argument("--out", metavar="경로", help="묶음 폴더 (기본: build-kit/<RUN-ID>)")
 
 
 def _positive(value: str) -> int:
@@ -368,6 +398,20 @@ def _approve(args: argparse.Namespace) -> int:
     )
 
 
+def _build_kit(args: argparse.Namespace) -> int:
+    options = BuildKitOptions(
+        args.version, args.out, lambda: make_wheel_downloader(), lambda: make_python_fetcher(),
+        _cache_dir(), _now,
+    )  # fmt: skip
+    return run_project_command(
+        "build-kit",
+        args.project,
+        _env(args),
+        lambda report, project, conn: run_build_kit(report, project, conn, options),
+        render_build_kit,
+    )
+
+
 def _impact(args: argparse.Namespace) -> int:
     return run_project_command(
         "impact",
@@ -484,6 +528,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "sync": _sync,
         "status": _status,
         "impact": _impact,
+        "build-kit": _build_kit,
     }
     if args.command in commands:
         return commands[args.command](args)
