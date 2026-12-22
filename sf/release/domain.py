@@ -113,14 +113,19 @@ def requires_dist(text: str) -> list[str]:
     return [v for k, v in metadata_fields(text) if k.lower() == "requires-dist"]
 
 
+# python -m venv 가 만든 가상환경에 처음부터 들어 있는 것. 빌드 PC 의 오프라인 설치에서도 이미 있다.
+VENV_PROVIDED = frozenset({"pip"})
+
+
 def missing_dependencies(
     requires: Iterable[str], present: Collection[str], python: str
 ) -> list[str]:
-    """Windows 대상(extra "")에서 필요한데 present(정규화 이름)에 없는 이름, 정규화·정렬 (BR-18).
+    """Windows 대상(extra "")에서 필요한데 present 에도 가상환경 기본(pip)에도 없는 이름 (BR-18).
 
     버전 범위·extras 대괄호는 보지 않는다. 표지가 깨져 있으면 MarkerError.
     """
     missing: set[str] = set()
+    provided = set(present) | VENV_PROVIDED
     for line in requires:
         spec, _, marker = line.partition(";")
         match = _REQUIRES_NAME_RE.match(spec)
@@ -129,7 +134,7 @@ def missing_dependencies(
         if marker.strip() and not evaluate_marker(marker.strip(), python):
             continue
         name = normalize_name(match.group(1))
-        if name not in present:
+        if name not in provided:
             missing.add(name)
     return sorted(missing)
 

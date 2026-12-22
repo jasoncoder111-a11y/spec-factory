@@ -93,8 +93,9 @@ class GitWorkspace:
                 for p, f in files.items() if f.is_file()}  # fmt: skip
 
     def commit_all(self, message: str) -> str | None:
-        """실행 기록 폴더 .sf/ 는 커밋하지 않는다(공장 기록은 공장 DB 와 .sf/runs 에만 둔다)."""
-        self._git("add", "-A", "--", ".", ":(exclude).sf")
+        """실행 기록 폴더 .sf/ 와 빌드 묶음 build-kit/ 은 커밋하지 않는다(공장 기록은 공장 DB 와
+        .sf/runs 에, 빌드 묶음은 USB 로 옮길 산출물이다, T-26)."""
+        self._git("add", "-A", "--", ".", ":(exclude).sf", ":(exclude)build-kit")
         staged = self._run(["git", "diff", "--cached", "--quiet"], self._root, None)
         if staged.returncode == 0:
             return None

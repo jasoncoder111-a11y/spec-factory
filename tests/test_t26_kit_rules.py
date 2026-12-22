@@ -527,6 +527,13 @@ def test_missing_dependencies_evaluates_requires_dist_for_target() -> None:
     assert missing_dependencies(["asgiref>=3"], {"asgiref"}, "3.14.2") == []
 
 
+def test_missing_dependencies_treats_pip_as_venv_provided() -> None:
+    """T-26 실측: pip_api 가 조건 없이 pip 를 요구한다. pip 는 venv 가 늘 넣으므로 빠지지 않았다."""
+    assert missing_dependencies(["pip", "colorama; sys_platform == 'win32'"], set(), "3.14.2") == [
+        "colorama"
+    ]
+
+
 # ---------------------------------------------------------------- 다운로더 어댑터
 
 
