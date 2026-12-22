@@ -244,8 +244,8 @@ specfactory/
 │   ├── app.spec            # PyInstaller one-folder
 │   ├── build.ps1           # Windows 빌드 PC용 (`7-cli-spec.md` §5)
 │   ├── requirements-build.txt  # 빌드 도구(PyInstaller 등), `-r ../backend/requirements/base.txt`
-│   ├── notices.json        # 고지 목록. 화면 자원·글꼴의 라이선스를 build-kit이 판정
-│   ├── docs/               # 설치·사용 설명서 (내부망용)
+│   ├── notices.json        # 고지 목록(전문 포함). 고지 파일·정보 화면의 원본. build-kit이 runtime wheel이 모두 있는지 검사하고 화면 자원·글꼴의 라이선스를 판정
+│   ├── docs/README.txt     # 설치·사용 설명서 원본 (내부망용). build-kit이 자리표시자를 채워 반입 묶음에 넣는다 (7-cli-spec §5)
 │   └── smoke/
 ├── evidence/<RUN-ID>/      # 증거 묶음
 ├── sf.toml                 # 프로젝트 설정 ([project] version, [build] python, [e2e] python …)
@@ -328,6 +328,7 @@ flowchart LR
 | 이미 실행 중 (A10-04) | 같은 데이터 폴더로 이미 실행 중이면 새로 띄우지 않고 기존 창의 주소를 연다. 판단은 `app.lock` 파일 잠금(OS 잠금, 프로세스가 끝나거나 죽으면 풀림)이 하고, `app.url`은 주소를 건네기만 한다. 두 번째 실행은 서버·백업·마이그레이션을 하지 않고 `app.url`을 최대 10초 기다려 그 주소를 브라우저로 연 뒤 끝난다. 주소가 끝내 없으면 "이미 시작하는 중"이라고 보이고 끝난다. 잠금을 잡은 실행은 시작할 때 남아 있던 `app.url`을 지우고 끝날 때도 지운다 |
 | 시작 거부 | 앱을 열지 않고 실행 창에 까닭을 보인 뒤 Enter를 기다린다: 더 새 버전이 만든 데이터, 마이그레이션 전 백업 실패, 마이그레이션 실패(백업으로 되돌린 결과를 함께 보임) |
 | 네트워크 가드 | 환경 변수 `APP_NET_GUARD=1`일 때만, Django를 읽기 전에 프로세스 안에서 `socket`의 `connect`·`connect_ex`·`create_connection`·`getaddrinfo`를 감싸 127.0.0.1·::1·localhost 밖 연결과 외부 이름 조회를 `OSError`로 막는다. `SF_NET_LOG`가 있으면 막은 시도마다 `server <대상>`을 한 줄 적는다. `sf gate e2e`의 가드(`sitecustomize.py`)와 같은 동작이고 표준 라이브러리만 쓴다. 묶인 실행 파일에는 그 가드가 따라가지 않으므로 launcher가 직접 둔다. `build.ps1`의 패키지 실행 시험(PRD §7.2 검사 17)이 켜고, 평소 실행에는 영향이 없다(`7-cli-spec.md` §5) |
+| 릴리스 정보 | 묶인 앱에서는 `build.ps1` 8단계가 쓴 `_internal/packaging/release.json`(`sf.release-info.v1`)이 정보 화면(WF-S06, API-C01)의 버전·커밋·반입 묶음 해시의 출처다. `config/settings/base.py`의 `release_info()`가 `REPO_DIR / "packaging" / "release.json"`(묶인 앱에서 `REPO_DIR`은 `_MEIPASS` = `_internal`)을 읽고, `packaged` 설정에서만 `APP_VERSION`·`COMMIT_SHA`·`BUNDLE_SHA256`을 덮는다. 시작 순서의 앱 정보 기록이 이 값을 `core_app_info`에 넣는다. 파일이 없거나 깨졌거나 schema가 다르면 빈 값으로 보고(조용히 실패) 앱은 그대로 뜨며 정보 화면은 "없음"을 보인다(`7-cli-spec.md` §5, F-17, AC-17.4) |
 | 데이터 폴더 | Windows `%LOCALAPPDATA%\<프로젝트>\`. `data.sqlite3`, `backups/`(최근 10개), `logs/`, `secret_key`, `app.lock`, `app.url`(실행 중에만). 패키지 폴더 안에는 쓰지 않는다 |
 | 시험 | launcher 테스트는 가드 켜짐·꺼짐과 마이그레이션 실패 시 되돌림을 확인한다 |
 
@@ -369,3 +370,4 @@ flowchart LR
 | v0.2 (보완 2) | 2026-12-22 | `sf gate e2e` 반영(T-23): §5 테스트 표 E2E 행에 명령과 검사 번호, §7.2 `e2e/` 구성(템플릿 파일, 시나리오 테스트, 스크린샷)과 E2E 파이썬·환경 변수 안내 |
 | v0.2 (보완 3) | 2026-12-22 | `sf build-kit` 반영(T-26, 사람 결정): §6 설정에 프로젝트 `sf.toml [build] python`·`[project] version`, 네트워크에 빌드 묶음 내려받기와 공장 캐시(`~/.cache/specfactory/`, `SF_CACHE_DIR`), 라이선스에 허용 목록 예외 형식(`package`, `approved_by`·`approved_on`). §7.2에 `packaging/requirements-build.txt`·`notices.json`·`sf.toml`·`license-allowlist.toml`을 넣고 `backend/requirements/build.txt`를 뺌, `build-kit/`을 프로젝트 안(git 추적 밖)으로 |
 | v0.2 (보완 4) | 2026-12-22 | Windows 빌드·launcher 반영(T-27): §9.1 launcher 신설(시작 순서, 이미 실행 중이면 기존 주소를 여는 결정 A10-04를 시범 launcher에서 옮김, 시작 거부, `APP_NET_GUARD=1`일 때만 켜는 네트워크 가드와 `SF_NET_LOG`, 데이터 폴더). §5 패키지 시험 행을 `e2e/` 핵심 시나리오의 패키지 대상 실행(검사 17)으로, §7.2 `launcher.py`·`build.ps1` 설명 |
+| v0.2 (보완 5) | 2026-12-22 | 반입 묶음·정보 화면 반영(T-28, F-17): §7.2 `packaging/docs/README.txt`(설명서 원본)와 `notices.json`(고지 파일·정보 화면의 원본, build-kit의 runtime wheel 검사). §9.1에 릴리스 정보 행(묶인 앱의 `_internal/packaging/release.json`을 `packaged` 설정이 읽어 정보 화면의 버전·커밋·반입 묶음 해시를 채움, 없으면 "없음") |

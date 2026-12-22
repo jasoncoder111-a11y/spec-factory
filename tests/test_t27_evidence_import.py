@@ -13,7 +13,7 @@ release·build_kit 행을 직접 심는다.
     `sf/cli/evidence.py`: run_evidence_import(report, project, conn, options) / render 함수.
     시계는 `sf.cli._now` (테스트가 monkeypatch 로 고정).
 
-build-result.json (schema "sf.build-result.v1"):
+build-result.json (schema "sf.build-result.v2"):
     project, kit_sha256(문자열 또는 null), commit, built_at, python, pyinstaller, package_sha256,
     checks[{no, name, verdict("pass"|"fail"|"skipped"), note}], network{verdict, blocked}, memo,
     verdict("pass"|"fail"), failed_step(문자열|null)
@@ -53,6 +53,7 @@ from sf.approval.ports import NewApproval
 from tests.test_t26_build_kit import NOW, PKG, SF_TOML, _commit, _git, _write
 
 KIT_SHA = hashlib.sha256(b"fake SHA256SUMS of the kit").hexdigest()
+BUNDLE_SHA = hashlib.sha256(b"fake bundle SHA256SUMS.txt").hexdigest()
 PACKAGE_SHA = hashlib.sha256(b"fake package-SHA256SUMS").hexdigest()
 BUILT_AT = "2027-02-12T10:30:00+09:00"
 MEMO = "빌드 PC 1호기, 인터넷 차단"
@@ -66,7 +67,9 @@ CHECKS = [
 
 def _result(**changes: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
-        "schema": "sf.build-result.v1",
+        "schema": "sf.build-result.v2",
+        "bundle": "edu-record-0.1.0-win64",
+        "bundle_sha256": BUNDLE_SHA,
         "project": PKG,
         "kit_sha256": KIT_SHA,
         "commit": "",
@@ -81,6 +84,9 @@ def _result(**changes: Any) -> dict[str, Any]:
         "failed_step": None,
     }
     body.update(changes)
+    if body["verdict"] == "fail":
+        # T-28: 8단계 전에 멈춘 실패 결과에는 묶음이 없다. 시험이 따로 정한 필드는 둔다.
+        body.update({k: None for k in ("bundle", "bundle_sha256") if k not in changes})
     return body
 
 

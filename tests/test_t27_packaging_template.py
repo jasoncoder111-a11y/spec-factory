@@ -173,7 +173,7 @@ def test_build_ps1_writes_build_result_json_fields() -> None:
     text = _ps1()
     assert "build-result.json" in text and "package-SHA256SUMS.txt" in text
     for key in (
-        "sf.build-result.v1",
+        "sf.build-result.v2",
         "kit_sha256",
         "commit",
         "built_at",
@@ -329,7 +329,7 @@ def test_build_ps1_integrity_stops_on_changed_byte(tmp_path: Path) -> None:
     assert "src/backend/manage.py" in done.stdout + done.stderr
     _nothing_installed(out)
     result = json.loads((out / "build-result.json").read_text(encoding="utf-8-sig"))
-    assert result["schema"] == "sf.build-result.v1"
+    assert result["schema"] == "sf.build-result.v2"
     assert result["verdict"] == "fail" and "무결성" in result["failed_step"]
 
 

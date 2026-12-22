@@ -89,6 +89,8 @@ NOTICES = [
     {"name": "Pretendard", "version": "1.3.9", "license": "OFL-1.1", "text": "t"},
 ]
 PS1 = "# 빌드 스크립트 자리\n"
+# T-28: 요구 파일에 packaging/docs/README.txt 가 더해졌다 (설치·사용 설명서 틀).
+README_TEMPLATE = "설명서 @PROJECT@ @VERSION@ 커밋 @COMMIT@ Python @PYTHON@ 모름 @UNKNOWN@\n"
 
 
 def _wheel_bytes(name: str, version: str, headers: list[str]) -> bytes:
@@ -186,6 +188,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     # T-27: 요구 파일에 e2e/requirements.txt 가 더해졌다. 이 시험에서는 고정 줄 없이 둔다.
     _write(root, "e2e/requirements.txt", "# e2e 의존성 (이 시험에서는 비움)\n")
     _write(root, "packaging/build.ps1", PS1)
+    _write(root, "packaging/docs/README.txt", README_TEMPLATE)
     _write(root, "packaging/notices.json", json.dumps(NOTICES))
     _write(root, "frontend/static/htmx.js", "// htmx\n")
     _write(root, "license-allowlist.toml", ALLOWLIST)
@@ -514,7 +517,7 @@ def test_build_kit_creates_layout(
     kit: Path = world["out"]
     names = {p.name for p in kit.iterdir()}
     assert names == {"src", "wheelhouse", "requirements.lock.txt", "python-3.14.2-amd64.exe",
-                     "build.ps1", "sbom.json", "SHA256SUMS"}  # fmt: skip
+                     "build.ps1", "sbom.json", "SHA256SUMS", "release"}  # fmt: skip
     assert (kit / "src" / "backend" / "manage.py").is_file()
     assert (kit / "src" / "frontend" / "static" / "htmx.js").is_file()
     assert (kit / "src" / "sf.toml").read_text(encoding="utf-8") == SF_TOML

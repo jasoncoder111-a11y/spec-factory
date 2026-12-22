@@ -307,19 +307,22 @@ sf approve final · edu-record · RUN-20270210-6
 PS E:\RUN-20270315-1> .\build.ps1 -Memo "외부망 노트북 Windows 11"
 SpecFactory build · edu-record 1.0.0 · 커밋 9b13d02 · 묶음 E:\RUN-20270315-1
 
-[1/7] 무결성 (SHA256SUMS 214개)               [통과]
-[2/7] Python 3.15.1 설치 (사용자 범위)         [통과] out\python
-[3/7] 오프라인 설치 (--no-index --require-hashes) [통과] 61개
-[4/7] 관문 재실행                              [통과] 검사 9개 · 생략 1(8 pip-audit, 인터넷 필요) · 맥 5
-[5/7] PyInstaller one-folder 빌드              [통과] 2분 31초
-[6/7] 패키지 실행 시험 (검사 17, 네트워크 차단) [통과] 화면 4.8초, E2E 6/6, 외부 연결 0
-[7/7] 결과                                     [통과]
+[1/8] 무결성 (SHA256SUMS 220개)               [통과]
+[2/8] Python 3.15.1 설치 (사용자 범위)         [통과] out\python
+[3/8] 오프라인 설치 (--no-index --require-hashes) [통과] 61개
+[4/8] 관문 재실행                              [통과] 검사 9개 · 생략 1(8 pip-audit, 인터넷 필요) · 맥 5
+[5/8] PyInstaller one-folder 빌드              [통과] 2분 31초
+[6/8] 패키지 실행 시험 (검사 17, 네트워크 차단) [통과] 화면 4.8초, E2E 6/6, 외부 연결 0
+[7/8] 결과                                     [통과]
+[8/8] 반입 묶음                                [통과] 설명서 · 고지 파일 · 증거 요약 · 해시 목록
 
 패키지: out\package\edu-record\ (해시 목록 out\package-SHA256SUMS.txt)
+반입 묶음: out\bundle\edu-record-1.0.0-win64\ (SHA256SUMS.txt 해시 a7c3f0d29b14…)
 빌드 결과: out\build-result.json → USB 로 맥북에 가져가 sf evidence --import
+반입 묶음 폴더를 내부망으로 옮긴다
 ```
 
-실패하면 다음 단계를 하지 않고 그 줄에 `[실패]`와 까닭을 보인 뒤 종료 1로 끝납니다. 그때까지의 결과는 `out\build-result.json`에 남습니다(`failed_step`에 멈춘 단계). 예를 들어 `[1/7] 무결성 ... [실패] 해시가 다릅니다: wheelhouse/django-6.0.1-py3-none-any.whl`이면 아무것도 설치하지 않았습니다(BR-18). `[4/7] ... [실패] 검사 1 test_export_path (경로 구분자)`가 나오면 `build-result.json`을 USB로 맥북에 가져가 `sf evidence --import`로 기록하고(릴리스 "빌드 실패"), 이 결과로 고칠 이슈를 만듭니다(SC-05.E1). 저장소에서 직접 돌리면(개발용) 1단계가 `[주의] 없음 (SHA256SUMS 없음)`이고 그 결과는 공장이 받지 않습니다. 반입 묶음(설명서·고지 파일·증거 요약) 줄은 T-28이 7단계 뒤에 더합니다. 단계·매개변수·`build-result.json` 형식은 `7-cli-spec.md` §5가 기준입니다.
+실패하면 다음 단계를 하지 않고 그 줄에 `[실패]`와 까닭을 보인 뒤 종료 1로 끝납니다. 그때까지의 결과는 `out\build-result.json`에 남습니다(`failed_step`에 멈춘 단계). 예를 들어 `[1/8] 무결성 ... [실패] 해시가 다릅니다: wheelhouse/django-6.0.1-py3-none-any.whl`이면 아무것도 설치하지 않았습니다(BR-18). `[4/8] ... [실패] 검사 1 test_export_path (경로 구분자)`가 나오면 `build-result.json`을 USB로 맥북에 가져가 `sf evidence --import`로 기록하고(릴리스 "빌드 실패"), 이 결과로 고칠 이슈를 만듭니다(SC-05.E1). 저장소에서 직접 돌리면(개발용) 1단계가 `[주의] 없음 (SHA256SUMS 없음)`, 8단계가 `[주의] 없음 (저장소 방식: 반입 묶음을 만들지 않음)`이고 그 결과는 공장이 받지 않습니다. 반입 묶음 폴더 `<프로젝트>-<버전>-win64\`에는 실행 패키지, 설치·사용 설명서(`README.txt`), 고지 파일(`THIRD_PARTY_NOTICES.txt`, `licenses\`), 증거 요약(`EVIDENCE-SUMMARY.txt`), 파일별 해시 목록(`SHA256SUMS.txt`)이 들어 있고(SC-05.6, F-17), 내부망으로는 이 폴더만 가져갑니다. `SHA256SUMS.txt`의 해시가 반입 묶음 해시이고 정보 화면(WF-S06)에 같은 값이 보입니다. 단계·매개변수·`build-result.json` 형식은 `7-cli-spec.md` §5가 기준입니다.
 
 ### 6.3 WF-F09 증거 요약 보고서 (HTML)
 
@@ -552,3 +555,4 @@ v0.1에서 나온 후보는 모두 PRD v0.4에 반영했습니다.
 | v0.2 (보완) | 2026-12-22 | §2 명령 흐름에 `sf gate e2e` 추가(T-23). 화면은 공통 출력 규칙을 따른다 |
 | v0.2 (보완 2) | 2026-12-22 | §6.1 `sf approve final` 선행 조건, 고정 확인 항목 6개와 출력 예(T-24) |
 | v0.2 (보완 3) | 2026-12-22 | §6.2 WF-F08 출력 예를 `build.ps1` 단계 7개(무결성 → Python → 오프라인 설치 → 관문 → 빌드 → 실행 시험 → 결과)와 `-Memo`, 산출물(`out\package\`, `package-SHA256SUMS.txt`, `build-result.json`)에 맞춤(T-27). 실패 시 `build-result.json`을 남기고 `sf evidence --import`로 기록, 저장소 방식 표시, 반입 묶음은 T-28 |
+| v0.2 (보완 4) | 2026-12-22 | §6.2 WF-F08 출력 예를 단계 8개(`[n/8]`, `[8/8] 반입 묶음`)와 끝의 `반입 묶음:` 줄·내부망 안내로(T-28, F-17). 맺음 문단에 저장소 방식의 8단계 표시, 반입 묶음 폴더 구성, 반입 묶음 해시와 정보 화면의 대조 |
