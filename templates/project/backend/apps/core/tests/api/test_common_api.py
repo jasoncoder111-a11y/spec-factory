@@ -9,6 +9,7 @@ from unittest import mock
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 
 from apps.core.models import AppInfo, Backup, ImportLog
+from apps.core.startup import record_app_info
 
 INFO = "/api/v1/core/info"
 NOTICES = "/api/v1/core/notices"
@@ -25,8 +26,11 @@ def _marks() -> set[str]:
 
 
 class InfoTests(TestCase):
+    # G2-01 A06-04: 앱 정보는 GET 이 아니라 시작 때(record_app_info) 기록한다.
+    # 시작을 흉내 낸 뒤 읽는다.
     def test_info_reports_build_settings(self) -> None:
         with override_settings(APP_VERSION="1.2.3", COMMIT_SHA="c" * 40, FORM_VERSION=2):
+            record_app_info()
             body = self.client.get(INFO).json()
         self.assertEqual(
             (body["app_version"], body["commit_sha"], body["form_version"]), ("1.2.3", "c" * 40, 2)
@@ -34,8 +38,10 @@ class InfoTests(TestCase):
         self.assertGreater(body["schema_version"], 0)
 
     def test_info_keeps_one_row_and_first_installed_at_after_upgrade(self) -> None:
+        record_app_info()
         first = self.client.get(INFO).json()
         with override_settings(APP_VERSION="9.9.9"):
+            record_app_info()
             second = self.client.get(INFO).json()
         self.assertEqual(second["app_version"], "9.9.9")
         self.assertEqual(second["installed_at"], first["installed_at"])

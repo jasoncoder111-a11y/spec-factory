@@ -6,6 +6,7 @@ domain·models 만 import 한다. 파일·시계·설정·백업 함수는 인�
 
 import contextlib
 import hashlib
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -14,9 +15,11 @@ from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
+from typing import NamedTuple
 
 from django.core.management import call_command
-from django.db import DatabaseError, connection, transaction
+from django.db import DEFAULT_DB_ALIAS, DatabaseError, connection, connections, transaction
+from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
 
 from apps.core.domain import (
@@ -28,16 +31,19 @@ from apps.core.domain import (
     ConflictChanged,
     ConflictChoices,
     ExcelForm,
+    PcIdentity,
     RestoreFailed,
     RestoreIncomplete,
     SheetData,
     SheetRow,
+    as_install_id,
     edited_on_both_sides,
     next_row_version,
 )
 from apps.core.models import AppInfo, Backup, BaseRecord, ImportIssue, ImportLog
 
 BACKUP_KEEP = 10
+INSTALL_ID_FILE = "install_id"
 RESOLUTION_FILE = "file"
 VERSION_REJECT = "파일의 row_version 이 없거나 너무 큽니다."
 ALREADY_APPLIED = "미리보기 상태의 가져오기만 반영할 수 있습니다."
@@ -62,6 +68,7 @@ class _Rollback(Exception):
 def _received_sources(sheet: SheetData) -> frozenset[str]:
     """파일과 같은 PC 에서만 받은 updated_source 값들 (T-21, AC-16.4).
 
+    G2-01 K-07: PC 는 설치 ID 로 가린다. 설치 ID 를 모르는 파일(옛 파일)이면 받은 행이 없다.
     파일명에는 날짜까지만 있어 다른 PC 의 파일과 이름이 같을 수 있다. 그 이름으로 반영한 기록이
     하나라도 다른 PC 것이면 뺀다. 행을 바꾸기 전에 한 번만 구해 모든 행에 쓴다.
     """
@@ -112,21 +119,34 @@ def _target(form: ExcelForm, row: SheetRow, current: BaseRecord | None) -> BaseR
     return form.model(id=row.record_id or uuid.uuid4())
 
 
-def _check_rules(
-    form: ExcelForm, instance: BaseRecord, values: dict[str, object]
-) -> BusinessRuleViolation | None:
-    """쓰기 함수를 savepoint 안에서 불러 BR 을 검사하고 되돌린다 (T-17, AC-16.2).
+class _Found(NamedTuple):
+    """미리보기에서 찾은 거부·충돌 사유. savepoint 를 되돌린 뒤 기록한다 (B20261221084755-03)."""
 
+    kind: str
+    br_id: str
+    message: str
+
+
+def _write_row(
+    form: ExcelForm, row: SheetRow, current: BaseRecord | None, source: str
+) -> BusinessRuleViolation | None:
+    """한 행을 쓰기 함수로 쓴다. 행마다 savepoint 라 위반한 행만 되돌린다 (T-17, AC-16.8).
+
+    업무 앱의 쓰기 함수가 버전을 스스로 매겨도 되도록 row_version 은 쓴 뒤에 여기서 정한다.
+    B20261221084755-03 A04-01: 미리보기와 반영이 같은 함수로 써서 같은 결과를 낸다.
     위반이면 그 도메인 예외, 통과면 None.
     """
+    instance = _target(form, row, current)
+    version = next_row_version(row.row_version, current)
+    instance.row_version = version
+    instance.updated_source = source
     try:
         with transaction.atomic():
-            form.write(instance, dict(values))
-            raise _Rollback
-    except _Rollback:
-        return None
+            form.write(instance, dict(row.values))
+            form.model._default_manager.filter(id=instance.id).update(row_version=version)
     except BusinessRuleViolation as error:
         return error
+    return None
 
 
 def _issue(log: ImportLog, row: SheetRow, kind: str, br_id: str, message: str) -> None:
@@ -142,22 +162,42 @@ def _issue(log: ImportLog, row: SheetRow, kind: str, br_id: str, message: str) -
 
 
 def _preview_row(
-    form: ExcelForm, log: ImportLog, row: SheetRow, received: Collection[str]
-) -> RowKind:
-    """한 행을 분류하고 거부·충돌이면 이슈를 남긴다 (T-17, AC-16.2~16.4)."""
+    form: ExcelForm, row: SheetRow, received: Collection[str], source: str
+) -> tuple[RowKind, _Found | None]:
+    """한 행을 분류하고 거부·충돌이면 사유를 돌려준다 (T-17, AC-16.2~16.4).
+
+    B20261221084755-03 A04-01: 통과한 행은 바깥 savepoint 안에 써 둬 뒤 행이 그 결과를 본다.
+    """
     kind, current = _classify(form, row, received)
     if kind is RowKind.REJECTED:
         reason = str(row.values.get(ROW_ERROR_KEY, VERSION_REJECT))
-        _issue(log, row, ImportIssue.Kind.REJECTED, "", reason)
-    elif kind is RowKind.CONFLICT:
+        return kind, _Found(ImportIssue.Kind.REJECTED, "", reason)
+    if kind is RowKind.CONFLICT:
         newer = current is not None and (row.row_version or 0) > current.row_version
-        _issue(log, row, ImportIssue.Kind.CONFLICT, "", FILE_NEWER if newer else BOTH_EDITED)
-    elif kind is not RowKind.UNCHANGED:
-        found = _check_rules(form, _target(form, row, current), row.values)
-        if found is not None:
-            _issue(log, row, ImportIssue.Kind.REJECTED, found.br_id, found.message)
-            return RowKind.REJECTED
-    return kind
+        return kind, _Found(ImportIssue.Kind.CONFLICT, "", FILE_NEWER if newer else BOTH_EDITED)
+    if kind is RowKind.UNCHANGED:
+        return kind, None
+    found = _write_row(form, row, current, source)
+    if found is not None:
+        return RowKind.REJECTED, _Found(ImportIssue.Kind.REJECTED, found.br_id, found.message)
+    return kind, None
+
+
+def _preview_rows(
+    form: ExcelForm, sheet: SheetData, source: str
+) -> list[tuple[RowKind, _Found | None]]:
+    """모든 행을 savepoint 하나 안에서 반영해 보고 끝에 통째로 되돌린다 (B20261221084755-03).
+
+    A04-01: 행마다 되돌리면 같은 파일의 앞 행이 넣은 키를 뒤 행이 보지 못해 중복이 통과했다.
+    반영(apply_import)처럼 차례로 쓰므로 뒤 행은 앞 행의 결과를 보고 같은 BR 로 거부된다.
+    사유는 메모리에 모아 두고, 되돌린 뒤에 호출한 쪽이 기록한다.
+    """
+    results: list[tuple[RowKind, _Found | None]] = []
+    with contextlib.suppress(_Rollback), transaction.atomic():
+        received = _received_sources(sheet)
+        results = [_preview_row(form, row, received, source) for row in sheet.rows]
+        raise _Rollback
+    return results
 
 
 @transaction.atomic
@@ -165,6 +205,7 @@ def preview_import(form: ExcelForm, sheet: SheetData, file_name: str) -> ImportL
     """가져올 파일을 검증만 하고 미리보기 기록을 만든다 (T-17, API-C06, AC-16.2~16.5).
 
     변화 없음 행 수는 rows_total 에서 나머지 네 수를 뺀 값이다.
+    B20261221084755-03 A04-01: 행 검사는 _preview_rows 가 savepoint 하나로 하고 되돌린다.
     """
     log = ImportLog.objects.create(
         status=ImportLog.Status.PREVIEW,
@@ -173,8 +214,11 @@ def preview_import(form: ExcelForm, sheet: SheetData, file_name: str) -> ImportL
         form_version=sheet.form_version,
         source_pc=sheet.source_pc,
     )
-    received = _received_sources(sheet)
-    kinds = [_preview_row(form, log, row, received) for row in sheet.rows]
+    results = _preview_rows(form, sheet, IMPORT_SOURCE_PREFIX + file_name)
+    for row, (_, found) in zip(sheet.rows, results, strict=True):
+        if found is not None:
+            _issue(log, row, found.kind, found.br_id, found.message)
+    kinds = [kind for kind, _ in results]
     log.rows_total = len(kinds)
     log.rows_added = kinds.count(RowKind.ADD)
     log.rows_updated = kinds.count(RowKind.UPDATE)
@@ -186,30 +230,49 @@ def preview_import(form: ExcelForm, sheet: SheetData, file_name: str) -> ImportL
 
 def _apply_row(
     form: ExcelForm, row: SheetRow, choice: str, source: str, received: Collection[str]
-) -> None:
-    """한 행을 반영한다. 충돌은 file 선택일 때만, BR 위반은 건너뜀 (T-17, AC-16.4, AC-16.8).
+) -> tuple[RowKind, BusinessRuleViolation | None]:
+    """한 행을 반영한다. 충돌은 file 선택일 때만 쓴다 (T-17, AC-16.4, AC-16.8).
 
-    업무 앱의 쓰기 함수가 버전을 스스로 매겨도 되도록 row_version 은 쓴 뒤에 여기서 정한다.
+    B20261221084755-03 A04-01: BR 위반을 버리지 않고 분류와 함께 돌려줘 거부로 기록하게 한다.
     """
     kind, current = _classify(form, row, received)
     if kind in (RowKind.REJECTED, RowKind.UNCHANGED):
-        return
+        return kind, None
     if kind is RowKind.CONFLICT and choice != RESOLUTION_FILE:
-        return
-    instance = _target(form, row, current)
-    version = next_row_version(row.row_version, current)
-    instance.row_version = version
-    instance.updated_source = source
-    try:
-        with transaction.atomic():
-            form.write(instance, dict(row.values))
-            form.model._default_manager.filter(id=instance.id).update(row_version=version)
-    except BusinessRuleViolation:
-        return
+        return kind, None
+    return kind, _write_row(form, row, current, source)
 
 
-def _ensure_preview(log: ImportLog) -> None:
-    """지금 DB 에서 아직 미리보기인지 본다 (T-17, BR-27)."""
+_COUNTERS = {
+    RowKind.ADD: "rows_added",
+    RowKind.UPDATE: "rows_updated",
+    RowKind.CONFLICT: "rows_conflict",
+}
+
+
+def _record_rejection(
+    log: ImportLog, row: SheetRow, kind: RowKind, error: BusinessRuleViolation
+) -> None:
+    """반영 때 BR 위반으로 쓰지 못한 행을 거부로 기록하고 수를 옮긴다 (B20261221084755-03).
+
+    A04-01: 미리보기 뒤 다른 가져오기가 같은 키를 넣으면 반영 때에야 위반이 난다. 조용히
+    건너뛰지 않고 행 번호·BR·사유를 남긴다. 그 행을 세던 수(새 행·수정·충돌)에서 하나를 빼
+    거부로 옮기므로 rows_total 과 변화 없음 수는 그대로다. 미리보기에서 이미 거부로 남긴
+    행은 다시 적지 않는다.
+    """
+    if log.issues.filter(row_number=row.row_number, kind=ImportIssue.Kind.REJECTED).exists():
+        return
+    _issue(log, row, ImportIssue.Kind.REJECTED, error.br_id, error.message)
+    counter = _COUNTERS[kind]
+    setattr(log, counter, max(getattr(log, counter) - 1, 0))
+    log.rows_rejected += 1
+
+
+def ensure_preview(log: ImportLog) -> None:
+    """지금 DB 에서 아직 미리보기인지 본다. 아니면 BR-27 위반 (T-17, BR-27).
+
+    B20261221084755-03 A04-03: API-C07 이 보관 파일을 읽기 전에 먼저 부른다.
+    """
     if not ImportLog.objects.filter(pk=log.pk, status=ImportLog.Status.PREVIEW).exists():
         raise BusinessRuleViolation("BR-27", ALREADY_APPLIED)
 
@@ -248,8 +311,9 @@ def apply_import(
 
     관련: AC-16.4(충돌 선택, 기본 mine), AC-16.6(반영 전 백업), AC-16.8(updated_source).
     백업하는 사이에도 값이 바뀔 수 있어 상태와 본 버전을 백업 전과 트랜잭션 안에서 확인한다.
+    B20261221084755-03 A04-01: 반영 때 BR 위반으로 쓰지 못한 행은 거부로 기록하고 센다.
     """
-    _ensure_preview(log)
+    ensure_preview(log)
     _ensure_seen(form, sheet, choices)
     log.backup_name = backup(Backup.Reason.IMPORT).file_name
     source = IMPORT_SOURCE_PREFIX + log.file_name
@@ -258,7 +322,9 @@ def apply_import(
         _ensure_seen(form, sheet, choices)
         received = _received_sources(sheet)
         for row in sheet.rows:
-            _apply_row(form, row, choices.pick(row.row_number), source, received)
+            kind, error = _apply_row(form, row, choices.pick(row.row_number), source, received)
+            if error is not None:
+                _record_rejection(log, row, kind, error)
         for issue in log.issues.filter(kind=ImportIssue.Kind.CONFLICT):
             issue.resolution = choices.pick(issue.row_number)
             issue.save(update_fields=["resolution"])
@@ -331,19 +397,79 @@ def _load_database(path: Path) -> None:
         source.close()
 
 
+class _Kept(NamedTuple):
+    """되돌리기가 바꾸지 않는 행들 (T-21, G2-01 A06-04)."""
+
+    backups: list[Backup]
+    app_info: list[AppInfo]
+
+
+def _kept_rows() -> _Kept:
+    """되돌리기 전에 남길 행을 읽어 둔다 (T-21, G2-01 A06-04)."""
+    return _Kept(list(Backup.objects.all()), list(AppInfo.objects.all()))
+
+
 @transaction.atomic
-def _keep_history(history: list[Backup]) -> None:
-    """백업 목록은 되돌리지 않는다. 되돌리기 전 백업도 목록에 남아야 한다 (T-21, AC-15.7)."""
+def _keep_history(kept: _Kept) -> None:
+    """백업 목록과 앱 정보는 되돌리지 않는다 (T-21, AC-15.7, G2-01 A06-04).
+
+    되돌리기 전 백업도 목록에 남아야 한다. 앱 정보는 백업을 만든 옛 앱이 아니라 지금 실행 중인
+    앱의 것이다. 시작할 때만 기록하므로 여기서 지키지 않으면 다시 시작할 때까지 옛 값이 보인다.
+    """
     Backup.objects.all().delete()
-    for item in history:
+    AppInfo.objects.all().delete()
+    for item in [*kept.backups, *kept.app_info]:
         # raw 저장이라 created_at 이 지금 시각으로 바뀌지 않는다.
         item.save_base(raw=True, force_insert=True)
+
+
+_CHECK_ALIAS = "backup_check"
+
+
+def unknown_migrations(path: Path) -> frozenset[tuple[str, str]]:
+    """SQLite 파일에 적용됐지만 이 앱이 모르는 마이그레이션 (B20261221084755-01, A05-03).
+
+    더 새 버전의 앱이 만든 DB 인지 가리는 데 쓴다. 지금 DB 와 같은 종류의 연결을 읽기 전용으로
+    따로 만들어 ORM 쿼리를 그 연결로 돌린다. 연결 목록에 올리지 않아 다른 요청과 섞이지 않는다.
+    django_migrations 표가 없거나 읽지 못하면 DatabaseError 를 낸다.
+    """
+    known = frozenset(MigrationLoader(connection, ignore_no_migrations=True).disk_migrations)
+    settings_dict = {
+        **connection.settings_dict,
+        "NAME": f"{path.resolve().as_uri()}?mode=ro",
+        "OPTIONS": {"uri": True},
+    }
+    reader = type(connections[DEFAULT_DB_ALIAS])(settings_dict, alias=_CHECK_ALIAS)
+    try:
+        recorder = MigrationRecorder(reader)
+        if not recorder.has_table():
+            raise DatabaseError("django_migrations 표가 없습니다.")
+        query = recorder.Migration.objects.values_list("app", "name").query
+        applied = frozenset(
+            (app, name) for app, name in query.get_compiler(connection=reader).results_iter()
+        )
+    finally:
+        reader.close()
+    return applied - known
+
+
+def _ensure_not_newer(path: Path) -> None:
+    """백업이 더 새 버전의 앱이 만든 것이면 되돌리지 않는다 (B20261221084755-01, A05-03)."""
+    try:
+        unknown = unknown_migrations(path)
+    except DatabaseError as error:
+        raise RestoreFailed("백업 파일을 읽지 못해 되돌리지 않았습니다.") from error
+    if unknown:
+        raise RestoreFailed(
+            "더 새 버전의 앱이 만든 백업이라 되돌릴 수 없습니다. 새 버전 앱에서 되돌리세요."
+        )
 
 
 def restore_backup(item: Backup, data_dir: Path, app_version: str, now: datetime) -> Backup:
     """지금 상태를 백업한 뒤 item 으로 되돌린다 (T-21, API-C05, BR-25, AC-15.7).
 
     돌려주는 값은 되돌리기 전에 만든 백업이다. 옛 버전 백업이면 마이그레이션까지 적용한다.
+    더 새 버전 앱의 백업이면 지금 상태를 백업하기 전에 거부한다 (B20261221084755-01, A05-03).
     실패하면 지금 데이터를 그대로 두고 RestoreFailed 를 낸다.
     """
     folder = data_dir / "backups"
@@ -354,6 +480,7 @@ def restore_backup(item: Backup, data_dir: Path, app_version: str, now: datetime
         with tempfile.TemporaryDirectory(dir=data_dir, ignore_cleanup_errors=True) as temp:
             # 아래 백업이 10개 제한으로 이 파일을 지울 수 있어 먼저 복사해 둔다.
             target = Path(shutil.copy2(path, temp))
+            _ensure_not_newer(target)
             before = create_backup(Backup.Reason.RESTORE, data_dir, app_version, now)
             _replace_database(target, folder / before.file_name)
     except BackupFailed as error:
@@ -367,15 +494,15 @@ def restore_backup(item: Backup, data_dir: Path, app_version: str, now: datetime
 
 def _replace_database(target: Path, before: Path) -> None:
     """DB 를 target 으로 바꾼다. 실패하면 before 로 돌아온다 (T-21, AC-15.7)."""
-    history = list(Backup.objects.all())
+    kept = _kept_rows()
     try:
         _load_database(target)
         call_command("migrate", interactive=False, verbosity=0)
-        _keep_history(history)
+        _keep_history(kept)
     except Exception as error:
         try:
             _load_database(before)
-            _keep_history(history)
+            _keep_history(kept)
         except Exception as second:
             raise RestoreIncomplete(
                 "되돌리다 실패했고 원래 데이터로도 돌아오지 못했습니다. 앱을 끄고 "
@@ -387,6 +514,7 @@ def _replace_database(target: Path, before: Path) -> None:
 def sync_app_info(build: Mapping[str, str | int], now: datetime) -> AppInfo:
     """앱 정보 행을 지금 실행 중인 앱에 맞춘다 (T-21, API-C01, AC-17.4).
 
+    G2-01 A06-04: 시작할 때 한 번만 부른다(apps.core.startup). 화면·API 는 읽기만 한다.
     build 는 설정에서 온 app_version·commit_sha·bundle_sha256·form_version 이다.
     schema_version 은 적용된 마이그레이션 수다. 설치 시각은 처음 값을 지킨다.
     """
@@ -398,3 +526,28 @@ def sync_app_info(build: Mapping[str, str | int], now: datetime) -> AppInfo:
             setattr(info, key, value)
         info.save()
     return info
+
+
+def install_id(data_dir: Path, new_id: Callable[[], uuid.UUID] = uuid.uuid4) -> str:
+    """이 설치의 고유 ID. 첫 실행 때 데이터 폴더에 만들고 그 뒤로는 읽는다 (G2-01, K-07).
+
+    컴퓨터 이름은 PC 마다 같을 수 있어 PC 를 가리는 값으로 쓰지 않는다. 반쯤 쓴 파일이 남지
+    않게 임시 파일에 쓴 뒤 바꿔 끼운다. 내용이 UUID 가 아니면(손상) 새로 만든다. 새 ID 는 다른
+    PC 로 보이므로 충돌로 묻는 안전한 쪽이다.
+    """
+    path = data_dir / INSTALL_ID_FILE
+    with contextlib.suppress(OSError):
+        found = as_install_id(path.read_text(encoding="utf-8").strip())
+        if found:
+            return found
+    value = str(new_id())
+    data_dir.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f"{INSTALL_ID_FILE}.{value}.tmp")
+    temp.write_text(value, encoding="utf-8")
+    os.replace(temp, path)
+    return value
+
+
+def this_pc(data_dir: Path, computer_name: str) -> PcIdentity:
+    """이 PC: 설치 ID 와 사람이 읽을 컴퓨터 이름 (G2-01, K-07). 이름은 어댑터가 넘긴다."""
+    return PcIdentity(install_id(data_dir), computer_name)

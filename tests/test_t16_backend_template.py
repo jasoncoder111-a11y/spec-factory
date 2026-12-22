@@ -33,6 +33,7 @@ STRUCTURE = [
     "config/__init__.py",
     "config/urls.py",
     "config/wsgi.py",
+    "config/dev_wsgi.py",
     "config/settings/__init__.py",
     "config/settings/base.py",
     "config/settings/dev.py",
@@ -41,6 +42,8 @@ STRUCTURE = [
     "apps/core/__init__.py",
     "apps/core/apps.py",
     "apps/core/models.py",
+    "apps/core/middleware.py",
+    "apps/core/startup.py",
     "apps/core/migrations/__init__.py",
     "apps/core/migrations/0001_initial.py",
     "requirements/base.txt",
@@ -156,6 +159,21 @@ def test_template_source_has_no_build_artifacts() -> None:
     ]
     assert found == []
     assert (TEMPLATE_BACKEND / "manage.py").is_file()
+
+
+def test_coverage_gate_measures_core_too() -> None:
+    """G2-05(시범 G2-01 K-10): 커버리지 80%는 업무 앱과 apps/core 에 함께 적용한다."""
+    config = tomllib.loads((TEMPLATE_BACKEND / "pyproject.toml").read_text(encoding="utf-8"))
+    omit = config["tool"]["coverage"]["run"]["omit"]
+    assert not [item for item in omit if item.startswith("apps/core")]
+
+
+def test_busy_page_does_not_need_a_base_template() -> None:
+    """G2-05(시범 G2-01 S4): 쓰기 잠금 503 화면은 템플릿에 없는 base.html 에 기대지 않는다."""
+    page = TEMPLATE_ROOT / "frontend" / "templates" / "503.html"
+    text = page.read_text(encoding="utf-8")
+    assert "{% extends" not in text
+    assert "{{ message }}" in text
 
 
 def test_manage_py_default_settings_is_dev() -> None:

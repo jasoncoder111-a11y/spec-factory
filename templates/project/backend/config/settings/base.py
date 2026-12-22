@@ -1,15 +1,20 @@
 """공통 설정 (T-16, 아키텍처 §6). 환경 변수 없이도 동작한다."""
 
 import secrets
+import sys
 from pathlib import Path
 from typing import Any
 
 BASE_DIR = Path(__file__).resolve().parents[2]
-REPO_DIR = BASE_DIR.parent
+# 묶인 앱(PyInstaller)은 화면·고지 파일을 패키지 안쪽 폴더에 둔다 (아키텍처 §4)
+REPO_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR.parent))
 
+# 앱 이름: 미들웨어가 그리는 오류 화면의 머리글에 쓴다 (G2-01 S4)
+APP_NAME = "{{project}}"
 # 앱 버전: 백업 파일명·앱 정보에 쓴다 (T-17, ERD §5.3)
 APP_VERSION = "0.1.0"
-# 엑셀 양식 버전. 열 이름이 바뀌는 모델 변경 때 올린다 (API-C01, BR-26)
+# 엑셀 양식 버전. 열 이름이 바뀌는 모델 변경 때 올린다 (API-C01, BR-26).
+# 업무 앱의 양식은 모두 이 값을 쓴다 (G2-01 A03-07).
 FORM_VERSION = 1
 # 빌드 커밋·반입 묶음 해시·오픈소스 고지 파일은 반입 묶음 빌드가 채운다 (API-C01, API-C02, T-28)
 COMMIT_SHA = ""
@@ -20,6 +25,8 @@ NOTICES_FILE = REPO_DIR / "packaging" / "notices.json"
 EXCEL_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
 # 충돌 선택은 행마다 입력 하나다. 엑셀 행 상한(50,000)만큼 한 번에 보낼 수 있어야 한다 (AC-16.4).
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 51_000
+# 쓰기 요청이 앞선 쓰기를 기다리는 최대 초. 넘으면 503 (B20261221084755-01, A05-02).
+WRITE_LOCK_TIMEOUT = 60
 
 
 def database(data_dir: Path) -> dict[str, dict[str, Any]]:
@@ -28,6 +35,10 @@ def database(data_dir: Path) -> dict[str, dict[str, Any]]:
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": data_dir / "data.sqlite3",
+            # 검사와 저장 사이에 다른 요청이 끼지 못하게 시작할 때 쓰기 잠금을 잡는다.
+            # 잠긴 DB 를 5초가 아니라 30초까지 기다린다. WRITE_LOCK_TIMEOUT 보다 짧아야 한다
+            # (B20261221084755-01, A03-03).
+            "OPTIONS": {"transaction_mode": "IMMEDIATE", "timeout": 30},
         }
     }
 
@@ -59,6 +70,8 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
+    # 쓰기 요청을 하나씩 처리한다. CSRF·뷰를 감싸게 그 앞에 둔다 (B20261221084755-01, A05-02).
+    "apps.core.middleware.WriteLockMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",

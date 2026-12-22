@@ -15,3 +15,6 @@ PyYAML==6.0.3
 uritemplate==4.2.0
 openpyxl==3.1.5
 et-xmlfile==2.0.0
+# 배포 앱의 로컬 서버와 시간대 자료. 윈도에는 시간대 자료가 없다 (아키텍처 §3, 시범 K-20)
+waitress==3.0.2
+tzdata==2026.6

@@ -22,9 +22,11 @@ from apps.core.domain import (
     Column,
     ExcelForm,
     FormVersionMismatch,
+    PcIdentity,
     SheetData,
     SheetRow,
     UnreadableFile,
+    as_install_id,
     escape_formula,
     unescape_formula,
 )
@@ -41,7 +43,10 @@ LOCKED_FILL = PatternFill(fill_type="solid", start_color="D9D9D9", end_color="D9
 
 
 def _cell_value(value: object) -> object:
-    """엑셀에 쓸 값: UUID 는 문자열, 시간대 있는 시각은 tz 없는 UTC, 수식은 문자열 (T-17)."""
+    """엑셀에 쓸 값: UUID 는 문자열, 시간대 있는 시각은 tz 없는 UTC, 수식은 문자열 (T-17).
+
+    B20261221084755-03 A04-02: = 나 ' 로 시작하는 글자는 앞에 ' 를 붙여 _raw 가 되돌린다.
+    """
     if isinstance(value, uuid.UUID):
         return str(value)
     if isinstance(value, datetime) and value.tzinfo is not None:
@@ -57,9 +62,12 @@ def _to_bytes(book: Workbook) -> bytes:
 
 
 def write_export(
-    form: ExcelForm, records: Iterable[BaseRecord], pc_name: str, now: datetime
+    form: ExcelForm, records: Iterable[BaseRecord], pc: PcIdentity, now: datetime
 ) -> bytes:
-    """양식대로 내보내기 파일을 만든다 (T-17, API-C09, AC-16.1, AC-16.5, ERD §5.2)."""
+    """양식대로 내보내기 파일을 만든다 (T-17, API-C09, AC-16.1, AC-16.5, ERD §5.2).
+
+    G2-01 K-07: _meta 의 source_pc 는 설치 ID, source_pc_name 은 사람이 읽을 컴퓨터 이름이다.
+    """
     book = Workbook()
     sheet = cast(Worksheet, book.active)
     sheet.title = form.title
@@ -74,7 +82,8 @@ def write_export(
     meta = book.create_sheet(META_SHEET)
     meta.append(["form_name", form.name])
     meta.append(["form_version", form.version])
-    meta.append(["source_pc", pc_name])
+    meta.append(["source_pc", pc.id])
+    meta.append(["source_pc_name", pc.name])
     meta.append(["exported_at", now.isoformat()])
     meta.sheet_state = "hidden"
     return _to_bytes(book)
@@ -94,8 +103,22 @@ def _meta(book: Workbook, form: ExcelForm) -> dict[Any, Any]:
     return meta
 
 
+def _source_pc(meta: dict[Any, Any]) -> PcIdentity:
+    """_meta 의 내보낸 PC (G2-01, K-07, AC-16.4).
+
+    옛 파일은 source_pc 에 컴퓨터 이름만 있다. 설치 ID 는 모름("")이고 그 이름을 보이기만 한다.
+    """
+    raw = meta.get("source_pc")
+    pc_id = as_install_id(raw)
+    name = meta.get("source_pc_name") or ("" if pc_id else raw)
+    return PcIdentity(pc_id, str(name or ""))
+
+
 def _raw(cell: Cell | MergedCell) -> object:
-    """셀 값을 계산 없이 읽는다. 수식 셀은 수식 문자열 그대로 (T-17, BR-27)."""
+    """셀 값을 계산 없이 읽는다. 수식 셀은 수식 문자열 그대로 (T-17, BR-27).
+
+    B20261221084755-03 A04-02: _cell_value 가 붙인 앞 ' 하나만 뗀다(' 뒤에 = 나 ' 일 때).
+    """
     if cell.data_type == "f":
         return str(cell.value)
     return unescape_formula(cell.value)
@@ -185,7 +208,8 @@ def read_import(data: bytes, form: ExcelForm) -> SheetData:
         for cells in sheet.iter_rows(min_row=2, max_col=max(at.values()) + 1)
         if any(c.value not in (None, "") for c in cells)
     )
-    return SheetData(form.name, form.version, str(meta.get("source_pc") or ""), rows)
+    pc = _source_pc(meta)
+    return SheetData(form.name, form.version, pc.id, rows, pc.name)
 
 
 def write_issues(log: ImportLog) -> bytes:
