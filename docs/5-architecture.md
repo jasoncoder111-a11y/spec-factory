@@ -167,14 +167,14 @@ layers =
 
 | 주제 | 공장 | 생성 시스템 |
 | --- | --- | --- |
-| 설정 | `sf.toml` + 환경 변수(`SF_*`). 모델 서버 주소, 재시도 상한, 커버리지 기준 | `settings/base.py`, `settings/dev.py`, `settings/packaged.py`(배포용). 환경 변수 없이도 동작 |
+| 설정 | `sf.toml` + 환경 변수(`SF_*`). 모델 서버 주소, 재시도 상한, 커버리지 기준. 프로젝트 `sf.toml`의 `[build] python`(정확한 x.y.z, 템플릿 기본 3.15 계열)이 빌드 묶음의 Windows wheel·Python 설치 파일 버전이고, `[project] version`이 릴리스 버전 기본값이다 | `settings/base.py`, `settings/dev.py`, `settings/packaged.py`(배포용). 환경 변수 없이도 동작 |
 | 비밀값 | GitHub 토큰은 gh CLI의 키체인 저장을 쓴다. 저장소·로그에 토큰 없음 | `SECRET_KEY`는 첫 실행 때 PC마다 만들어 사용자 데이터 폴더에 둔다 |
-| 네트워크 | GitHub·모델 내려받기만 외부 연결. 모델 서버는 localhost | waitress는 127.0.0.1에만 열린다. `ALLOWED_HOSTS`는 localhost·127.0.0.1만. 정적 파일은 패키지 안에 |
+| 네트워크 | GitHub·모델 내려받기와 빌드 묶음용 내려받기(PyPI의 Windows wheel, python.org의 Python 설치 파일)만 외부 연결. 내려받은 것은 공장 캐시(기본 `~/.cache/specfactory/`, `SF_CACHE_DIR`로 바꿈. `pip/`, `python/`)에 두고 다시 쓴다. 모델 서버는 localhost | waitress는 127.0.0.1에만 열린다. `ALLOWED_HOSTS`는 localhost·127.0.0.1만. 정적 파일은 패키지 안에 |
 | 입력 처리 | 명세 문서는 데이터로만 읽는다. 문서 안 지시문을 에이전트 명령으로 옮기지 않는다 | Django 폼·시리얼라이저 검증, CSRF 켜짐, ORM만 사용(원시 SQL 금지). 엑셀은 값만 읽고 수식을 실행하지 않는다 (NFR-07) |
 | 로그 | 시도별 프롬프트·응답·관문 출력을 `.sf/runs/<RUN-ID>/<이슈>/attempt-<n>/`에 (와이어프레임 WF-F06) | 개발 중에만 DEBUG 로그. 배포 패키지는 사용자 데이터 폴더에 오류 로그만, 개인정보·비밀값 없음 |
 | 백업 | 공장 SQLite는 명령마다 트랜잭션, GitHub가 이슈·코드의 사본 | 마이그레이션·엑셀 반영 전 자동 백업, 최근 10개 보관 (BR-25, AC-15.7) |
 | 업그레이드 | - | 새 버전 폴더를 나란히 두고 실행. 사용자 데이터 폴더는 그대로 쓴다 (AC-15.4) |
-| 라이선스 | 새 의존성은 requirements 변경 요청과 사람 승인으로만 (BR-13), 허용 목록 안에서만 (BR-28) | 화면 자원(htmx, 글꼴, 아이콘)도 허용 목록 안에서만. 고지 파일은 빌드가 자동 생성 (F-17) |
+| 라이선스 | 새 의존성은 requirements 변경 요청과 사람 승인으로만 (BR-13), 허용 목록 안에서만 (BR-28). 허용 목록은 프로젝트의 `license-allowlist.toml`이고, 예외는 `[[exception]]` 항목(`name`, `license`(사람이 확인한 라이선스), `reason`, `package`(pip 이름, 선택), `approved_by`, `approved_on`)이다. 두 승인 칸이 비면 승인 전이다. `sf build-kit`은 `package`가 같은 wheel을 예외의 `license`로 다시 판정하고, 조건부는 승인이 있어야 통과시킨다(PRD NFR-08, `7-cli-spec.md` §5) | 화면 자원(htmx, 글꼴, 아이콘)도 허용 목록 안에서만. 고지 파일은 빌드가 자동 생성 (F-17) |
 
 보안 검토는 교안 06의 방식대로 두 단계입니다. 정적 도구(Bandit, Opengrep 자체 규칙, pip-audit)가 먼저 판정하고, 구현에 쓰지 않은 다른 모델이 OWASP Top 10 기준으로 PR을 읽고 지적을 남깁니다. 지적은 판정이 아니라 수동 확인 항목입니다(PRD AC-09.7).
 
@@ -228,7 +228,7 @@ specfactory/
 │   │   ├── excel/          # 양식 정의, 가져오기·내보내기
 │   │   ├── views.py        # 화면
 │   │   └── tests/          # unit/, api/, excel/
-│   └── requirements/       # base.txt, dev.txt, build.txt (버전·해시 고정)
+│   └── requirements/       # base.txt(실행), dev.txt(관문 도구). 모두 `==` 버전 고정
 ├── frontend/
 │   ├── AGENTS.md           # 화면 지시 (템플릿+htmx, 외부 주소 금지)
 │   ├── templates/
@@ -243,11 +243,14 @@ specfactory/
 │   ├── launcher.py         # 백업 → 마이그레이션 → waitress → 브라우저 열기
 │   ├── app.spec            # PyInstaller one-folder
 │   ├── build.ps1           # Windows 빌드 PC용
+│   ├── requirements-build.txt  # 빌드 도구(PyInstaller 등), `-r ../backend/requirements/base.txt`
+│   ├── notices.json        # 고지 목록. 화면 자원·글꼴의 라이선스를 build-kit이 판정
 │   ├── docs/               # 설치·사용 설명서 (내부망용)
 │   └── smoke/
-└── evidence/<RUN-ID>/      # 증거 묶음
-
-build-kit/<RUN-ID>/         # sf build-kit 결과 (저장소 밖에 생성)
+├── evidence/<RUN-ID>/      # 증거 묶음
+├── sf.toml                 # 프로젝트 설정 ([project] version, [build] python, [e2e] python …)
+├── license-allowlist.toml  # 라이선스 허용 목록과 [[exception]] 예외
+└── build-kit/<RUN-ID>/     # sf build-kit 결과. git으로 추적하지 않음 (7-cli-spec §5 배치)
 ```
 
 화면은 Django 템플릿이므로 실제 코드는 `backend/` 한 Django 프로젝트 안에서 돕니다. `frontend/`는 교안의 "백엔드 먼저, 화면 나중" 순서와 하위 AGENTS.md를 지키려고 나눈 폴더이고, `TEMPLATES`·`STATICFILES_DIRS` 설정으로 연결합니다.
@@ -351,3 +354,4 @@ flowchart LR
 | v0.2 | 2026-12-17 | 정합성 수정: 문서 머리 표 통일, 기준 문서 버전 갱신. 파일을 `5-architecture.md` 하나로 하고 다음 문서 순서를 ERD → 스웨거·명령 인터페이스 → 실행계획으로(기획서 D-11). PRD NFR-14·NFR-16의 상세 기준임을 명시. 공장 패키지를 도메인정의서 경계 컨텍스트와 1:1로 맞춤(planning·run → production·gate), "집합체·맥락" → "애그리게이트·컨텍스트". SOLID 표를 생성 시스템·공장으로 나누고 PRD의 복잡도 상한(PLR0913·PLR0915)과 serializer 분리·외부 요소 주입을 합침. 원칙 3의 근거를 BR-05 → BR-22로 정정. 생성 시스템 import-linter 계약 예시 추가. 설정 파일명을 PRD와 같게(`packaged.py`), 로그 경로를 와이어프레임과 같게, 생성 시스템 구조에 requirements·build.ps1·evidence 추가, 테스트 위치 정리. 명명 예시를 edu-record로. 구성도 2개를 mermaid로. 본문 문체 통일, 오탈자(바뀜고) 수정 |
 | v0.2 (보완) | 2026-12-20 | 주 모델 교체 반영(T-21): §10 에이전트·모델 줄을 Qwen3.5-9B(Q4_K_M 5.7GB, 문맥 128K)로 |
 | v0.2 (보완 2) | 2026-12-22 | `sf gate e2e` 반영(T-23): §5 테스트 표 E2E 행에 명령과 검사 번호, §7.2 `e2e/` 구성(템플릿 파일, 시나리오 테스트, 스크린샷)과 E2E 파이썬·환경 변수 안내 |
+| v0.2 (보완 3) | 2026-12-22 | `sf build-kit` 반영(T-26, 사람 결정): §6 설정에 프로젝트 `sf.toml [build] python`·`[project] version`, 네트워크에 빌드 묶음 내려받기와 공장 캐시(`~/.cache/specfactory/`, `SF_CACHE_DIR`), 라이선스에 허용 목록 예외 형식(`package`, `approved_by`·`approved_on`). §7.2에 `packaging/requirements-build.txt`·`notices.json`·`sf.toml`·`license-allowlist.toml`을 넣고 `backend/requirements/build.txt`를 뺌, `build-kit/`을 프로젝트 안(git 추적 밖)으로 |
