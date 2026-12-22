@@ -2,7 +2,7 @@
 
 T-28(F-17): 통과 결과의 반입 묶음(release_bundle) 줄과 data.bundle_sha256.
 
-증거 묶음 만들기(추적표·요약 보고서)는 T-29 가 맡는다. 이번에는 --import 만 한다.
+T-29(F-10): --import 가 없으면 증거 묶음을 만든다 (sf.cli.evidence_pack).
 """
 
 from __future__ import annotations
@@ -15,13 +15,15 @@ from datetime import datetime
 from pathlib import Path
 
 from sf.adapters.store import SqliteReleaseRepository
+from sf.cli.evidence_pack import run_evidence_pack
 from sf.cli.output import Item, Report
 from sf.cli.project import RUNS_DIR, Project, usage_error
 from sf.release.domain import SMOKE_CHECK, BuildResult
+from sf.release.ports import ReleaseTests
 from sf.release.services import ImportOutcome, ImportRequest, import_build_result
 
 RECORD_DIR = "build"
-NEXT_PASS = "sf evidence (증거 묶음, T-29)"
+NEXT_PASS = "sf evidence (증거 묶음)"
 NEXT_FAIL = (
     "까닭을 고친 뒤 같은 묶음으로 build.ps1 을 다시 돌리거나(빌드 PC 문제), 코드를 고쳐 "
     "sf build-kit 으로 새 묶음을 만들어 빌드한 build-result.json 으로 sf evidence --import"
@@ -31,9 +33,11 @@ _STATUS_TEXT = {"ready": "반입 가능", "build_failed": "빌드 실패"}
 
 @dataclass(frozen=True)
 class EvidenceOptions:
-    """sf evidence 인자: --import 경로(없으면 증거 묶음, T-29), 시계."""
+    """sf evidence 인자: --import 경로(없으면 증거 묶음), --previous, 시험 실행기 조립, 시계."""
 
     import_path: str | None
+    previous: str | None
+    make_tests: Callable[[Path], ReleaseTests]
     clock: Callable[[], datetime]
 
 
@@ -113,10 +117,15 @@ def _report_outcome(report: Report, project: Project, outcome: ImportOutcome) ->
 def run_evidence(
     report: Report, project: Project, conn: sqlite3.Connection, options: EvidenceOptions
 ) -> None:
-    """--import 면 빌드 결과를 가져온다. 0 통과 결과, 1 실패 결과·거부, 3 형식 오류."""
+    """--import 면 빌드 결과를 가져오고(0 통과 결과, 1 실패 결과·거부, 3 형식 오류), 없으면
+    증거 묶음을 만든다."""
     if options.import_path is None:
-        usage_error(report, "증거 묶음 만들기는 아직 없습니다 (T-29). 이번에는 --import 만 합니다",
-                    "sf evidence --import <build-result.json>")  # fmt: skip
+        run_evidence_pack(report, project, conn, options.previous,
+                          (options.make_tests, options.clock))  # fmt: skip
+        return
+    if options.previous is not None:
+        usage_error(report, "--import 와 --previous 는 함께 쓸 수 없습니다",
+                    "sf evidence --import <파일> 다음에 sf evidence --previous <버전>")  # fmt: skip
         return
     request = ImportRequest(
         project.name, Path(options.import_path).absolute(),

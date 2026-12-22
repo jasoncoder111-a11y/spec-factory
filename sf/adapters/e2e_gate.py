@@ -31,6 +31,7 @@ DEFAULT_PYTHON = "e2e/.venv/bin/python"
 PYTHON_ENV = "SF_E2E_PYTHON"
 NET_LOG = "net-blocked.log"
 PYTEST_OUT = "pytest.txt"
+JUNIT_OUT = "junit.xml"  # 증거 묶음의 E2E 시험 판정 (T-29)
 IMPORT_CHECK = "import playwright, pytest"
 CHECK_TIMEOUT = 120.0
 RUN_RECORDS = ".sf/"  # 공장이 남기는 실행 기록. 커밋하지 않은 변경으로 세지 않는다
@@ -202,7 +203,8 @@ class E2EGateTools:
         python = str(self._python()[1])
         version_code, version = self._call([python, "-m", "pytest", "--version"], env)
         before = _snapshot(self._root / SHOTS_DIR)
-        args = [python, "-m", "pytest", "-q", "-p", "no:cacheprovider", E2E_DIR]
+        args = [python, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                f"--junitxml={(out_dir / JUNIT_OUT).resolve()}", E2E_DIR]  # fmt: skip
         code, output = self._call(args, env)
         output_path = out_dir / PYTEST_OUT
         output_path.write_text(output, encoding="utf-8")

@@ -10,6 +10,7 @@ T-28: build-result.json v2 의 반입 묶음 필드(bundle·bundle_sha256, F-17)
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -302,7 +303,7 @@ SMOKE_CHECK = 17
 BUILD_RESULT_FIELDS = (
     "schema", "project", "kit_sha256", "commit", "built_at", "python", "pyinstaller",
     "package_sha256", "checks", "network", "memo", "verdict", "failed_step",
-    "bundle", "bundle_sha256",
+    "bundle", "bundle_sha256", "bundle_sums",
 )  # fmt: skip
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _BUILD_VERDICTS: tuple[BuildVerdict, ...] = ("pass", "fail")
@@ -347,6 +348,7 @@ class BuildResult:
     failed_step: str | None
     bundle: str | None  # 반입 묶음 폴더 이름 (T-28)
     bundle_sha256: str | None  # 반입 묶음 SHA256SUMS.txt 의 해시, 소문자
+    bundle_sums: str | None  # 그 파일의 글(BOM 뺀 것, T-29)
 
 
 def _optional_text(data: Mapping[str, object], key: str) -> str | None:
@@ -432,8 +434,26 @@ def _network(data: Mapping[str, object]) -> tuple[str, int]:
     return str(value["verdict"]), blocked
 
 
-def _bundle(data: Mapping[str, object]) -> tuple[str | None, str | None]:
-    """반입 묶음 이름과 해시(소문자). 함께 있거나 함께 null, 통과한 묶음 방식 결과면 있어야 한다."""
+def bundle_sums_bytes(text: str) -> bytes:
+    """bundle_sums 글 → 반입 묶음 SHA256SUMS.txt 의 바이트 (build.ps1 은 BOM 을 붙인다)."""
+    return text.encode("utf-8-sig")
+
+
+def _bundle_sums(data: Mapping[str, object], sha: str | None) -> str | None:
+    """반입 묶음 해시 목록의 글. bundle 과 함께 있거나 null 이고, 해시가 bundle_sha256 과 같다."""
+    text = _optional_text(data, "bundle_sums")
+    if bool(text) != (sha is not None):
+        raise BuildResultError("bundle_sums", "bundle 이 있으면 문자열, 없으면 null")
+    if text and hashlib.sha256(bundle_sums_bytes(text)).hexdigest() != sha:
+        raise BuildResultError("bundle_sums", "bundle_sha256 과 해시가 같은 목록")
+    return text
+
+
+def _bundle(data: Mapping[str, object]) -> tuple[str | None, str | None, str | None]:
+    """반입 묶음 이름, 해시(소문자), 해시 목록.
+
+    함께 있거나 함께 null 이고, 통과한 묶음 방식 결과면 있어야 한다.
+    """
     name, sha = _optional_text(data, "bundle"), data["bundle_sha256"]
     if sha is not None and not (isinstance(sha, str) and _SHA256_RE.fullmatch(sha.lower())):
         raise BuildResultError("bundle_sha256", "64자 16진수 또는 null")
@@ -441,7 +461,8 @@ def _bundle(data: Mapping[str, object]) -> tuple[str | None, str | None]:
         raise BuildResultError("bundle, bundle_sha256", "둘 다 있거나 둘 다 null")
     if name is None and data["verdict"] == "pass" and data["kit_sha256"] is not None:
         raise BuildResultError("bundle, bundle_sha256", "통과한 결과에는 반입 묶음이 있어야 함")
-    return name, None if sha is None else str(sha).lower()
+    digest = None if sha is None else str(sha).lower()
+    return name, digest, _bundle_sums(data, digest)
 
 
 def parse_build_result(data: object) -> BuildResult:

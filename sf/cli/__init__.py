@@ -23,6 +23,7 @@ from sf.adapters.github import GhCliGitHub, GhCliIssues, GhCliPullRequests
 from sf.adapters.kit_download import PipWheelDownloader, PythonOrgFetcher
 from sf.adapters.mock_server import PrismMock
 from sf.adapters.model_server import GateReviewer, OpenAICompatibleServer, ServerReviewModel
+from sf.adapters.release_tests import BackendReleaseTests
 from sf.adapters.store import SchemaVersionError, open_store
 from sf.adapters.tools import IssueGateTools, lint_drafts
 from sf.cli.approve import ApproveOptions, render_approve, run_approve
@@ -61,7 +62,7 @@ from sf.cli.status import render_status, run_issue_detail, run_status, run_times
 from sf.cli.sync import SyncLinks, run_sync
 from sf.gate.ports import BackendProject, E2EProject, Reviewer
 from sf.production.ports import BenchSuite, CodingAgent
-from sf.release.ports import PythonFetcher, WheelDownloader
+from sf.release.ports import PythonFetcher, ReleaseTests, WheelDownloader
 from sf.spec.domain import DOCUMENT_KINDS
 from sf.spec.ports import ReviewModel
 
@@ -165,6 +166,11 @@ def make_python_fetcher() -> PythonFetcher:
     return PythonOrgFetcher()
 
 
+def make_release_tests(root: Path) -> ReleaseTests:
+    """릴리스 커밋의 시험 실행기 조립 지점 (T-29)."""
+    return BackendReleaseTests(root)
+
+
 def ask_user(prompt: str) -> str:
     """대화형 입력 조립 지점 (sf approve, T-12)."""
     return input(prompt)
@@ -181,6 +187,7 @@ __all__ = [
     "main",
     "make_draft_model",
     "make_python_fetcher",
+    "make_release_tests",
     "make_review_model",
     "make_run_adapters",
     "make_wheel_downloader",
@@ -254,11 +261,16 @@ def _add_build_kit(commands: Any, in_project: _Parser) -> None:
 
 
 def _add_evidence(commands: Any, in_project: _Parser) -> None:
-    evidence = commands.add_parser("evidence", parents=[in_project], help="빌드 결과 가져오기")
+    evidence = commands.add_parser(
+        "evidence", parents=[in_project], help="증거 묶음 만들기, 빌드 결과 가져오기"
+    )
     evidence.add_argument(
         "--import", dest="import_path", metavar="build-result.json",
-        help="Windows 빌드 결과를 공장 DB 에 기록 (증거 묶음은 T-29)",
+        help="Windows 빌드 결과를 공장 DB 에 기록",
     )  # fmt: skip
+    evidence.add_argument(
+        "--previous", metavar="버전", help="차이를 견줄 이전 릴리스 (기본: 마지막 증거 묶음)"
+    )
 
 
 def _positive(value: str) -> int:
@@ -423,7 +435,8 @@ def _build_kit(args: argparse.Namespace) -> int:
 
 
 def _evidence(args: argparse.Namespace) -> int:
-    options = EvidenceOptions(args.import_path, _now)
+    options = EvidenceOptions(args.import_path, args.previous,
+                              lambda root: make_release_tests(root), _now)  # fmt: skip
     return run_project_command(
         "evidence",
         args.project,

@@ -105,16 +105,32 @@ class GitWorkspace:
     def head(self) -> str:
         return self._git("rev-parse", "HEAD")
 
-    def export(self, dest: Path) -> None:
-        """HEAD 의 추적 파일을 dest 에 푼다 (build-kit src/, T-26). 실패하면 CalledProcessError."""
+    def export(self, dest: Path, ref: str = "HEAD") -> None:
+        """ref 의 추적 파일을 dest 에 푼다 (build-kit src/, T-26). 실패하면 CalledProcessError."""
         dest.mkdir(parents=True, exist_ok=True)
         archive = dest.with_name(dest.name + ".tar")
         try:
-            self._git("archive", "--format=tar", "-o", str(archive), "HEAD")
+            self._git("archive", "--format=tar", "-o", str(archive), ref)
             with tarfile.open(archive) as tar:
                 tar.extractall(dest, filter="data")
         finally:
             archive.unlink(missing_ok=True)
+
+    def has_commit(self, commit: str) -> bool:
+        return self._commit_of(commit) is not None
+
+    def commits(self, since: str | None, until: str) -> tuple[tuple[str, str, str], ...]:
+        """since 다음부터 until 까지의 커밋(병합 제외) (해시, 날짜, 제목), 오래된 순 (T-29)."""
+        span = until if since is None else f"{since}..{until}"
+        out = self._git("log", "--no-merges", "--reverse", "--format=%H%x09%cI%x09%s", span)
+        rows = (line.split("\t", 2) for line in out.splitlines() if line)
+        return tuple((sha, date, subject) for sha, date, subject in rows)
+
+    def changed_files(self, before: str, after: str) -> tuple[tuple[str, str], ...]:
+        """두 커밋 사이에 바뀐 파일 (상태 A·M·D, 경로) (T-29)."""
+        out = self._git("diff", "--no-renames", "--name-status", "-z", before, after)
+        parts = [p for p in out.split("\0") if p]
+        return tuple(zip(parts[::2], parts[1::2], strict=True))
 
     def find_commit(self, message: str) -> str | None:
         found = self._run(

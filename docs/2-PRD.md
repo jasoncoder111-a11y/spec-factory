@@ -320,16 +320,16 @@ build-kit/<RUN-ID>/         USB로 옮기는 빌드 묶음 (프로젝트 안에 
 
 | 항목 | 형식 | 내용 |
 | --- | --- | --- |
-| 요약 보고서 | HTML·PDF | 대상 시스템, 범위, 관문 결과 요약, 미해결 사항, 승인 내역, 이전 릴리스와의 차이 |
-| 추적표 | XLSX·HTML | BR → FR → US → SC·WF → API → ENT → 코드 위치 → TC와 판정 |
-| 시험 결과 | JUnit XML, HTML | 단위·API·엑셀 왕복·E2E 결과, 커버리지, E2E 스크린샷, 패키지 실행 시험 |
-| 분석 결과 | JSON·SARIF | Ruff, mypy, import-linter, Bandit, Opengrep, pip-audit, ScanCode 결과와 예외 승인 |
+| 요약 보고서 | HTML (PDF는 브라우저 인쇄로 저장) | 대상 시스템, 범위, 관문 결과 요약, 미해결 사항, 승인 내역, 이전 릴리스와의 차이 |
+| 추적표 | XLSX·JSON, 요약 보고서 HTML | BR → FR → US → SC·WF → API → ENT → 코드 위치 → TC와 판정 |
+| 시험 결과 | JUnit XML, TXT | 단위·API·엑셀 왕복·E2E 결과, 커버리지, E2E 스크린샷, 패키지 실행 시험 |
+| 분석 결과 | JSON, 도구 원문 TXT | 관문이 돌린 검사(import-linter, Ruff 구조 규칙, Bandit, Opengrep, pip-audit, 라이선스)의 판정·도구 버전·지표와 원문. SARIF 변환과 ScanCode는 지금 관문이 만들지 않아 넣지 않는다 |
 | 의존성 목록 | CycloneDX SBOM | 패키지에 들어간 모든 라이브러리·화면 자원·글꼴, 버전, 라이선스와 허용 목록 판정 |
 | 오픈소스 고지 | TXT | THIRD_PARTY_NOTICES와 라이선스 전문 (실행 패키지에도 포함) |
 | 반입 목록 | TXT·JSON | 반입 묶음의 파일별 SHA-256 해시, 빌드 일시, 빌드 커밋 |
-| 재현 정보 | YAML | 명세 패키지 해시, 모델 파일 해시·양자화·라이선스, 프롬프트 템플릿 버전, 도구 버전, 재시도 설정 |
+| 재현 정보 | YAML | 명세 패키지 해시, 모델 파일 해시·양자화·라이선스, 프롬프트 템플릿 버전, 도구 버전. 재시도 상한은 공장 DB에 기록하지 않아 넣지 않는다(시도별 실패 까닭은 실행 로그에 있다) |
 | 승인 기록 | JSON | 단계별 승인자, 시각, 대상 커밋, 의견, 수동 확인 항목 |
-| 에이전트 실행 로그 | JSONL | 이슈별 프롬프트·응답·도구 호출·재시도 사유, 사람 작성 커밋 표시 |
+| 에이전트 실행 로그 | JSONL | 이슈별 프롬프트·응답(도구 호출은 응답 원문에 있는 만큼)·재시도 사유·작성자. 사람 작성 커밋은 `commits.json`과 요약 보고서에 표시 |
 
 ## 8. 비기능 요구사항
 
@@ -476,3 +476,4 @@ build-kit/<RUN-ID>/         USB로 옮기는 빌드 묶음 (프로젝트 안에 
 | v0.4 (보완 4) | 2026-12-22 | §7.2 보완(T-23, 사람 결정): 검사 15의 네트워크 차단 실행과 검사 16을 `sf gate e2e`(E2E 관문)가 판정. 차단 방식(앱 서버 소켓 가드 + 브라우저 요청 차단, 관리자 권한 불필요)과 한계(OS 수준 차단 아님, 검사 17이 보완). 요구사항(FR·AC·NFR)은 바꾸지 않음 |
 | v0.4 (보완 5) | 2026-12-22 | `sf build-kit` 세부(T-26, 사람 결정): §7.1 빌드 묶음 배치의 "Python 3.15" 고정을 프로젝트 설정 `sf.toml [build] python`(템플릿 기본 3.15.x)으로, `requirements.lock.txt`·`sbom.json` 추가, 위치를 "저장소 밖"에서 "프로젝트 안, git 추적 밖"으로(`7-cli-spec.md` 기본값과 맞춤). A-05에 공장 캐시와 환경 표지의 대상 기준 평가. NFR-08에 허용 목록 예외 형식(`package`, `approved_by`·`approved_on`, 비면 승인 전)과 예외 라이선스로 다시 판정, 승인 없는 조건부는 종료 2. AC-15.6에 승인 없는 조건부도 멈춤. §7.1 `backend/requirements/build.txt`를 `packaging/requirements-build.txt`로(아키텍처 §7.2와 맞춤) |
 | v0.4 (보완 6) | 2026-12-22 | Windows 빌드(T-27): F-15 설명에 `build-result.json`과 `sf evidence --import`의 묶음 해시 대조(AC-15.5, BR-19). §7.1 `e2e/requirements.txt`가 빌드 묶음 wheel에 들어감(검사 17의 Playwright), `build.ps1` 단계에 결과(`build-result.json`). 요구사항(AC)은 바꾸지 않음 |
+| v0.4 (보완 7) | 2026-12-23 | §7.4를 T-29 구현에 맞춤: PDF는 브라우저 인쇄, 분석 결과는 JSON과 도구 원문(SARIF·ScanCode 없음), 재시도 상한은 기록이 없어 뺌. 요구사항(FR·AC)은 바꾸지 않음 |
