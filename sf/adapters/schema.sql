@@ -1,6 +1,6 @@
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 
 -- 명세
 CREATE TABLE spec_package (
@@ -113,7 +113,7 @@ CREATE TABLE gate_result (
   id TEXT PRIMARY KEY, created_at TEXT NOT NULL,
   run_id TEXT NOT NULL REFERENCES run(id) ON DELETE RESTRICT,
   attempt_id TEXT REFERENCES attempt(id) ON DELETE RESTRICT,
-  gate TEXT NOT NULL CHECK (gate IN ('issue','backend','build')),
+  gate TEXT NOT NULL CHECK (gate IN ('issue','backend','build','e2e')),
   commit_sha TEXT NOT NULL,
   verdict TEXT NOT NULL CHECK (verdict IN ('pass','fail')),
   CHECK (gate <> 'issue' OR attempt_id IS NOT NULL)

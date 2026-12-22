@@ -1,4 +1,4 @@
-"""sf gate backend: 백엔드 마감 관문 조립과 출력 (T-19, F-07, F-13, AC-09.7, 7-cli-spec §4).
+"""sf gate backend·e2e: 관문 조립과 출력 (T-19·T-23, F-07, F-09, F-13, AC-09.7, 7-cli-spec §4).
 
 검사 1·5·7·8·10·12·14 를 돌리고, 검토 모델(sf.toml [models] review)의 SOLID·OWASP 의견은 판정에
 넣지 않고 backend 수동 확인 목록 후보로 남긴다. 통과하면 docs/frontend-integration.md 를 만든다.
@@ -14,16 +14,21 @@ from datetime import datetime
 from pathlib import Path
 
 from sf.adapters.store import SqliteGateRepository
-from sf.cli.output import LABELS, Item, Report, header
+from sf.cli.output import LABELS, Item, Report, header, render_text
 from sf.cli.project import RUNS_DIR, Project
 from sf.cli.review import ReviewModelConfig, review_config
 from sf.gate.backend import EXIT_LICENSE_UNKNOWN
-from sf.gate.ports import BackendProject, Reviewer
+from sf.gate.e2e import CHECK_NET
+from sf.gate.ports import BackendProject, E2EProject, Reviewer
 from sf.gate.services import (
     BackendGateOutcome,
     BackendGatePorts,
     BackendGateRequest,
+    E2EGateOutcome,
+    E2EGatePorts,
+    E2EGateRequest,
     run_backend_gate,
+    run_e2e_gate,
 )
 
 BACKEND_OUT = "backend"
@@ -135,3 +140,84 @@ def render_gate(report: Report, verbose: bool = False) -> str:
     total = sum(1 for i in report.items if i.rule)
     lines += ["", f"검사 {total}개 중 실패 {failed}개", f"다음: {report.next or '없음'}"]
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- T-23 sf gate e2e
+
+E2E_OUT = "e2e"
+MAX_BLOCKED_SHOWN = 5
+
+
+def _e2e_check_items(project: Project, outcome: E2EGateOutcome) -> list[Item]:
+    items = []
+    for c in outcome.checks:
+        detail: list[str] = []
+        if c.check_no == CHECK_NET:
+            detail += outcome.blocked[:MAX_BLOCKED_SHOWN]
+            if len(outcome.blocked) > MAX_BLOCKED_SHOWN:
+                detail.append(f"{len(outcome.blocked) - MAX_BLOCKED_SHOWN}건 더 (출력 파일 참고)")
+        else:
+            detail += [f"{s.id}: {'테스트 없음' if s.verdict == 'missing' else '실패'}"
+                       f"{' (' + ', '.join(s.files) + ')' if s.files else ''}"
+                       for s in outcome.scenarios if s.verdict != "pass"]  # fmt: skip
+        if c.verdict != "pass":
+            detail.append(f"출력: {_relative(project, c.output_path)}")
+        items.append(Item(c.verdict, f"{c.check_no} {c.name} — {c.metric}", tuple(detail),
+                          rule=f"검사 {c.check_no}"))  # fmt: skip
+    return items
+
+
+def _e2e_data(project: Project, outcome: E2EGateOutcome) -> dict[str, object]:
+    return {
+        "commit": outcome.commit,
+        "checks": [
+            {
+                "check_no": c.check_no,
+                "name": c.name,
+                "tool": c.tool,
+                "tool_version": c.tool_version,
+                "verdict": c.verdict,
+                "metric": c.metric,
+                "output": _relative(project, c.output_path),
+            }
+            for c in outcome.checks
+        ],  # fmt: skip
+        "scenarios": [
+            {"id": s.id, "files": list(s.files), "verdict": s.verdict} for s in outcome.scenarios
+        ],
+        "screenshots": list(outcome.screenshots),
+        "blocked": list(outcome.blocked),
+    }
+
+
+def run_gate_e2e(
+    report: Report,
+    project: Project,
+    conn: sqlite3.Connection,
+    make_project: Callable[[Project], E2EProject],
+    clock: Callable[[], datetime],
+) -> None:
+    """E2E 관문을 돌리고 결과를 report 에 넣는다. 0 통과, 1 실패, 3 선행 조건 미충족 (T-23)."""
+    ports = E2EGatePorts(SqliteGateRepository(conn), make_project(project))
+    out_dir = project.root / RUNS_DIR / report.run_id / E2E_OUT
+    request = E2EGateRequest(project.name, report.run_id, platform.node() or "unknown", out_dir)
+    outcome = run_e2e_gate(ports, request, clock)
+    report.exit_code = outcome.exit_code
+    if outcome.problems:
+        report.items.extend(Item("fail", p) for p in outcome.problems)
+        report.next = "선행 조건을 갖춘 뒤 sf gate e2e"
+        return
+    report.items.extend(_e2e_check_items(project, outcome))
+    if outcome.screenshots:
+        where = (RUNS_DIR / report.run_id / E2E_OUT / "screenshots").as_posix()
+        report.items.append(Item("pass", f"스크린샷 {len(outcome.screenshots)}장 보관: {where}"))
+    report.data.update(_e2e_data(project, outcome))
+    passed = outcome.verdict == "pass"
+    report.next = "sf approve final" if passed else "실패 출력을 보고 고쳐 커밋한 뒤 sf gate e2e"
+
+
+def render_gate_e2e(report: Report, verbose: bool = False) -> str:
+    """검사 판정이 있으면 관문 형식, 선행 조건 미충족이면 공통 형식."""
+    if any(i.rule for i in report.items):
+        return render_gate(report, verbose)
+    return render_text(report, verbose)

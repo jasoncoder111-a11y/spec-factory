@@ -2,17 +2,19 @@
 
 T-18: 생성 시스템 백엔드 조회 포트 (F-08, ERD §7).
 T-19: 백엔드 마감 관문 포트 (F-07, AC-09.7).
+T-23: E2E 관문 포트 (F-07, F-09, PRD §7.2 검사 15 실행·16).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, Protocol
 
-from sf.gate.backend import BackendChecks
+from sf.gate.backend import BackendChecks, GateCheck
 from sf.gate.domain import ModelInfo, SchemaEntry
+from sf.gate.e2e import E2ERun
 
 
 class BackendInspector(Protocol):
@@ -87,4 +89,36 @@ class GateRepository(Protocol):
         """gate_result(gate=backend) 와 check_result 를 남기고 gate_result id 를 돌려준다."""
         ...
 
+    def add_e2e_gate(self, run_id: str, commit_sha: str, checks: Sequence[GateCheck],
+                     created_at: str) -> str:  # fmt: skip
+        """gate_result(gate=e2e) 와 check_result 를 남기고 gate_result id 를 돌려준다 (T-23)."""
+        ...
+
     def finish_run(self, run_id: str, ended_at: str, verdict: str) -> None: ...
+
+
+# ---------------------------------------------------------------- T-23 E2E 관문
+
+
+class E2EProject(Protocol):
+    """생성 시스템 저장소의 E2E: 선행 조건, 현재 커밋, 시나리오 문서, E2E 테스트, 실행."""
+
+    def head(self) -> str:
+        """현재 커밋 해시."""
+        ...
+
+    def problems(self) -> tuple[str, ...]:
+        """선행 조건 미충족 까닭들(다음 할 일 포함). 비어 있어야 실행할 수 있다."""
+        ...
+
+    def scenario_doc(self) -> str:
+        """docs/3-user-scenario.md 내용."""
+        ...
+
+    def test_files(self) -> Mapping[str, str]:
+        """E2E 테스트 파일 (프로젝트 기준 경로 e2e/test_*.py → 내용)."""
+        ...
+
+    def run(self, out_dir: Path) -> E2ERun:
+        """E2E 를 네트워크 차단 상태로 돌리고 out_dir 아래에 출력·차단 기록·스크린샷을 남긴다."""
+        ...

@@ -153,7 +153,7 @@ layers =
 | 아키텍처 | 레이어 계약과 복잡도 상한 (§3.3) | `backend/.importlinter`, Ruff 설정 | import-linter, Ruff |
 | 엑셀 왕복 | 내보내기 → 가져오기 → 차이 0, 잘못된 행 거부 | `apps/<앱>/tests/excel/` | pytest + openpyxl |
 | 회귀 | 고친 결함마다 재현 테스트 1개 | 해당 종류 폴더, 이름에 `_regression_<이슈>` | pytest |
-| E2E | 사용자 시나리오 SC-xx | `e2e/` | Playwright |
+| E2E | 사용자 시나리오 SC-xx (SC마다 `test_scNN*.py`), 네트워크 차단 실행 | `e2e/` | Playwright, `sf gate e2e` (PRD §7.2 검사 15 실행·16) |
 | 패키지 | PyInstaller 결과물을 네트워크 차단 상태로 실행 | `packaging/smoke/` | build.ps1 + Playwright |
 
 - 테스트 데이터는 지어낸 값만 쓴다. 실제 업무 데이터는 저장소에 들어가지 않는다 (PRD NFR-03).
@@ -233,7 +233,12 @@ specfactory/
 │   ├── AGENTS.md           # 화면 지시 (템플릿+htmx, 외부 주소 금지)
 │   ├── templates/
 │   └── static/             # htmx·CSS·글꼴은 파일로 포함
-├── e2e/                    # Playwright
+├── e2e/                    # Playwright. `sf gate e2e`가 돌린다
+│   ├── conftest.py         # 템플릿: 시나리오마다 새 데이터 폴더로 서버 기동, 127.0.0.1 밖 요청 차단
+│   ├── e2e_settings.py     # 템플릿: E2E용 Django 설정
+│   ├── requirements.txt    # playwright, pytest (E2E 파이썬 `e2e/.venv`)
+│   ├── test_scNN_*.py      # 시나리오 SC-NN마다 하나 (에이전트 작성)
+│   └── screenshots/        # 실행마다 새로 남김. 공장이 `.sf/runs/<RUN-ID>/e2e/`로 복사
 ├── packaging/
 │   ├── launcher.py         # 백업 → 마이그레이션 → waitress → 브라우저 열기
 │   ├── app.spec            # PyInstaller one-folder
@@ -246,6 +251,8 @@ build-kit/<RUN-ID>/         # sf build-kit 결과 (저장소 밖에 생성)
 ```
 
 화면은 Django 템플릿이므로 실제 코드는 `backend/` 한 Django 프로젝트 안에서 돕니다. `frontend/`는 교안의 "백엔드 먼저, 화면 나중" 순서와 하위 AGENTS.md를 지키려고 나눈 폴더이고, `TEMPLATES`·`STATICFILES_DIRS` 설정으로 연결합니다.
+
+`e2e/`의 업무와 무관한 틀(`conftest.py`, `e2e_settings.py`, `requirements.txt`)은 공장 템플릿이 만듭니다. `conftest.py`는 시스템 Chrome을 쓰고, 서버 프로세스에 `os.environ`을 그대로 물려줘 공장의 소켓 가드가 따라가게 하며, `SF_NET_LOG`가 있으면 막은 브라우저 요청을 적습니다(`7-cli-spec.md` §4 환경 변수 계약). E2E 파이썬은 `sf.toml`의 `[e2e] python`(기본 `e2e/.venv/bin/python`)입니다.
 
 ## 8. 공장 구성도
 
@@ -343,3 +350,4 @@ flowchart LR
 | v0.1 | 2026-12-17 | 최초 초안 |
 | v0.2 | 2026-12-17 | 정합성 수정: 문서 머리 표 통일, 기준 문서 버전 갱신. 파일을 `5-architecture.md` 하나로 하고 다음 문서 순서를 ERD → 스웨거·명령 인터페이스 → 실행계획으로(기획서 D-11). PRD NFR-14·NFR-16의 상세 기준임을 명시. 공장 패키지를 도메인정의서 경계 컨텍스트와 1:1로 맞춤(planning·run → production·gate), "집합체·맥락" → "애그리게이트·컨텍스트". SOLID 표를 생성 시스템·공장으로 나누고 PRD의 복잡도 상한(PLR0913·PLR0915)과 serializer 분리·외부 요소 주입을 합침. 원칙 3의 근거를 BR-05 → BR-22로 정정. 생성 시스템 import-linter 계약 예시 추가. 설정 파일명을 PRD와 같게(`packaged.py`), 로그 경로를 와이어프레임과 같게, 생성 시스템 구조에 requirements·build.ps1·evidence 추가, 테스트 위치 정리. 명명 예시를 edu-record로. 구성도 2개를 mermaid로. 본문 문체 통일, 오탈자(바뀜고) 수정 |
 | v0.2 (보완) | 2026-12-20 | 주 모델 교체 반영(T-21): §10 에이전트·모델 줄을 Qwen3.5-9B(Q4_K_M 5.7GB, 문맥 128K)로 |
+| v0.2 (보완 2) | 2026-12-22 | `sf gate e2e` 반영(T-23): §5 테스트 표 E2E 행에 명령과 검사 번호, §7.2 `e2e/` 구성(템플릿 파일, 시나리오 테스트, 스크린샷)과 E2E 파이썬·환경 변수 안내 |

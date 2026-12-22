@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from sf.adapters.store import SchemaVersionError, open_store
+from sf.adapters.store import SchemaUpgradeError, SchemaVersionError, open_store
 from sf.cli.output import Item, Report, envelope, new_run_id, render_text, save_run
 
 EXIT_USAGE = 3
@@ -71,6 +71,13 @@ def _with_store(report: Report, project: Project, db_path: Path, body: Body) -> 
     db_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         conn = open_store(db_path)
+    except SchemaUpgradeError as exc:
+        usage_error(
+            report,
+            f"DB 스키마 업그레이드 실패(v1 → v{exc.expected}): {exc.reason} ({db_path})",
+            f"DB 는 바뀌지 않았습니다. 백업 {exc.backup} 을 보관하고 문제를 알린 뒤 다시 실행",
+        )
+        return
     except SchemaVersionError as exc:
         usage_error(
             report,

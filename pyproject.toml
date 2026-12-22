@@ -28,7 +28,7 @@ dev = [
 include = ["sf*"]
 
 [tool.setuptools.package-data]
-"sf.adapters" = ["schema.sql"]
+"sf.adapters" = ["schema.sql", "netguard/sitecustomize.py"]
 
 [tool.ruff]
 target-version = "py313"

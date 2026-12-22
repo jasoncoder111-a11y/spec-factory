@@ -50,7 +50,7 @@ flowchart LR
     AP1 -->|8종 반복| DR
     AP1 --> CK[sf check] --> PL[sf plan] --> RN[sf run]
     RN --> GB[sf gate backend] --> AB[sf approve backend]
-    AB --> RN2[sf run 화면·E2E] --> AF[sf approve final] --> BK[sf build-kit]
+    AB --> RN2[sf run 화면] --> GE[sf gate e2e] --> AF[sf approve final] --> BK[sf build-kit]
     EV[sf evidence]
   end
   subgraph Win[Windows 빌드 PC]
@@ -509,3 +509,4 @@ v0.1에서 나온 후보는 모두 PRD v0.4에 반영했습니다.
 | --- | --- | --- |
 | v0.1 | 2026-12-17 | 최초 초안 |
 | v0.2 | 2026-12-17 | 정합성 수정: 문서 머리 표 통일. 문서 순서·파일명(`6-erd.md`, `7-swagger.json`, `8-plan.md`) 반영. 관문 검사 수를 PRD §7.2 기준 15개로 정정. 공장 명령 흐름·생성 시스템 화면 흐름을 mermaid로. WF-F03 예시 규칙을 BR-05로 통일. WF-F04에 구조 규칙 실패 예시와 "검토 대기" 요약 정정, WF-F07에 SOLID 검수 의견 항목 추가. 출력 규칙을 PRD NFR-15와 연결. §9.3 보완 항목을 PRD v0.4 반영 결과로 갱신. 오탈자(멈췄 → 멈춘) 수정 |
+| v0.2 (보완) | 2026-12-22 | §2 명령 흐름에 `sf gate e2e` 추가(T-23). 화면은 공통 출력 규칙을 따른다 |

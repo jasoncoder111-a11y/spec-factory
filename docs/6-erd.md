@@ -111,7 +111,7 @@ erDiagram
 | 작업 | `model_profile` | model_hash, quantization, context_length, sampling, license, model_card_path | 바꾸지 않는다. 설정이 바뀌면 새 행 |
 | 작업 | `attempt` | → issue, seq, role, author, → model_profile, prompt_version, prompt_path, response_path, outcome, counted, started_at, ended_at | role ∈ test·implement. author ∈ agent·human(BR-23). outcome ∈ pass·fail·aborted. 사람 시도는 prompt_version이 `human-t22`이면 started_at이 고치기 시작한 시각이다(그 값이 없는 옛 기록은 시간을 모른다). 모델 서버 중단은 counted=0 (BR-10, AC-07.1) |
 | 실행 | `run` | run_key, kind, device, commit_sha, started_at, ended_at, verdict | run_key 유일(RUN-yyyymmdd-n). kind ∈ run·gate·build·replay·bench |
-| 실행 | `gate_result` | → run, → attempt(선택), gate, verdict | gate ∈ issue·backend·build. 이슈 관문은 attempt 필수 |
+| 실행 | `gate_result` | → run, → attempt(선택), gate, verdict | gate ∈ issue·backend·build·e2e. 이슈 관문은 attempt 필수. e2e는 `sf gate e2e`(PRD §7.2 검사 15 실행·16)의 결과이고 `run.commit_sha`가 대상 커밋이다 |
 | 실행 | `check_result` | → gate_result, check_no, check_name, tool, tool_version, verdict, metric, output_path | check_no는 PRD §7.2 표의 번호(1~17). output_path 필수 (BR-11) |
 | 승인 | `approval` | stage, target_kind, target_ref, target_hash, approver, decision, comment, decided_at, invalidated_at | stage ∈ 문서 8종·backend·final. 반려면 comment 필수 (BR-15, AC-09.2) |
 | 승인 | `approval_finding` | → approval, → review(선택), finding_text, decision, reason | 문서 승인 때 평가 지적별 기록. decision ∈ applied·not_applied. not_applied면 reason 필수 (AC-09.5) |
@@ -129,7 +129,7 @@ erDiagram
 
 ## 4. 공장 DDL (SQLite)
 
-아래 스키마는 `STRICT` 테이블입니다. 열 형식이 다른 값은 저장되지 않습니다. 공장은 Django를 쓰지 않으므로 이 파일(`sf/adapters/schema.sql`, 저장소 문서의 `schema.sql`과 같은 내용)이 스키마의 원본이고, 버전은 `PRAGMA user_version`으로 관리합니다.
+아래 스키마는 `STRICT` 테이블입니다. 열 형식이 다른 값은 저장되지 않습니다. 공장은 Django를 쓰지 않으므로 이 파일(`sf/adapters/schema.sql`, 저장소 문서의 `schema.sql`과 같은 내용)이 스키마의 원본이고, 버전은 `PRAGMA user_version`으로 관리합니다. 지금 버전은 2입니다(§4.3).
 
 ### 4.1 BR → 제약조건 대응표
 
@@ -154,7 +154,7 @@ erDiagram
 ```sql
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 
 -- 명세
 CREATE TABLE spec_package (
@@ -267,7 +267,7 @@ CREATE TABLE gate_result (
   id TEXT PRIMARY KEY, created_at TEXT NOT NULL,
   run_id TEXT NOT NULL REFERENCES run(id) ON DELETE RESTRICT,
   attempt_id TEXT REFERENCES attempt(id) ON DELETE RESTRICT,
-  gate TEXT NOT NULL CHECK (gate IN ('issue','backend','build')),
+  gate TEXT NOT NULL CHECK (gate IN ('issue','backend','build','e2e')),
   commit_sha TEXT NOT NULL,
   verdict TEXT NOT NULL CHECK (verdict IN ('pass','fail')),
   CHECK (gate <> 'issue' OR attempt_id IS NOT NULL)
@@ -404,6 +404,20 @@ CREATE INDEX ix_event_time ON domain_event(occurred_at);
 ```
 
 DB가 막는 규칙은 §4.1 대응표의 "DB에서 막는 방법" 열입니다. 승인이 아직 유효한지(`invalidated_at`이 비어 있고 대상 해시가 같은지)는 승인 컨텍스트의 서비스가 릴리스를 만들기 전에 확인합니다.
+
+### 4.3 스키마 버전과 업그레이드
+
+| 버전 | 바뀐 것 | 관련 |
+| --- | --- | --- |
+| 1 | 최초 스키마 | T-03 |
+| 2 | `gate_result.gate` CHECK에 `'e2e'` 추가 | T-23, PRD §7.2 검사 15·16 |
+
+`sf`는 DB를 열 때 `PRAGMA user_version`을 코드의 기대값(`SCHEMA_VERSION` = 2)과 비교합니다.
+
+- 2면 그대로 연다.
+- 1이면 2로 올린다. 올리기 전에 DB 파일을 `<파일>.v1.bak`로 복사한다. 방법은 SQLite 문서에 있는 것 가운데 안전한 것을 쓴다. 기본은 테이블 재작성 절차다. `foreign_keys`를 끈 뒤 한 트랜잭션 안에서 새 `gate_result` 표를 만들어 행을 복사하고 바꾸고, 그 표의 트리거·인덱스를 다시 만들고, `PRAGMA foreign_key_check`가 비어 있는지 확인한다. 끝나면 `user_version`을 2로 바꾸고 `foreign_keys`를 다시 켠다.
+- 올린 뒤에도 기존 행, BR-20 보존 트리거 8개, 외래 키, 인덱스 9개가 그대로 있어야 한다. 하나라도 어긋나면 트랜잭션을 되돌리고 종료 3으로 백업 파일 위치를 알린다.
+- 그 밖의 버전(0, 3 이상)은 올리지 않고 지금처럼 종료 3(DB 버전 불일치, NFR-15)으로 멈춘다.
 
 ## 5. 생성 시스템 공통 데이터 규칙
 
@@ -544,7 +558,7 @@ ERD와 코드가 어긋나면 이슈 관문이 실패합니다(F-08). 문서를 
 | ENT 추적 | 모델 docstring의 ENT ID를 명세 항목과 대조 | 명세에 없는 모델, 모델이 없는 ENT | 11 |
 | BaseRecord 상속 | 정적 검사 (core 외 앱의 모델) | 상속하지 않은 업무 모델 | 11 |
 | 엑셀 양식 | 양식 정의의 열과 모델 필드 대조 | 없는 필드를 가리키는 열, 열 변경 후 양식 버전 그대로 | 12 |
-| 공장 스키마 | `sf` 시작 때 `PRAGMA user_version`과 코드의 기대값 비교 | 값이 다르고 올릴 수 없으면 종료 코드 3과 안내 (NFR-15) | - |
+| 공장 스키마 | `sf` 시작 때 `PRAGMA user_version`과 코드의 기대값 비교 | 1이면 2로 올리고(§4.3), 그 밖에 값이 다르면 종료 코드 3과 안내 (NFR-15) | - |
 
 **추적 경로.** 업무 규칙 하나는 다음 경로로 끝까지 따라갑니다. BR-xx(도메인정의서) → FR-xx(PRD) → ENT-xx(이 문서) → API-xx(스웨거) → 모델·서비스 코드 → 테스트. 각 화살표가 `trace_link` 행 하나이고, `sf impact <ID>`가 이 연결을 따라갑니다(F-18).
 
@@ -564,3 +578,4 @@ ERD와 코드가 어긋나면 이슈 관문이 실패합니다(F-08). 문서를 
 | v0.1 | 2026-12-17 | 최초 초안 |
 | v0.2 | 2026-12-17 | 정합성 수정: 문서 머리 표 통일, 기준 문서 버전 갱신, 파일명 `6-erd.md`·`schema.sql`과 다음 문서 순서(스웨거 → 실행계획) 반영. "집합체" → "애그리게이트", 애그리게이트 이름을 도메인정의서와 같게(이슈 → 작업, 납품 → 릴리스). **도메인정의서와 맞춤:** 문서 상태에 `needs_recheck`, 이슈 영역을 DB·BE·FE·PKG·QA로, 평가 테이블명 `spec_evaluation` → `review`, 릴리스 상태 열 추가, 시도에 역할·모델 프로필·프롬프트 버전 추가(`model_profile` 테이블 신설), 실행을 RUN-ID 단위로 바꾸고 관문 결과에 시도 연결, 수동 확인 목록 `approval_check_item` 신설(평가 지적과 분리), 명세 점검 기록 `spec_check` 신설(BR-05). BR → 제약조건 대응표와 BR-20 보존 트리거 추가. 데이터 도메인 정의와 상태 코드 대응표 추가. 공장 ERD를 mermaid erDiagram으로. trace_link 근거를 BR-05 → BR-22로 정정. 엑셀 파일 이름 규칙을 PRD와 같게. 업무 테이블 견본을 edu-record 예시로 바꾸고 BR → CheckConstraint 예 추가. 관문 검사를 PRD §7.2 번호와 연결. 본문 문체 통일, 오탈자(잏금) 수정 |
 | v0.2 (보완) | 2026-12-20 | §4.1 대응표의 BR-14 보완(T-22): backend 승인은 승인 커밋 뒤로 바뀐 파일도 본다. 표와 열은 바꾸지 않음 |
+| v0.2 (보완 2) | 2026-12-22 | `sf gate e2e` 반영(T-23, 사람 결정): `gate_result.gate`에 `e2e` 추가, 스키마 버전 1 → 2, §4.3 스키마 버전과 v1 → v2 업그레이드 규칙(백업 `.v1.bak`, 데이터·보존 트리거·외래 키·인덱스 유지). `schema.sql`도 같게 고침 |
