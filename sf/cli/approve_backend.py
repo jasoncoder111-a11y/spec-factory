@@ -13,6 +13,7 @@ import json
 import sqlite3
 from collections.abc import Callable
 from datetime import datetime
+from typing import Any
 
 from sf.adapters.git import backend_target
 from sf.adapters.store import (
@@ -20,7 +21,14 @@ from sf.adapters.store import (
     SqliteGateRepository,
     SqliteIssueRepository,
 )
-from sf.approval.domain import CHECK_RESULTS, CheckAnswer, ReasonRequired, backend_checklist
+from sf.approval.domain import (
+    CHECK_RESULTS,
+    REAPPROVE_BACKEND,
+    STAGE_BACKEND,
+    CheckAnswer,
+    ReasonRequired,
+    backend_checklist,
+)
 from sf.approval.ports import ChangeHistory
 from sf.approval.services import BackendApproval, approve_backend, invalidate_backend
 from sf.cli.approve import _DECISION_TEXT, ApproveOptions, _choose, _decide, input_ended
@@ -41,7 +49,8 @@ _RESULTS = {
 }
 _RESULT_TEXT = dict(zip(CHECK_RESULTS, ("통과", "실패", "건너뜀"), strict=True))
 _TITLE_WIDTH = 60
-REAPPROVE = "sf gate backend 후 sf approve backend"
+REAPPROVE = REAPPROVE_BACKEND
+_FOLLOWUP = {STAGE_BACKEND: ("B", "be"), "final": ("F", "fe")}  # 작업 키 머리, 이슈 영역
 
 
 def check_backend_approval(
@@ -95,7 +104,7 @@ def _warn_partial(
     return lambda prompt: ask((pending.pop() if pending else "") + prompt)
 
 
-def _ask_item(n: int, total: int, text: str, ask: Callable[[str], str]) -> CheckAnswer:
+def ask_item(n: int, total: int, text: str, ask: Callable[[str], str]) -> CheckAnswer:
     result = _choose(ask, f"{n:>2}/{total}. {text}\n    1 통과 / 2 실패 / 3 건너뜀 > ", _RESULTS)
     if result == "pass":
         return CheckAnswer.of(n, text, result, "")
@@ -107,17 +116,18 @@ def _ask_item(n: int, total: int, text: str, ask: Callable[[str], str]) -> Check
             continue
 
 
-def _followup_task(answer: CheckAnswer, stamp: str) -> PlanTask:
+def followup_task(answer: CheckAnswer, stamp: str, stage: str = STAGE_BACKEND) -> PlanTask:
     """실패 항목 → 새 이슈 작업 (AC-09.6). 작업 키는 승인 시각과 항목 번호."""
-    key = f"B{stamp}-{answer.item_no:02d}"
+    prefix, area = _FOLLOWUP[stage]
+    key = f"{prefix}{stamp}-{answer.item_no:02d}"
     title = answer.item_text if len(answer.item_text) <= _TITLE_WIDTH else (
         answer.item_text[: _TITLE_WIDTH - 1] + "…"
     )  # fmt: skip
     conditions = (answer.item_text, f"승인자 의견: {answer.comment or '없음'}")
-    return PlanTask(key, f"backend 확인 실패: {title}", "be", "중", (), (), conditions, False)
+    return PlanTask(key, f"{stage} 확인 실패: {title}", area, "중", (), (), conditions, False)
 
 
-def _stamp(moment: str) -> str:
+def stamp_of(moment: str) -> str:
     return "".join(ch for ch in moment[:19] if ch.isdigit())
 
 
@@ -149,13 +159,13 @@ def run_approve_backend(
         "review": {area: sum(1 for n in notes if n.area == area) for area in ("보안", "SOLID")},
     }
     try:
-        answers = [_ask_item(n, len(items), text, ask) for n, text in
+        answers = [ask_item(n, len(items), text, ask) for n, text in
                    enumerate(items, start=1)]  # fmt: skip
         decision, comment = _decide(options)
         tracker = make_tracker()
 
         def open_issue(answer: CheckAnswer, moment: str) -> tuple[str, str]:
-            task = _followup_task(answer, _stamp(moment))
+            task = followup_task(answer, stamp_of(moment))
             return open_followup_issue(SqliteIssueRepository(conn), tracker, project.name, task)
 
         request = BackendApproval(commit, tree, options.approver, decision, comment, answers)
@@ -200,6 +210,14 @@ def render_approve_backend(report: Report, verbose: bool = False) -> str:
         )
     lines.append("")
     lines.extend(f"{LABELS[i.verdict]} {i.message}" for i in report.items)
+    lines.extend(answer_lines(data))
+    lines.extend(["", f"다음: {report.next or '없음'}"])
+    return "\n".join(lines)
+
+
+def answer_lines(data: dict[str, Any]) -> list[str]:
+    """항목별 답 줄과 [기록] 줄 (backend·final 공통)."""
+    lines = []
     for item in data.get("items", []):
         comment = f"  {item['comment']}" if item["comment"] else ""
         issue = f"  → 새 이슈 {item['issue']}" if item["issue"] else ""
@@ -208,5 +226,4 @@ def render_approve_backend(report: Report, verbose: bool = False) -> str:
         failed = [str(i["item_no"]) for i in data["items"] if i["result"] == "fail"]
         tail = f" · 실패 항목 {'·'.join(failed)} 은 새 이슈로 만들었습니다" if failed else ""
         lines.append(f"[기록] {_DECISION_TEXT[data['decision']]}{tail}")
-    lines.extend(["", f"다음: {report.next or '없음'}"])
-    return "\n".join(lines)
+    return lines

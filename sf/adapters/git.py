@@ -56,6 +56,10 @@ class GitWorkspace:
         return sorted({p for p in (changed + "\0" + added).split("\0")
                        if p and not p.startswith(".sf/")})  # fmt: skip
 
+    def uncommitted(self) -> tuple[str, ...]:
+        """아직 커밋하지 않은 파일. .sf/ 는 뺀다 (sf approve final, T-24)."""
+        return tuple(self._pending())
+
     def uncommitted_elsewhere(self, branch: str) -> tuple[str, ...]:
         """지금 다른 브랜치에 있으면 커밋하지 않은 파일. branch 위의 것은 이어서 할 일이다."""
         current = self._run(["git", "symbolic-ref", "--short", "-q", "HEAD"], self._root, None)

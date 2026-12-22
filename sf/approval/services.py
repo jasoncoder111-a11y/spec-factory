@@ -2,6 +2,7 @@
 
 T-12: 문서 승인 sf approve <문서> (F-09, AC-09.1·09.2·09.3·09.5, BR-14, BR-15).
 T-12·T-19: backend 승인 sf approve backend (AC-09.6·09.7, BR-16).
+T-24: final 승인 sf approve final (AC-09.1·09.2·09.6, BR-16).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from datetime import UTC, datetime
 
 from sf.approval.domain import (
     STAGE_BACKEND,
+    STAGE_FINAL,
     CheckAnswer,
     Decision,
     FindingAnswer,
@@ -130,22 +132,32 @@ def approve_backend(
         and r.invalidated_at is None
         and r.target_hash != request.tree_hash
     ]
+    record = NewApproval(now, STAGE_BACKEND, "commit", request.commit, request.tree_hash,
+                         request.approver, request.decision,
+                         (request.comment or "").strip() or None)  # fmt: skip
     with repo.transaction():
         for approval_id in stale:
             repo.invalidate(approval_id, now)
-        approval_id = repo.add_approval(
-            NewApproval(now, STAGE_BACKEND, "commit", request.commit, request.tree_hash,
-                        request.approver, request.decision,
-                        (request.comment or "").strip() or None)
-        )  # fmt: skip
-        issues: dict[int, str] = {}
-        for answer in request.answers:
-            issue_id = None
-            if answer.result == "fail":
-                issue_id, label = open_issue(answer, now)
-                issues[answer.item_no] = label
-            repo.add_check_item(approval_id, answer, issue_id, now)
+        approval_id, issues = _add_checked(repo, record, request.answers, open_issue)
     return BackendApprovalResult(approval_id, issues, len(stale))
+
+
+def _add_checked(
+    repo: ApprovalRepository,
+    record: NewApproval,
+    answers: Sequence[CheckAnswer],
+    open_issue: Callable[[CheckAnswer, str], tuple[str, str]],
+) -> tuple[str, dict[int, str]]:
+    """승인 한 행과 확인 항목들을 남긴다. 실패 항목은 새 이슈에 잇는다 (AC-09.6)."""
+    approval_id = repo.add_approval(record)
+    issues: dict[int, str] = {}
+    for answer in answers:
+        issue_id = None
+        if answer.result == "fail":
+            issue_id, label = open_issue(answer, record.created_at)
+            issues[answer.item_no] = label
+        repo.add_check_item(approval_id, answer, issue_id, record.created_at)
+    return approval_id, issues
 
 
 @dataclass(frozen=True)
@@ -188,3 +200,43 @@ def invalidate_backend(
             if record.decision == "approved":
                 repo.invalidate(record.id, now)
     return BackendInvalidation(commit, files, reason)
+
+
+# ---------------------------------------------------------------- final 승인 (T-24)
+
+
+@dataclass(frozen=True)
+class FinalApproval:
+    """final 승인 요청: 대상 커밋(HEAD), 승인자, 결정, 의견, 항목별 답."""
+
+    commit: str
+    approver: str
+    decision: Decision
+    comment: str | None
+    answers: Sequence[CheckAnswer]
+
+
+@dataclass(frozen=True)
+class FinalApprovalResult:
+    approval_id: str
+    issues: dict[int, str]  # 실패 항목 번호 → 새 이슈 표시(번호 또는 작업 키)
+
+
+def approve_final(
+    repo: ApprovalRepository,
+    request: FinalApproval,
+    open_issue: Callable[[CheckAnswer, str], tuple[str, str]],
+    clock: Callable[[], datetime] = _utc_now,
+) -> FinalApprovalResult:
+    """final 승인·반려와 확인 항목을 남긴다 (F-09, AC-09.1·09.2·09.6, BR-16).
+
+    대상은 커밋 해시(target_ref = target_hash). 선행 조건(backend 승인·E2E 통과)은 부르는 쪽이
+    final_shortfalls 로 먼저 확인한다. backend 승인은 건드리지 않는다.
+    """
+    ensure_decision(request.decision, request.comment)
+    record = NewApproval(clock().isoformat(), STAGE_FINAL, "commit", request.commit,
+                         request.commit, request.approver, request.decision,
+                         (request.comment or "").strip() or None)  # fmt: skip
+    with repo.transaction():
+        approval_id, issues = _add_checked(repo, record, request.answers, open_issue)
+    return FinalApprovalResult(approval_id, issues)

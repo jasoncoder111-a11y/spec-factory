@@ -696,7 +696,7 @@ class SqliteRunRepository:
 
 
 class SqliteGateRepository:
-    """관문 기록의 SQLite 구현 (T-19, ERD run·gate_result·check_result). gate=backend."""
+    """관문 기록의 SQLite 구현 (T-19·T-23, ERD run·gate_result·check_result). gate=backend·e2e."""
 
     def __init__(self, conn: sqlite3.Connection, new_id: Callable[[], str] = _new_id) -> None:
         self._conn = conn
@@ -759,11 +759,18 @@ class SqliteGateRepository:
 
     def latest_backend_gate(self, commit_sha: str) -> tuple[str, str] | None:
         """이 커밋의 가장 최근 마감 관문 (판정, 실행 ID). 없으면 None (sf approve backend)."""
+        return self._latest_gate("backend", commit_sha)
+
+    def latest_e2e_gate(self, commit_sha: str) -> tuple[str, str] | None:
+        """이 커밋의 가장 최근 E2E 관문 (판정, 실행 ID). 없으면 None (sf approve final, T-24)."""
+        return self._latest_gate("e2e", commit_sha)
+
+    def _latest_gate(self, gate: str, commit_sha: str) -> tuple[str, str] | None:
         row = self._conn.execute(
             "SELECT g.verdict, r.run_key FROM gate_result g JOIN run r ON r.id = g.run_id "
-            "WHERE g.gate = 'backend' AND g.commit_sha = ? "
+            "WHERE g.gate = ? AND g.commit_sha = ? "
             "ORDER BY g.created_at DESC, g.rowid DESC LIMIT 1",
-            (commit_sha,),
+            (gate, commit_sha),
         ).fetchone()
         return None if row is None else (str(row[0]), str(row[1]))
 

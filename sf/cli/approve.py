@@ -3,7 +3,7 @@
 관련: AC-09.1·09.2·09.3·09.5, BR-14, BR-15.
 
 지적마다 반영함·반영 안 함·건너뜀을 묻고, 결정(승인·반려)을 받아 기록한다.
-backend 승인은 sf/cli/approve_backend.py, final 승인(확인 항목)은 T-24 에서 붙인다.
+backend 승인은 sf/cli/approve_backend.py, final 승인은 sf/cli/approve_final.py (T-24).
 """
 
 from __future__ import annotations

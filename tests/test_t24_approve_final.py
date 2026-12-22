@@ -514,7 +514,8 @@ def test_cli_final_approve_flow_and_output(
     conn = open_store(world["db"])
     try:
         stage, kind, ref, tree, decision = conn.execute(
-            "SELECT stage, target_kind, target_ref, target_hash, decision FROM approval"
+            "SELECT stage, target_kind, target_ref, target_hash, decision FROM approval "
+            "WHERE stage = 'final'"
         ).fetchone()
         count = conn.execute("SELECT count(*) FROM approval_check_item").fetchone()[0]
         skipped = conn.execute(
@@ -561,7 +562,9 @@ def test_cli_final_reject_with_option_skips_decision_prompt(
     assert "#41" in last and "sf run" in last and "sf gate e2e" in last
     conn = open_store(world["db"])
     try:
-        row = conn.execute("SELECT stage, decision, comment FROM approval").fetchone()
+        row = conn.execute(
+            "SELECT stage, decision, comment FROM approval WHERE stage = 'final'"
+        ).fetchone()
     finally:
         conn.close()
     assert row == ("final", "rejected", "문구 수정 후 재승인")

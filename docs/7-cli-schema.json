@@ -23,6 +23,10 @@
     {
       "if": {"properties": {"command": {"const": "gate e2e"}}, "required": ["command"]},
       "then": {"properties": {"data": {"$ref": "#/$defs/data_gate_e2e"}}}
+    },
+    {
+      "if": {"properties": {"command": {"const": "approve final"}}, "required": ["command"]},
+      "then": {"properties": {"data": {"$ref": "#/$defs/data_approve_final"}}}
     }
   ],
   "$defs": {
@@ -68,6 +72,58 @@
         "blocked": {
           "type": "array",
           "items": {"type": "string", "pattern": "^(server|browser) "}
+        }
+      }
+    },
+    "data_approve_final": {
+      "description": "sf approve final 의 data (7-cli-spec.md §5·§6, T-24). 선행 조건 미충족(종료 3)이면 target·approver(무효로 했으면 backend_invalidated)만",
+      "type": "object",
+      "dependentRequired": {"decision": ["target", "approver", "backend", "e2e", "comment", "items"]},
+      "additionalProperties": false,
+      "properties": {
+        "target": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+        "approver": {"type": "string"},
+        "backend": {
+          "type": "object",
+          "required": ["commit"],
+          "additionalProperties": false,
+          "properties": {"commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"}}
+        },
+        "e2e": {
+          "type": "object",
+          "required": ["run_key", "commit"],
+          "additionalProperties": false,
+          "properties": {
+            "run_key": {"type": "string", "pattern": "^RUN-[0-9]{8}-[0-9]+$"},
+            "commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"}
+          }
+        },
+        "backend_invalidated": {
+          "type": "object",
+          "required": ["commit", "files", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "commit": {"type": "string"},
+            "files": {"type": "array", "items": {"type": "string"}},
+            "reason": {"type": ["string", "null"]}
+          }
+        },
+        "decision": {"enum": ["approved", "rejected"]},
+        "comment": {"type": ["string", "null"]},
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["item_no", "text", "result", "comment", "issue"],
+            "additionalProperties": false,
+            "properties": {
+              "item_no": {"type": "integer", "minimum": 1},
+              "text": {"type": "string"},
+              "result": {"enum": ["pass", "fail", "skipped"]},
+              "comment": {"type": ["string", "null"]},
+              "issue": {"type": ["string", "null"]}
+            }
+          }
         }
       }
     },

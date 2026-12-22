@@ -2,6 +2,7 @@
 
 T-12: 문서 승인의 지적별 답, 반려 사유(BR-15), 대상이 바뀐 승인 찾기(BR-14, AC-09.3).
 T-12·T-19: backend 수동 확인 목록과 항목별 답 (AC-09.6·09.7, BR-16).
+T-24: final 수동 확인 목록과 선행 조건(backend 승인·HEAD 의 E2E 통과·커밋 안 된 변경 없음).
 """
 
 from __future__ import annotations
@@ -153,3 +154,82 @@ def backend_checklist(review_notes: Iterable[str]) -> tuple[str, ...]:
         if note.strip() and note not in items:
             items.append(note.strip())
     return tuple(items)
+
+
+# ---------------------------------------------------------------- final 승인 (T-24)
+
+STAGE_FINAL = "final"
+# final 수동 확인 목록 (와이어프레임 §6.1, SC-04.7, AC-09.1). 대상은 HEAD 커밋이다.
+FINAL_CHECKLIST = (
+    "사용자 시나리오(SC)를 화면에서 직접 끝까지 해 보았다 (SC-04.7)",
+    "E2E 관문의 스크린샷을 훑어 화면 깨짐·잘린 글자가 없다",
+    "빈 목록·오류·확인 창의 안내 문구가 와이어프레임과 맞다",
+    "엑셀 내보내기·가져오기를 화면에서 한 번 해 보았다",
+    "화면 이슈에서 사람이 손댄 커밋(author = human)의 내용을 확인했다",
+    "앱 정보 화면의 버전·오픈소스 고지가 보인다",
+)
+BackendState = Literal["valid", "invalid", "none"]
+E2EState = Literal["pass", "fail", "none"]
+REAPPROVE_BACKEND = "sf gate backend 후 sf approve backend"
+
+
+class StagedApproval(Protocol):
+    """선행 승인 판정에 필요한 승인 기록의 값."""
+
+    @property
+    def stage(self) -> str: ...
+
+    @property
+    def decision(self) -> str: ...
+
+    @property
+    def invalidated_at(self) -> str | None: ...
+
+
+@dataclass(frozen=True)
+class Shortfall:
+    """final 승인 선행 조건 중 모자란 것 하나와 다음 할 일 (BR-16, AC-09.4)."""
+
+    code: str
+    message: str
+    next_step: str
+
+
+def valid_backend_approval[A: StagedApproval](records: Iterable[A]) -> A | None:
+    """무효가 아닌 마지막 backend 결정이 승인이면 그 기록, 아니면 None (BR-14)."""
+    valid = [r for r in records if r.stage == STAGE_BACKEND and r.invalidated_at is None]
+    return valid[-1] if valid and valid[-1].decision == "approved" else None
+
+
+def backend_approval_state(records: Iterable[StagedApproval]) -> BackendState:
+    """backend 승인 상태: 유효(valid), 승인했으나 지금은 무효(invalid), 승인한 적 없음(none)."""
+    backend = [r for r in records if r.stage == STAGE_BACKEND]
+    if valid_backend_approval(backend) is not None:
+        return "valid"
+    return "invalid" if any(r.decision == "approved" for r in backend) else "none"
+
+
+_BACKEND_SHORTFALL = {
+    "none": Shortfall("backend_missing", "backend 승인이 없습니다", REAPPROVE_BACKEND),
+    "invalid": Shortfall(
+        "backend_invalid",
+        "backend 승인이 무효가 되었거나 마지막 backend 결정이 반려입니다",
+        REAPPROVE_BACKEND,
+    ),
+}
+_E2E_SHORTFALL = {
+    "none": Shortfall("e2e_missing", "이 커밋의 E2E 관문 통과 기록이 없습니다", "sf gate e2e"),
+    "fail": Shortfall(
+        "e2e_failed", "이 커밋의 마지막 E2E 관문이 실패했습니다", "고쳐 커밋한 뒤 sf gate e2e"
+    ),
+}
+_UNCOMMITTED = Shortfall(
+    "uncommitted", "커밋하지 않은 변경이 있습니다", "변경을 되돌리거나 커밋한 뒤 sf gate e2e"
+)
+
+
+def final_shortfalls(backend: str, e2e: str, uncommitted: bool) -> tuple[Shortfall, ...]:
+    """final 승인 선행 조건 중 모자란 것 전부. backend·E2E·커밋 순서 (BR-16, AC-09.4)."""
+    found = [_BACKEND_SHORTFALL.get(backend), _E2E_SHORTFALL.get(e2e)]
+    found.append(_UNCOMMITTED if uncommitted else None)
+    return tuple(s for s in found if s is not None)
