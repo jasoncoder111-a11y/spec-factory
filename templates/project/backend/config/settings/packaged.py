@@ -5,12 +5,19 @@ import sys
 from pathlib import Path
 
 from .base import *  # noqa: F403
-from .base import database, secret_key
+from .base import REPO_DIR, database, release_info, secret_key
 
 # 윈도는 LOCALAPPDATA, macOS 는 Application Support (아키텍처 §4)
 _HOME_DATA = ("Library", "Application Support") if sys.platform == "darwin" else (".local", "share")
 _APP_DATA = Path(os.environ.get("LOCALAPPDATA") or Path.home().joinpath(*_HOME_DATA))
 DATA_DIR = _APP_DATA / "{{project}}"
+
+# 정보 화면의 버전·커밋·반입 묶음 해시 (T-28, API-C01, AC-17.4). 파일이 없으면 base 의 값 그대로.
+_RELEASE = release_info(REPO_DIR / "packaging" / "release.json")
+if _RELEASE:
+    APP_VERSION = _RELEASE["version"]
+    COMMIT_SHA = _RELEASE["commit"]
+    BUNDLE_SHA256 = _RELEASE["bundle_sha256"]
 
 DEBUG = False
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]

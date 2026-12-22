@@ -1,5 +1,7 @@
 """sf evidence: 빌드 결과 가져오기(--import)와 출력 (T-27, F-15, AC-15.5, BR-19, 7-cli-spec §5·§6).
 
+T-28(F-17): 통과 결과의 반입 묶음(release_bundle) 줄과 data.bundle_sha256.
+
 증거 묶음 만들기(추적표·요약 보고서)는 T-29 가 맡는다. 이번에는 --import 만 한다.
 """
 
@@ -93,13 +95,17 @@ def _report_outcome(report: Report, project: Project, outcome: ImportOutcome) ->
         f"({_STATUS_TEXT.get(outcome.status, outcome.status)})",
     )
     report.items.append(Item(item.verdict, item.message, detail, rule=item.rule))
-    report.next = NEXT_PASS if result.verdict == "pass" else NEXT_FAIL
+    passed = result.verdict == "pass"
+    if passed and result.bundle_sha256:
+        report.items.append(Item("pass", f"반입 묶음 {result.bundle} {result.bundle_sha256[:12]}…"))
+    report.next = NEXT_PASS if passed else NEXT_FAIL
     report.data.update(
         verdict=result.verdict,
         release_status=outcome.status,
         build_result_id=outcome.build_result_id,
         kit_sha256=result.kit_sha256,
         package_sha256=result.package_sha256,
+        bundle_sha256=result.bundle_sha256 if passed else None,
         result_copy=str(outcome.copy),
     )
 

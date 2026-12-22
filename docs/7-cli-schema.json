@@ -183,7 +183,7 @@
       }
     },
     "data_evidence": {
-      "description": "sf evidence 의 data (7-cli-spec.md §5·§6). verdict~result_copy 는 가져오기(--import, T-27, AC-15.5, BR-19), pack_path~diff_from 은 증거 묶음(T-29). 거부(종료 1)·파일 없음·형식 오류(종료 3)면 비어 있을 수 있다",
+      "description": "sf evidence 의 data (7-cli-spec.md §5·§6). verdict~result_copy 는 가져오기(--import, T-27·T-28, AC-15.5, BR-19), pack_path~diff_from 은 증거 묶음(T-29). 거부(종료 1)·파일 없음·형식 오류(종료 3)면 비어 있을 수 있다",
       "type": "object",
       "dependentRequired": {
         "release_status": ["verdict", "build_result_id", "kit_sha256", "result_copy"]
@@ -195,6 +195,7 @@
         "build_result_id": {"type": "string"},
         "kit_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "package_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "bundle_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "반입 묶음 SHA256SUMS.txt 의 해시(release_bundle.sha256, T-28). 실패 결과면 null"},
         "result_copy": {"type": "string"},
         "pack_path": {"type": "string"},
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},

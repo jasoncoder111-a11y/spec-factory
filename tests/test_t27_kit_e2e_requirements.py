@@ -32,6 +32,7 @@ from tests.test_t26_build_kit import (
     NOW,
     PKG,
     PS1,
+    README_TEMPLATE,
     SF_TOML,
     FakeDownloader,
     FakeFetcher,
@@ -60,6 +61,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     _write(root, "e2e/test_sc01.py", "# 시나리오\n")
     _write(root, "packaging/requirements-build.txt", BUILD)
     _write(root, "packaging/build.ps1", PS1)
+    _write(root, "packaging/docs/README.txt", README_TEMPLATE)
     _write(root, "packaging/notices.json", json.dumps(NOTICES))
     _write(root, "frontend/static/htmx.js", "// htmx\n")
     _write(root, "license-allowlist.toml", ALLOWLIST)

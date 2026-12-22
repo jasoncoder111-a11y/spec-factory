@@ -2,6 +2,7 @@
 
 T-26: 빌드 묶음의 내려받기(PyPI wheel·python.org 설치 파일), 대상 저장소(git), 공장 DB.
 T-27: 빌드 결과 가져오기의 공장 DB 기록(build_result·gate_result·check_result·release.status).
+T-28: 묶음 시점 증거 요약에 넣을 승인·관문 조회, 반입 묶음(release_bundle) 기록.
 """
 
 from __future__ import annotations
@@ -65,6 +66,26 @@ class FinalApprovalRecord:
 
 
 @dataclass(frozen=True)
+class BackendApprovalRecord:
+    """유효한 backend 승인 (증거 요약). commit 은 승인한 커밋이라 final 의 커밋보다 앞설 수 있다."""
+
+    approver: str
+    decided_at: str
+    commit: str
+
+
+@dataclass(frozen=True)
+class GatePass:
+    """통과한 관문 한 번 (증거 요약). checks 는 (번호, 이름, 판정)."""
+
+    gate: str
+    run: str
+    commit: str
+    finished_at: str
+    checks: tuple[tuple[int, str, str], ...]
+
+
+@dataclass(frozen=True)
 class NewKit:
     """통과한 묶음의 기록 (ERD release·build_kit)."""
 
@@ -116,6 +137,14 @@ class ReleaseRepository(Protocol):
         """이 커밋에 대한 final 결정들, 결정 시각순."""
         ...
 
+    def valid_backend_approval(self) -> BackendApprovalRecord | None:
+        """무효가 아닌 마지막 backend 결정이 승인이면 그 기록 (BR-14)."""
+        ...
+
+    def last_gate_pass(self, gate: str, commit: str) -> GatePass | None:
+        """이 커밋에서 통과한 마지막 관문(backend·e2e)."""
+        ...
+
     def release_exists(self, package_id: str, version: str) -> bool: ...
 
     def start_build_run(self, run_key: str, device: str, commit: str, started_at: str) -> str: ...
@@ -135,6 +164,7 @@ class ReleaseRepository(Protocol):
         ...
 
     def add_build_import(self, record: BuildImport) -> str:
-        """run(kind=build)·build_result·gate_result(build)·check_result(skipped 제외)를 쓰고
-        release.status 를 바꾼다. build_result id 를 돌려준다."""
+        """run(kind=build)·build_result·gate_result(build)·check_result(skipped 제외)를 쓰고,
+        통과 결과면 release_bundle 도 쓰고(T-28), release.status 를 바꾼다.
+        build_result id 를 돌려준다."""
         ...

@@ -1,14 +1,15 @@
-﻿# {{project}} Windows 빌드 스크립트 (T-27, PRD F-15, 7-cli-spec §5 Windows 빌드). 관리자 권한 없이 돈다.
+﻿# {{project}} Windows 빌드 스크립트 (T-27·T-28, PRD F-15·F-17, 7-cli-spec §5 Windows 빌드). 관리자 권한 없이 돈다.
 #   묶음(납품용):  powershell -ExecutionPolicy Bypass -File build.ps1 -Kit <묶음 폴더> [-Memo "<빌드 PC 메모>"] [-Out <폴더>]
 #                  -Kit 를 생략하면 이 스크립트 폴더에 SHA256SUMS 가 있을 때 그 폴더를 묶음으로 본다.
 #   저장소(개발용): powershell -ExecutionPolicy Bypass -File packaging\build.ps1 [-Python "py -3"]
 #                  SHA256SUMS 가 없어 무결성은 "없음", 온라인 설치를 허용하고 build-result.json 의 kit_sha256 은 null.
 #   시험용:        -Only Integrity  무결성 단계만 하고 끝낸다 (통과 0, 멈춤 1).
 # 단계: 1 무결성 → 2 Python → 3 오프라인 설치(--no-index --require-hashes) → 4 관문 → 5 빌드
-#       → 6 패키지 실행 시험(검사 17, 네트워크 차단) → 7 결과(package\, package-SHA256SUMS.txt, build-result.json)
+#       → 6 패키지 실행 시험(검사 17, 네트워크 차단) → 7 결과(package\, package-SHA256SUMS.txt)
+#       → 8 반입 묶음(bundle\: 실행 패키지, 설명서, 고지 파일, 증거 요약, SHA256SUMS.txt). 끝에 build-result.json
 # 단계가 실패하면 뒤 단계를 하지 않고 종료 1. 그때까지의 결과로 <Out>\build-result.json 을 남긴다.
 # 종료 코드: 0 성공, 1 단계 실패, 3 사용 오류(묶음 폴더 없음, 모르는 -Only 값).
-# 반입 묶음(설명서, 고지 파일, 증거 요약)은 T-28 이 결과 단계 뒤에 더한다.
+# 내부망으로 옮기는 것은 반입 묶음 폴더 하나다. 저장소 방식은 반입 묶음을 만들지 않는다.
 param(
     [string]$Kit = "",
     [string]$Memo = "",
@@ -18,8 +19,9 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $Project = "{{project}}"
-$Total = 7
+$Total = 8
 $Utf8 = New-Object System.Text.UTF8Encoding $false
+$Utf8Bom = New-Object System.Text.UTF8Encoding $true  # 메모장에서 바로 여는 .txt
 $env:PYTHONIOENCODING = "utf-8"
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
@@ -94,6 +96,9 @@ $script:Checks = New-Object System.Collections.Generic.List[object]
 $script:PythonVersion = $null
 $script:PyInstallerVersion = $null
 $script:PackageSha = $null
+$script:Bundle = $null
+$script:BundleSha = $null
+$script:BuiltAt = $null
 $script:Network = [ordered]@{ verdict = "skipped"; blocked = 0 }
 
 function Step([string]$Name, [scriptblock]$Body) {
@@ -123,19 +128,26 @@ function Add-Check([int]$No, [string]$Name, [string]$Verdict, [string]$Note) {
     $script:Checks.Add([ordered]@{ no = $No; name = $Name; verdict = $Verdict; note = $Note })
 }
 
+function Get-BuiltAt {
+    # 빌드 시각은 한 번만 정한다: release.json, 증거 요약, build-result.json 이 같은 값을 쓴다.
+    if (-not $script:BuiltAt) {
+        $script:BuiltAt = [DateTimeOffset]::Now.ToString("yyyy-MM-dd'T'HH':'mm':'sszzz", [System.Globalization.CultureInfo]::InvariantCulture)
+    }
+    return $script:BuiltAt
+}
+
 function Write-Result([string]$Verdict) {
     New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-    $now = [DateTimeOffset]::Now.ToString("yyyy-MM-dd'T'HH':'mm':'sszzz", [System.Globalization.CultureInfo]::InvariantCulture)
     $memoValue = $null
     if ($Memo) { $memoValue = $Memo }
     # 빈 List 를 @() 로 감싸 해시 리터럴에 넣으면 PowerShell 이 오류를 내므로 배열로 바꿔 넣는다.
     $checks = $script:Checks.ToArray()
     $body = [ordered]@{
-        schema = "sf.build-result.v1"
+        schema = "sf.build-result.v2"
         project = $Project
         kit_sha256 = $KitSha
         commit = $Commit
-        built_at = $now
+        built_at = Get-BuiltAt
         python = $script:PythonVersion
         pyinstaller = $script:PyInstallerVersion
         package_sha256 = $script:PackageSha
@@ -144,6 +156,8 @@ function Write-Result([string]$Verdict) {
         memo = $memoValue
         verdict = $Verdict
         failed_step = $script:FailedStep
+        bundle = $script:Bundle
+        bundle_sha256 = $script:BundleSha
     }
     $json = ConvertTo-Json -InputObject $body -Depth 6
     [System.IO.File]::WriteAllText((Join-Path $OutDir "build-result.json"), $json + "`n", $Utf8)
@@ -417,20 +431,130 @@ function Invoke-Smoke {
     $script:StepNote = $note
 }
 
-function Invoke-Results {
-    # 패키지 파일별 해시 `<sha256>  <상대 경로>` (T-26 형식, 경로순). 이 파일의 해시가 package_sha256.
-    $dist = Join-Path $OutDir "package\$Project"
+function Write-Sums([string]$Dir, [string]$HashFile, [System.Text.Encoding]$Encoding) {
+    # 폴더 안 모든 파일의 `<sha256>  <상대 경로>` (T-26 형식, 경로순)를 쓰고 파일 수를 돌려준다.
     $rows = New-Object System.Collections.Generic.List[string]
-    $files = Get-ChildItem -LiteralPath $dist -Recurse -File -Force | ForEach-Object {
-        [pscustomobject]@{ Rel = $_.FullName.Substring($dist.Length).TrimStart('\', '/').Replace('\', '/'); Path = $_.FullName }
+    $files = Get-ChildItem -LiteralPath $Dir -Recurse -File -Force | ForEach-Object {
+        [pscustomobject]@{ Rel = $_.FullName.Substring($Dir.Length).TrimStart('\', '/').Replace('\', '/'); Path = $_.FullName }
     }
     foreach ($file in ($files | Sort-Object -Property Rel -CaseSensitive)) {
         $rows.Add("$(Get-Sha256 $file.Path)  $($file.Rel)")
     }
+    [System.IO.File]::WriteAllText($HashFile, (($rows -join "`n") + "`n"), $Encoding)
+    return $rows.Count
+}
+
+function Invoke-Results {
+    # 패키지 파일별 해시 목록. 이 파일의 해시가 package_sha256.
     $hashFile = Join-Path $OutDir "package-SHA256SUMS.txt"
-    [System.IO.File]::WriteAllText($hashFile, (($rows -join "`n") + "`n"), $Utf8)
+    $count = Write-Sums (Join-Path $OutDir "package\$Project") $hashFile $Utf8
     $script:PackageSha = Get-Sha256 $hashFile
-    $script:StepNote = "파일 $($rows.Count)개"
+    $script:StepNote = "파일 ${count}개"
+}
+
+# ---------------------------------------------------------------- 8 반입 묶음 (T-28, F-17)
+
+function Format-When($Value) {
+    # 공장 기록의 시각(ISO 8601)을 이 PC 의 시간대로 보인다. PowerShell 7 은 JSON 의 시각을 미리 바꿔 준다.
+    $culture = [System.Globalization.CultureInfo]::InvariantCulture
+    if ($Value -is [datetime]) { $when = [DateTimeOffset]$Value } else { $when = [DateTimeOffset]::Parse("$Value", $culture) }
+    return $when.ToLocalTime().ToString("yyyy-MM-dd HH':'mm zzz", $culture)
+}
+
+function Get-EvidenceText($Summary) {
+    # 묶음 시점 요약(evidence-summary.json, 맥)과 이번 Windows 빌드 결과를 한국어 한 장으로 합친다.
+    $verdicts = @{ pass = "통과"; fail = "실패"; warn = "주의"; skipped = "생략" }
+    $memoText = "-"
+    if ($Memo) { $memoText = $Memo }
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add("$Project $Version 증거 요약")
+    $lines.Add("커밋 $Commit")
+    $lines.Add("빌드 시각 $(Get-BuiltAt)")
+    $lines.Add("빌드 PC $memoText")
+    $lines.Add("")
+    $lines.Add("[맥 단계: 승인]")
+    foreach ($a in $Summary.approvals) {
+        $lines.Add("  $($a.stage) 승인  $($a.approver)  $(Format-When $a.decided_at)  커밋 $($a.commit)")
+    }
+    $lines.Add("")
+    $lines.Add("[맥 단계: 관문]")
+    if (@($Summary.gates).Count -eq 0) { $lines.Add("  기록 없음") }
+    foreach ($g in $Summary.gates) {
+        $lines.Add("  $($g.gate) 관문 통과  $($g.run)  $(Format-When $g.finished_at)  커밋 $($g.commit)")
+        foreach ($c in $g.checks) { $lines.Add("    검사 $($c.no) $($c.name)  [$($verdicts[$c.verdict])]") }
+    }
+    $lines.Add("")
+    $count = $Summary.licenses.summary
+    $lines.Add("[라이선스]")
+    $lines.Add("  허용 $($count.allowed) · 조건부 $($count.conditional)(승인 $($count.approved)) · 불명 $($count.unknown) · 금지 $($count.forbidden)")
+    foreach ($e in $Summary.licenses.exceptions) {
+        $lines.Add("  예외 $($e.name)  $($e.license)  승인 $($e.approved_by) $($e.approved_on)")
+    }
+    $lines.Add("")
+    $lines.Add("[Windows 빌드]")
+    foreach ($c in ($script:Checks | Sort-Object { $_["no"] })) {
+        $lines.Add("  검사 $($c['no']) $($c['name'])  [$($verdicts[$c['verdict']])] $($c['note'])")
+    }
+    $lines.Add("  막은 외부 연결 $($script:Network['blocked'])건")
+    $lines.Add("  Python $($script:PythonVersion) · PyInstaller $($script:PyInstallerVersion)")
+    $lines.Add("  패키지 해시 목록의 sha256 $($script:PackageSha)")
+    $lines.Add("")
+    $lines.Add("전체 증거 묶음(추적표·시험 결과)은 공장 sf evidence 가 따로 만든다.")
+    return ($lines -join "`n") + "`n"
+}
+
+function Write-Bundle([string]$Dir) {
+    # 순서가 중요하다: 해시 목록을 만든 다음에 그 목록의 해시를 담은 release.json 을 쓴다.
+    # 그래서 SHA256SUMS.txt 에는 자신과 release.json 만 빠진다 (설명서 README.txt 에 적혀 있다).
+    $release = Join-Path $KitDir "release"
+    New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+    $app = Join-Path $Dir $Project
+    Copy-Item -Recurse -LiteralPath (Join-Path $OutDir "package\$Project") -Destination $app
+    $internal = Join-Path $app "_internal"
+    if (-not (Test-Path -LiteralPath $internal -PathType Container)) { throw "패키지에 _internal 폴더가 없습니다: $internal" }
+    foreach ($name in "README.txt", "THIRD_PARTY_NOTICES.txt", "licenses") {
+        Copy-Item -Recurse -LiteralPath (Join-Path $release $name) -Destination (Join-Path $Dir $name)
+    }
+    $summary = Get-Content -LiteralPath (Join-Path $release "evidence-summary.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    [System.IO.File]::WriteAllText((Join-Path $Dir "EVIDENCE-SUMMARY.txt"), (Get-EvidenceText $summary), $Utf8Bom)
+    $sums = Join-Path $Dir "SHA256SUMS.txt"
+    $null = Write-Sums $Dir $sums $Utf8Bom
+    $sha = Get-Sha256 $sums
+    $info = [ordered]@{
+        schema = "sf.release-info.v1"
+        project = $Project
+        version = $Version
+        commit = $Commit
+        kit_sha256 = $KitSha
+        bundle_sha256 = $sha
+        built_at = Get-BuiltAt
+    }
+    $packaging = Join-Path $internal "packaging"
+    New-Item -ItemType Directory -Force -Path $packaging | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $packaging "release.json"), (ConvertTo-Json -InputObject $info) + "`n", $Utf8)
+    return $sha
+}
+
+function Invoke-Bundle {
+    # 내부망으로 옮길 폴더 하나 (AC-17.1~17.4). 만들다 멈추면 덜 된 폴더를 지운다.
+    if (-not $KitMode) {
+        $script:StepState = "주의"
+        $script:StepNote = "없음 (저장소 방식: 반입 묶음을 만들지 않음)"
+        return
+    }
+    if (-not $Commit -or $Version -eq "-") { throw "묶음의 sbom.json 에서 커밋과 버전을 읽지 못했습니다" }
+    $name = "$Project-$Version-win64"
+    $dir = Join-Path (Join-Path $OutDir "bundle") $name
+    if (Test-Path -LiteralPath $dir) { Remove-Item -Recurse -Force -LiteralPath $dir }
+    try {
+        $sha = Write-Bundle $dir
+    } catch {
+        if (Test-Path -LiteralPath $dir) { Remove-Item -Recurse -Force -LiteralPath $dir -ErrorAction SilentlyContinue }
+        throw
+    }
+    $script:Bundle = $name
+    $script:BundleSha = $sha
+    $script:StepNote = "설명서 · 고지 파일 · 증거 요약 · 해시 목록"
 }
 
 $verdict = "fail"
@@ -447,6 +571,7 @@ try {
     Step "빌드" { Invoke-Build }
     Step "패키지 실행 시험" { Invoke-Smoke }
     Step "결과" { Invoke-Results }
+    Step "반입 묶음" { Invoke-Bundle }
     $verdict = "pass"
 } catch {
     if (-not $script:FailedStep) {
@@ -459,7 +584,12 @@ Write-Result $verdict
 Write-Host ""
 if ($verdict -eq "pass") {
     Write-Host "패키지: $(Join-Path $OutDir "package\$Project")\ (해시 목록 $(Join-Path $OutDir 'package-SHA256SUMS.txt'))"
+    if ($script:Bundle) {
+        $bundleDir = Join-Path (Join-Path $OutDir "bundle") $script:Bundle
+        Write-Host "반입 묶음: $bundleDir\ (SHA256SUMS.txt 해시 $($script:BundleSha.Substring(0, 12))…)"
+    }
     Write-Host "빌드 결과: $resultFile → USB 로 맥북에 가져가 sf evidence --import"
+    if ($script:Bundle) { Write-Host "반입 묶음 폴더를 내부망으로 옮긴다" }
     if (-not $KitMode) { Write-Host "주의: 저장소 방식 결과(kit_sha256 null)는 공장이 받지 않습니다" }
     exit 0
 }

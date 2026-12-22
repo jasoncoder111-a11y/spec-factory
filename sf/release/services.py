@@ -6,6 +6,8 @@ T-26: sf build-kit (F-15, AC-15.6, BR-17, BR-18, BR-28, NFR-08, A-05, 7-cli-spec
 통과하면 release·build_kit·sbom_component 를 한 트랜잭션으로 쓴다. run 은 선행 조건을 넘으면 남는다.
 T-27: sf evidence --import (AC-15.5, BR-19, 7-cli-spec §5). build-result.json 을 검사하고, 거부하면
 아무것도 쓰지 않는다. 받으면 파일을 실행 기록 폴더에 복사하고 한 트랜잭션으로 기록한다.
+T-28: 묶음의 release/ 폴더(고지 파일·라이선스 전문·설명서·묶음 시점 증거 요약)와 고지 목록 검사
+(F-17). 실행용 wheel 이 packaging/notices.json 에 빠졌으면 종료 3.
 """
 
 from __future__ import annotations
@@ -52,6 +54,14 @@ from sf.release.domain import (
     smoke_verdict,
     summary,
 )
+from sf.release.handover import (
+    KitIdentity,
+    kit_summary,
+    license_files,
+    missing_notices,
+    notices_text,
+    readme_text,
+)
 from sf.release.markers import MarkerError
 from sf.release.ports import (
     BuildImport,
@@ -73,7 +83,13 @@ E2E_REQ = "e2e/requirements.txt"  # 패키지 실행 시험(검사 17)의 Playwr
 BUILD_SCRIPT = "packaging/build.ps1"
 ALLOWLIST = "license-allowlist.toml"
 NOTICES = "packaging/notices.json"
-REQUIRED_FILES = (BASE_REQ, DEV_REQ, BUILD_REQ, E2E_REQ, BUILD_SCRIPT, ALLOWLIST)
+README = "packaging/docs/README.txt"  # 설치·사용 설명서 틀 (T-28)
+REQUIRED_FILES = (BASE_REQ, DEV_REQ, BUILD_REQ, E2E_REQ, BUILD_SCRIPT, README, ALLOWLIST)
+RELEASE_DIR = "release"  # 반입 묶음 재료 (T-28)
+TXT_ENCODING = "utf-8-sig"  # Windows 메모장에서 바로 열리게 BOM 을 붙인다
+FIX_NOTICES = (
+    "packaging/notices.json 에 빠진 항목(name·version·license·text)을 더해 커밋한 뒤 sf build-kit"
+)
 KIT_DIR = "build-kit"
 FILTERED_LIST = "requirements.filtered.txt"
 DOWNLOAD_ERROR = "download-error.txt"
@@ -205,7 +221,10 @@ def _file_problems(root: Path) -> list[Problem]:
 
 
 def _notices(root: Path) -> tuple[tuple[Mapping[str, str], ...], list[Problem]]:
-    """packaging/notices.json: name·version·license 문자열을 가진 객체 목록이어야 한다."""
+    """packaging/notices.json: name·version·license·text 를 가진 객체 목록이어야 한다.
+
+    text 는 라이선스 전문이라 비어 있으면 안 된다 (T-28).
+    """
     path = root / NOTICES
     fix = "packaging/notices.json 을 고쳐 커밋한 뒤 sf build-kit"
     if not path.is_file():
@@ -220,7 +239,12 @@ def _notices(root: Path) -> tuple[tuple[Mapping[str, str], ...], list[Problem]]:
     )
     if not valid:
         return (), [Problem(f"{NOTICES} 형식이 다릅니다: name·version·license 가 있는 목록", fix)]
-    return tuple({k: str(e[k]) for k in keys} for e in data), []
+    no_text = tuple(f"{e['name']} {e['version']}" for e in data
+                    if not isinstance(e.get("text"), str) or not e["text"].strip())  # fmt: skip
+    if no_text:
+        return (), [Problem(f"{NOTICES} 에 라이선스 전문(text)이 없는 항목이 있습니다",
+                            FIX_NOTICES, no_text)]  # fmt: skip
+    return tuple({k: str(e[k]) for k in (*keys, "text")} for e in data), []
 
 
 def _exceptions(root: Path) -> tuple[tuple[Mapping[str, object], ...], list[Problem]]:
@@ -389,6 +413,39 @@ def _installer(ports: KitPorts, request: KitRequest, ready: _Ready) -> Path | Ki
     return cached
 
 
+def _evidence(repo: ReleaseRepository, ready: _Ready) -> dict[str, list[dict[str, Any]]]:
+    """증거 요약의 승인·관문. backend 관문은 유효한 backend 승인이 가리키는 커밋의 것이다.
+
+    화면 이슈는 backend 승인을 무효로 하지 않으므로 그 커밋은 HEAD 보다 앞설 수 있다 (BR-14).
+    """
+    backend = repo.valid_backend_approval()
+    approvals = [] if backend is None else [{"stage": "backend", **asdict(backend)}]
+    approvals.append({"stage": "final", "approver": ready.approval.approver,
+                      "decided_at": ready.approval.decided_at, "commit": ready.commit})  # fmt: skip
+    passes = (repo.last_gate_pass("backend", backend.commit if backend else ready.commit),
+              repo.last_gate_pass("e2e", ready.commit))  # fmt: skip
+    gates = [{**asdict(p), "checks": [{"no": no, "name": name, "verdict": verdict}
+                                      for no, name, verdict in p.checks]}
+             for p in passes if p is not None]  # fmt: skip
+    return {"approvals": approvals, "gates": gates}
+
+
+def _write_release(repo: ReleaseRepository, request: KitRequest, ready: _Ready,
+                   components: tuple[Component, ...], created_at: str) -> None:  # fmt: skip
+    """release/ 폴더: 고지 파일, 라이선스 전문, 설명서, 묶음 시점 증거 요약 (T-28, F-17)."""
+    kit = KitIdentity(request.project, ready.version, ready.commit, ready.python)
+    folder = request.out / RELEASE_DIR
+    template = (request.root / README).read_text(encoding="utf-8-sig")
+    texts = {"THIRD_PARTY_NOTICES.txt": notices_text(kit, ready.notices),
+             "README.txt": readme_text(template, kit)}  # fmt: skip
+    texts.update({f"licenses/{n}": text for n, text in license_files(ready.notices).items()})
+    (folder / "licenses").mkdir(parents=True)
+    for name, text in texts.items():
+        (folder / name).write_text(text, encoding=TXT_ENCODING)
+    body = kit_summary(kit, created_at, _evidence(repo, ready), components, ready.exceptions)
+    _write_json(folder / "evidence-summary.json", body)
+
+
 def _assemble(ports: KitPorts, request: KitRequest, installer: Path,
               components: tuple[Component, ...], wheels: Sequence[_Wheel]) -> str:  # fmt: skip
     """src·설치 파일·build.ps1·lock·sbom.json·SHA256SUMS 를 쓰고 SHA256SUMS 의 해시를 돌려준다."""
@@ -423,6 +480,10 @@ def _build(
                                        "요구 파일에 == 로 고정해 더하고 커밋한 뒤 sf build-kit",
                                        tuple(missing)), len(wheels))  # fmt: skip
     components = _components(ready, wheels, request.project)
+    unlisted = missing_notices(components, ready.notices)
+    if unlisted:
+        return _stopped(ready, Problem(f"{NOTICES} 에 실행용 wheel 의 고지가 빠졌습니다",
+                                       FIX_NOTICES, tuple(unlisted)), len(wheels))  # fmt: skip
     record = request.record_dir / SBOM
     _write_json(record, sbom_document(ready.commit, ready.version, ready.python, components))
     code = kit_exit_code(components)
@@ -433,6 +494,7 @@ def _build(
     installer = _installer(ports, request, ready)
     if isinstance(installer, KitOutcome):
         return installer
+    _write_release(ports.repo, request, ready, components, clock().isoformat())
     sha = _assemble(ports, request, installer, components, wheels)
     kit = NewKit(ready.package_id, ready.version, ready.commit, ready.approval.id,
                  str(request.out), sha, ready.python, len(wheels))  # fmt: skip
