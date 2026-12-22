@@ -1,0 +1,348 @@
+/* 공장 공통 화면 디자인 (SpecFactory 템플릿 frontend/static/css/app.css)
+ *
+ * 규칙
+ * - 업무 템플릿은 의미 있는 HTML 만 쓴다. 모양은 이 파일이 요소 선택자로 입힌다.
+ * - 쓸 수 있는 클래스는 아래 "보조 클래스" 절에 있는 것뿐이다. 새 클래스를 만들지 않는다.
+ * - 색은 변수로만 쓴다. 회사 색이 생기면 --accent 계열만 바꾼다.
+ * - 대비 4.5:1 이상, 초점 테두리 3px, 누를 곳 40px 이상 (접근성).
+ */
+
+:root {
+  --bg: #f3f4f6;
+  --surface: #ffffff;
+  --ink: #17191c;
+  --muted: #5b616b;
+  --line: #d5d9df;
+  --line-strong: #a9b0ba;
+  --head: #eef0f3;
+  --accent: #1559b7;
+  --accent-ink: #ffffff;
+  --accent-strong: #0f4592;
+  --accent-soft: #e6eefa;
+  --danger: #b42318;
+  --danger-soft: #fdecea;
+  --ok: #1d6b3a;
+  --ok-soft: #e7f4ec;
+  --warn: #8a5a00;
+  --warn-soft: #fff4d6;
+  --radius: 6px;
+  --gap: 16px;
+  --control: 40px;
+  --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 8%);
+}
+
+* { box-sizing: border-box; }
+
+html { background: var(--bg); }
+
+body {
+  margin: 0;
+  font: 15px/1.6 "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  word-break: keep-all;
+}
+
+/* 머리띠와 주 메뉴 */
+header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 32px;
+  padding: 0 24px;
+  min-height: 56px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+header strong { font-size: 16px; font-weight: 700; white-space: nowrap; }
+nav { display: flex; flex-wrap: wrap; align-items: stretch; gap: 4px; flex: 1; }
+nav a, nav .disabled {
+  display: inline-flex;
+  align-items: center;
+  min-height: 56px;
+  padding: 0 12px;
+  border-bottom: 3px solid transparent;
+  text-decoration: none;
+}
+nav a { color: var(--ink); }
+nav a:hover { color: var(--accent); border-bottom-color: var(--line-strong); }
+nav a[aria-current="page"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 700; }
+nav .right { margin-left: auto; display: flex; gap: 4px; }
+
+/* 본문 */
+main {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px;
+}
+h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.3; font-weight: 700; }
+h2 { margin: 32px 0 12px; font-size: 18px; line-height: 1.35; font-weight: 700; }
+h3 { margin: 24px 0 8px; font-size: 16px; font-weight: 700; }
+p { margin: 0 0 12px; }
+a { color: var(--accent); text-underline-offset: 2px; }
+a:hover { color: var(--accent-strong); }
+
+/* 구획: section 은 흰 판으로 묶는다 */
+section {
+  margin: 0 0 24px;
+  padding: 20px 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+section > h2:first-child, section > h3:first-child { margin-top: 0; }
+
+/* 입력 */
+label { font-weight: 600; color: var(--ink); }
+input, select, textarea, button { font: inherit; }
+input:not([type=radio]):not([type=checkbox]):not([type=file]), select, textarea {
+  min-height: var(--control);
+  padding: 7px 10px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+textarea { min-height: 88px; width: 100%; resize: vertical; }
+input[type=search] { min-width: 220px; }
+input[type=radio], input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); vertical-align: -3px; }
+input[type=file] { padding: 6px 0; }
+input:disabled, select:disabled, textarea:disabled { background: var(--head); color: var(--muted); }
+[aria-invalid="true"] { border-color: var(--danger) !important; }
+
+/* 폼
+ * - 조회 줄(라벨이 여럿인 문단): 한 줄로 늘어놓고 좁으면 접는다.
+ * - 입력 폼(라벨이 하나인 문단): 라벨 열 9em + 입력 열로 맞춘다. 오류는 입력 아래.
+ * - 단추 줄(라벨 없이 단추가 있는 문단): 단추와 링크를 같은 높이로 늘어놓는다.
+ */
+form p, main p:has(> label) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 16px; }
+form p:has(> label:only-of-type):not(:has(> input[type=radio], > input[type=checkbox])) {
+  display: grid;
+  grid-template-columns: 9em minmax(0, 28rem);
+  align-items: center;
+  gap: 4px 16px;
+}
+form p:has(> label:only-of-type) > label { grid-column: 1; }
+form p:has(> label:only-of-type) > :is(input, select, textarea) { grid-column: 2; width: 100%; }
+form p:has(> label:only-of-type) > textarea { align-self: start; }
+form p:has(> label:only-of-type):has(> textarea) > label { align-self: start; padding-top: 8px; }
+form p:has(> label:only-of-type) > span.error { grid-column: 2; }
+/* 폼 안의 라디오 묶음: 테두리 없이 한 줄로, 제목(legend)은 라벨 열에 */
+form fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 0;
+  max-width: calc(9em + 16px + 28rem);
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+form fieldset > legend { float: left; width: calc(9em + 16px); padding: 0; font-weight: 600; }
+form fieldset > span.error { margin-left: calc(9em + 16px); }
+form[method=get] fieldset > legend { width: auto; margin-right: 12px; }
+form fieldset label { margin: 0 20px 0 6px; font-weight: 400; }
+form fieldset > label > input { margin-right: 6px; }
+/* 값만 보여 주는 줄: <p><strong>제목</strong> <span>값</span></p> */
+form p:has(> strong:first-child) { display: grid; grid-template-columns: 9em minmax(0, 28rem); gap: 4px 16px; }
+/* 입력 폼의 단추 줄은 입력 열에 맞춘다 */
+form:has(> p > label:only-of-type) > p:last-of-type:has(> button) { padding-left: calc(9em + 16px); }
+/* htmx 로 열리는 입력 폼(hx-post + aria-label)은 제목이 있는 판으로 보인다 */
+form[hx-post][aria-label] {
+  max-width: calc(9em + 16px + 28rem + 50px);
+  margin: 24px 0;
+  padding: 20px 24px 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+form[hx-post][aria-label]::before {
+  content: attr(aria-label);
+  display: block;
+  margin: 0 0 16px;
+  font-size: 18px;
+  font-weight: 700;
+}
+form section { max-width: calc(9em + 16px + 28rem); }
+form > p:last-of-type:has(> button) { padding-top: 8px; }
+p:has(> button) > a, .actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control);
+  padding: 0 16px;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+p:has(> button) > a:hover, .actions a:hover { background: var(--accent-soft); border-color: var(--accent); }
+
+/* 단추: 기본은 주 동작(채움), 표 안과 type=button 은 보조(테두리) */
+button, input[type=submit] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control);
+  padding: 0 16px;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+button[type=button], td button, td input[type=submit] {
+  color: var(--accent);
+  background: var(--surface);
+  border-color: var(--line-strong);
+}
+button[type=button]:hover, td button:hover { background: var(--accent-soft); border-color: var(--accent); }
+td button { min-height: 32px; padding: 0 10px; font-size: 14px; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+button[value=delete], button[hx-confirm], button[onclick^="return confirm"] { color: var(--danger); background: var(--surface); border-color: var(--line-strong); }
+
+/* 초점: 모든 조작 요소 */
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* 표 */
+table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+caption { padding: 0 0 8px; text-align: left; font-weight: 700; font-size: 14px; }
+th, td { padding: 10px 16px; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--line); }
+tbody td { height: 52px; }
+thead th { background: var(--head); color: var(--muted); font-size: 13px; font-weight: 700; white-space: nowrap; }
+tbody tr:last-child > * { border-bottom: 0; }
+tbody tr:hover { background: #f8f9fb; }
+td form { display: inline; margin: 0; }
+td form p { display: inline-flex; margin: 0; }
+td .empty, td.empty { padding: 32px 12px; text-align: center; }
+section table { box-shadow: none; }
+table + p { color: var(--muted); font-size: 14px; }
+/* 표 마지막 열의 동작 링크는 작은 보조 단추 모양 */
+td.act > a, td:last-child > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 10px;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+td:last-child > a:hover { background: var(--accent-soft); border-color: var(--accent); }
+/* 긴 값이 가로 스크롤을 만들지 않게 */
+td, dd, li, p, span.error { overflow-wrap: anywhere; }
+pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 묶음 */
+fieldset {
+  margin: 16px 0;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+legend { padding: 0 6px; font-weight: 700; }
+fieldset label { font-weight: 400; margin-right: 16px; }
+details { margin: 4px 0; }
+summary { cursor: pointer; color: var(--accent); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 24px 0; }
+
+/* 알림: 오류는 role=alert, 안내는 role=status */
+p[role=alert], div[role=alert], p[role=status], div[role=status] {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid;
+  border-left-width: 4px;
+  border-radius: var(--radius);
+}
+p[role=alert], div[role=alert] { color: var(--danger); background: var(--danger-soft); border-color: var(--danger); }
+p[role=status], div[role=status] { color: var(--ok); background: var(--ok-soft); border-color: var(--ok); }
+span.error { display: block; flex-basis: 100%; color: var(--danger); font-size: 14px; }
+
+/* 보조 클래스 (이것만 쓴다) */
+.error { color: var(--danger); }
+.empty { color: var(--muted); }
+.disabled { color: var(--muted); cursor: default; }
+.muted { color: var(--muted); font-size: 14px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 16px; }
+.actions > button { color: var(--accent); background: var(--surface); border-color: var(--line-strong); }
+.actions > .primary, .actions > .primary:hover { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+.actions > .primary:hover { background: var(--accent-strong); }
+/* 열 정렬: th 와 td 에 같은 클래스를 붙인다. 클래스 없는 열은 글 열(왼쪽, 남는 폭을 나눠 가짐).
+ * code  관리번호·코드·사번·버전   왼쪽, 내용 폭
+ * date  날짜·시각                가운데, 내용 폭
+ * num   수량·건수·행 번호         오른쪽, 내용 폭
+ * state 상태 표(badge)           가운데, 내용 폭
+ * act   동작 단추                가운데, 내용 폭
+ * wide  남는 폭을 모두 받는 글 열 (표마다 하나). 이 열이 있으면 나머지 글 열은 내용 폭으로 줄어든다.
+ */
+:is(th, td):is(.code, .date, .num, .state, .act) { width: 1%; white-space: nowrap; }
+table:has(.wide) :is(th, td):not(.wide, [colspan]) { width: 1%; white-space: nowrap; }
+:is(th, td).wide { width: auto; min-width: 12em; }
+td span.error { display: inline; margin-left: 2px; font-size: inherit; }
+table + * { margin-top: 12px; }
+:is(th, td).code { text-align: left; }
+:is(th, td):is(.date, .state, .act) { text-align: center; }
+:is(th, td).num { text-align: right; }
+th.act .empty { color: inherit; }
+td.act > * + * { margin-left: 6px; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--head); color: var(--muted); }
+.badge.ok { background: var(--ok-soft); color: var(--ok); }
+.badge.warn { background: var(--warn-soft); color: var(--warn); }
+.badge.danger { background: var(--danger-soft); color: var(--danger); }
+.badge.info { background: var(--accent-soft); color: var(--accent-strong); }
+
+/* 요청 중: 단추를 잠시 막는다 (app.js) */
+form[aria-busy="true"] button { opacity: .6; pointer-events: none; }
+
+/* 좁은 화면: 표는 가로로 밀어 본다 */
+@media (max-width: 720px) {
+  header { padding: 0 12px; }
+  main { padding: 16px 12px; }
+  nav a, nav .disabled { min-height: 44px; }
+  table { display: block; overflow-x: auto; }
+  section { padding: 16px; }
+  form p:has(> label:only-of-type), form p:has(> strong:first-child) { grid-template-columns: 1fr; }
+  form:has(> p > label:only-of-type) > p:last-of-type:has(> button) { padding-left: 0; }
+  form fieldset > legend { width: 100%; }
+  form fieldset > span.error { margin-left: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+
+@media print {
+  header { position: static; }
+  body, html { background: #fff; }
+  table, section { box-shadow: none; }
+}
