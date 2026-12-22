@@ -30,8 +30,8 @@ from sf.production.ports import (
     NewAttempt,
     RunIssue,
 )
-from sf.release.domain import Component
-from sf.release.ports import FinalApprovalRecord, NewKit
+from sf.release.domain import BUILD_RESULT_SCHEMA, Component
+from sf.release.ports import BuildImport, FinalApprovalRecord, KitRecord, NewKit
 from sf.spec.ports import (
     CheckRecord,
     DocumentRecord,
@@ -881,6 +881,61 @@ class SqliteReleaseRepository:
                  c.verdict),
             )  # fmt: skip
         return kit_id
+
+    def kit_by_sha(self, package_id: str, sha256: str) -> KitRecord | None:
+        row = self._conn.execute(
+            "SELECT k.id, k.path, r.id, r.version, r.commit_sha, r.status FROM build_kit k "
+            "JOIN release r ON r.id = k.release_id WHERE r.package_id = ? AND k.sha256 = ? "
+            "ORDER BY k.created_at DESC, k.rowid DESC LIMIT 1",
+            (package_id, sha256),
+        ).fetchone()
+        return None if row is None else KitRecord(*(str(v) for v in row))
+
+    def build_verdicts(self, kit_id: str) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT gate_verdict FROM build_result WHERE build_kit_id = ? "
+            "ORDER BY imported_at, rowid",
+            (kit_id,),
+        ).fetchall()
+        return [str(r[0]) for r in rows]
+
+    def add_build_import(self, record: BuildImport) -> str:
+        """T-27: 가져온 빌드 결과 한 건 (7-cli-spec §5 빌드 결과 가져오기)."""
+        result, now = record.result, record.imported_at
+        commit = record.kit.commit if result.commit is None else result.commit
+        run_id, gate_id, result_id = self._new_id(), self._new_id(), self._new_id()
+        self._conn.execute(
+            "INSERT INTO run (id, created_at, run_key, kind, device, commit_sha, started_at, "
+            "ended_at, verdict) VALUES (?, ?, ?, 'build', ?, ?, ?, ?, ?)",
+            (run_id, now, record.run_key, record.device, commit, record.started_at, now,
+             result.verdict),
+        )  # fmt: skip
+        self._conn.execute(
+            "INSERT INTO build_result (id, created_at, build_kit_id, built_at, device, "
+            "package_sha256, gate_verdict, smoke_verdict, imported_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (result_id, now, record.kit.id, result.built_at, result.memo, result.package_sha256,
+             result.verdict, record.smoke, now),
+        )  # fmt: skip
+        self._conn.execute(
+            "INSERT INTO gate_result (id, created_at, run_id, attempt_id, gate, commit_sha, "
+            "verdict) VALUES (?, ?, ?, NULL, 'build', ?, ?)",
+            (gate_id, now, run_id, commit, result.verdict),
+        )
+        for c in result.checks:
+            if c.verdict == "skipped":
+                continue
+            self._conn.execute(
+                "INSERT INTO check_result (id, created_at, gate_result_id, check_no, check_name, "
+                "tool, tool_version, verdict, metric, output_path) "
+                "VALUES (?, ?, ?, ?, ?, 'build.ps1', ?, ?, ?, ?)",
+                (self._new_id(), now, gate_id, c.no, c.name, BUILD_RESULT_SCHEMA, c.verdict,
+                 c.note or None, record.output_path),
+            )  # fmt: skip
+        self._conn.execute(
+            "UPDATE release SET status = ? WHERE id = ?", (record.status, record.kit.release_id)
+        )
+        return result_id
 
 
 class SqliteIssueDetailRepository:

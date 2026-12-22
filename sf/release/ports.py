@@ -1,6 +1,7 @@
 """릴리스 컨텍스트 포트: 외부 경계 Protocol (아키텍처 §3.2).
 
 T-26: 빌드 묶음의 내려받기(PyPI wheel·python.org 설치 파일), 대상 저장소(git), 공장 DB.
+T-27: 빌드 결과 가져오기의 공장 DB 기록(build_result·gate_result·check_result·release.status).
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from sf.release.domain import Component
+from sf.release.domain import BuildResult, Component
 
 
 class DownloadFailed(Exception):
@@ -77,6 +78,33 @@ class NewKit:
     wheel_count: int
 
 
+@dataclass(frozen=True)
+class KitRecord:
+    """공장 DB 의 빌드 묶음 한 개와 그 릴리스 (build_kit ⋈ release)."""
+
+    id: str
+    path: str
+    release_id: str
+    version: str
+    commit: str
+    status: str
+
+
+@dataclass(frozen=True)
+class BuildImport:
+    """가져온 빌드 결과의 기록 한 묶음 (run·build_result·gate_result·check_result·release)."""
+
+    kit: KitRecord
+    result: BuildResult
+    run_key: str
+    device: str
+    started_at: str
+    imported_at: str
+    output_path: str  # .sf/runs/<RUN-ID>/build/build-result.json
+    status: str  # 기록 뒤 release.status
+    smoke: str | None  # 검사 17 판정 (ERD build_result.smoke_verdict)
+
+
 class ReleaseRepository(Protocol):
     """릴리스 기록. run 은 멈춰도 남고, release·build_kit·sbom_component 는 통과할 때만 쓴다."""
 
@@ -96,4 +124,17 @@ class ReleaseRepository(Protocol):
 
     def add_kit(self, kit: NewKit, components: tuple[Component, ...], created_at: str) -> str:
         """release(kit_created)·build_kit·sbom_component 를 쓰고 build_kit id 를 돌려준다."""
+        ...
+
+    def kit_by_sha(self, package_id: str, sha256: str) -> KitRecord | None:
+        """이 프로젝트 릴리스의 묶음 중 SHA256SUMS 해시가 같은 것 (BR-19)."""
+        ...
+
+    def build_verdicts(self, kit_id: str) -> list[str]:
+        """이 묶음에 대해 이미 가져온 build_result 의 gate_verdict 들, 가져온 순."""
+        ...
+
+    def add_build_import(self, record: BuildImport) -> str:
+        """run(kind=build)·build_result·gate_result(build)·check_result(skipped 제외)를 쓰고
+        release.status 를 바꾼다. build_result id 를 돌려준다."""
         ...

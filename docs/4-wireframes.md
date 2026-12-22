@@ -304,21 +304,22 @@ sf approve final · edu-record · RUN-20270210-6
 **목적.** 인터넷 없는 Windows PC에서 빌드의 각 단계를 보여 주고, 실패하면 그 자리에서 멈춘다. P-2만 쓰는 화면이라 단계 번호가 있는 짧은 출력으로 한다.
 
 ```
-PS E:\RUN-20270315-1> .\build.ps1
-SpecFactory build · edu-record 1.0.0 · 커밋 9b13d02 · final 승인 2027-03-14
+PS E:\RUN-20270315-1> .\build.ps1 -Memo "외부망 노트북 Windows 11"
+SpecFactory build · edu-record 1.0.0 · 커밋 9b13d02 · 묶음 E:\RUN-20270315-1
 
-[1/6] 묶음 무결성 (SHA256SUMS 214개)         [통과]
-[2/6] Python 3.15.x 확인 / 가상환경          [통과]
-[3/6] 오프라인 설치 (--no-index)             [통과] 61개
-[4/6] 검증 관문 재실행                       [통과] 검사 15개
-[5/6] PyInstaller one-folder 빌드            [통과] 2분 31초
-[6/6] 패키지 실행 시험 (네트워크 차단)       [통과] 화면 4.8초, E2E 6/6, 외부 연결 0
+[1/7] 무결성 (SHA256SUMS 214개)               [통과]
+[2/7] Python 3.15.1 설치 (사용자 범위)         [통과] out\python
+[3/7] 오프라인 설치 (--no-index --require-hashes) [통과] 61개
+[4/7] 관문 재실행                              [통과] 검사 9개 · 생략 1(8 pip-audit, 인터넷 필요) · 맥 5
+[5/7] PyInstaller one-folder 빌드              [통과] 2분 31초
+[6/7] 패키지 실행 시험 (검사 17, 네트워크 차단) [통과] 화면 4.8초, E2E 6/6, 외부 연결 0
+[7/7] 결과                                     [통과]
 
-반입 묶음: out\edu-record-1.0.0-win64\ (고지 파일·해시 목록 포함)
-빌드 결과: out\build-result\ → USB 로 맥북에 가져가세요
+패키지: out\package\edu-record\ (해시 목록 out\package-SHA256SUMS.txt)
+빌드 결과: out\build-result.json → USB 로 맥북에 가져가 sf evidence --import
 ```
 
-실패하면 다음 단계를 하지 않고 `out\build-result\`에 실패 보고를 남깁니다. 예를 들어 `[4/6] ... [실패] test_export_path (경로 구분자)`가 나오면 보고를 USB로 맥북에 가져가고, 공장이 이 보고로 이슈를 만듭니다(SC-05.E1).
+실패하면 다음 단계를 하지 않고 그 줄에 `[실패]`와 까닭을 보인 뒤 종료 1로 끝납니다. 그때까지의 결과는 `out\build-result.json`에 남습니다(`failed_step`에 멈춘 단계). 예를 들어 `[1/7] 무결성 ... [실패] 해시가 다릅니다: wheelhouse/django-6.0.1-py3-none-any.whl`이면 아무것도 설치하지 않았습니다(BR-18). `[4/7] ... [실패] 검사 1 test_export_path (경로 구분자)`가 나오면 `build-result.json`을 USB로 맥북에 가져가 `sf evidence --import`로 기록하고(릴리스 "빌드 실패"), 이 결과로 고칠 이슈를 만듭니다(SC-05.E1). 저장소에서 직접 돌리면(개발용) 1단계가 `[주의] 없음 (SHA256SUMS 없음)`이고 그 결과는 공장이 받지 않습니다. 반입 묶음(설명서·고지 파일·증거 요약) 줄은 T-28이 7단계 뒤에 더합니다. 단계·매개변수·`build-result.json` 형식은 `7-cli-spec.md` §5가 기준입니다.
 
 ### 6.3 WF-F09 증거 요약 보고서 (HTML)
 
@@ -550,3 +551,4 @@ v0.1에서 나온 후보는 모두 PRD v0.4에 반영했습니다.
 | v0.2 | 2026-12-17 | 정합성 수정: 문서 머리 표 통일. 문서 순서·파일명(`6-erd.md`, `7-swagger.json`, `8-plan.md`) 반영. 관문 검사 수를 PRD §7.2 기준 15개로 정정. 공장 명령 흐름·생성 시스템 화면 흐름을 mermaid로. WF-F03 예시 규칙을 BR-05로 통일. WF-F04에 구조 규칙 실패 예시와 "검토 대기" 요약 정정, WF-F07에 SOLID 검수 의견 항목 추가. 출력 규칙을 PRD NFR-15와 연결. §9.3 보완 항목을 PRD v0.4 반영 결과로 갱신. 오탈자(멈췄 → 멈춘) 수정 |
 | v0.2 (보완) | 2026-12-22 | §2 명령 흐름에 `sf gate e2e` 추가(T-23). 화면은 공통 출력 규칙을 따른다 |
 | v0.2 (보완 2) | 2026-12-22 | §6.1 `sf approve final` 선행 조건, 고정 확인 항목 6개와 출력 예(T-24) |
+| v0.2 (보완 3) | 2026-12-22 | §6.2 WF-F08 출력 예를 `build.ps1` 단계 7개(무결성 → Python → 오프라인 설치 → 관문 → 빌드 → 실행 시험 → 결과)와 `-Memo`, 산출물(`out\package\`, `package-SHA256SUMS.txt`, `build-result.json`)에 맞춤(T-27). 실패 시 `build-result.json`을 남기고 `sf evidence --import`로 기록, 저장소 방식 표시, 반입 묶음은 T-28 |

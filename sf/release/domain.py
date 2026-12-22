@@ -3,6 +3,8 @@
 T-26: 빌드 묶음 (F-15, AC-15.6, BR-17, BR-18, BR-28, NFR-08). 선행 조건(HEAD 의 유효한 final 승인,
 설정 x.y.z), 라이선스 판정(메타데이터 → 허용 목록 예외로 다시 판정), 종료 코드, 해시 목록,
 간접 의존성 검사.
+T-27: 빌드 결과 가져오기 (AC-15.5, BR-19, 7-cli-spec §5 build-result.json). 파일 형식 검사,
+릴리스 상태 전이(통과 ready, 실패 build_failed), 같은 묶음의 결과를 받을지.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal, Protocol
 
 from sf.licenses import classify_license
@@ -287,3 +290,180 @@ def final_state[A: FinalDecision](decisions: Sequence[A]) -> tuple[FinalState, A
 
 def final_message(state: FinalState) -> str:
     return _FINAL_MESSAGES.get(state, "")
+
+
+# ---------------------------------------------------------------- 빌드 결과 (T-27, BR-19)
+
+BUILD_RESULT_SCHEMA = "sf.build-result.v1"
+BuildVerdict = Literal["pass", "fail"]
+CheckVerdict = Literal["pass", "fail", "skipped"]
+SMOKE_CHECK = 17
+BUILD_RESULT_FIELDS = (
+    "schema", "project", "kit_sha256", "commit", "built_at", "python", "pyinstaller",
+    "package_sha256", "checks", "network", "memo", "verdict", "failed_step",
+)  # fmt: skip
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
+_BUILD_VERDICTS: tuple[BuildVerdict, ...] = ("pass", "fail")
+_CHECK_VERDICTS: tuple[CheckVerdict, ...] = ("pass", "fail", "skipped")
+
+
+class BuildResultError(Exception):
+    """build-result.json 형식 오류. field 는 걸린 필드 이름 (명령에서는 종료 3)."""
+
+    def __init__(self, field: str, expected: str) -> None:
+        super().__init__(f"{field}: {expected}")
+        self.field = field
+        self.expected = expected
+
+
+@dataclass(frozen=True)
+class BuildCheck:
+    """build-result.json 의 검사 하나 (PRD §7.2 번호)."""
+
+    no: int
+    name: str
+    verdict: CheckVerdict
+    note: str
+
+
+@dataclass(frozen=True)
+class BuildResult:
+    """검사를 지난 build-result.json (sf.build-result.v1)."""
+
+    project: str
+    kit_sha256: str | None
+    commit: str | None
+    built_at: str
+    python: str | None
+    pyinstaller: str | None
+    package_sha256: str | None
+    checks: tuple[BuildCheck, ...]
+    network_verdict: str
+    network_blocked: int
+    memo: str | None
+    verdict: BuildVerdict
+    failed_step: str | None
+
+
+def _optional_text(data: Mapping[str, object], key: str) -> str | None:
+    value = data[key]
+    if value is None or isinstance(value, str):
+        return value
+    raise BuildResultError(key, "문자열 또는 null")
+
+
+def _text(data: Mapping[str, object], key: str) -> str:
+    value = data[key]
+    if isinstance(value, str) and value:
+        return value
+    raise BuildResultError(key, "빈 값이 아닌 문자열")
+
+
+def _sha(data: Mapping[str, object], key: str) -> str | None:
+    value = data[key]
+    if value is None or (isinstance(value, str) and _SHA256_RE.fullmatch(value)):
+        return value
+    raise BuildResultError(key, "64자 16진수(소문자) 또는 null")
+
+
+def _choice[T: str](data: Mapping[str, object], key: str, allowed: Sequence[T]) -> T:
+    value = data.get(key)
+    for choice in allowed:
+        if value == choice:
+            return choice
+    raise BuildResultError(key, " · ".join(allowed) + " 중 하나")
+
+
+def _built_at(data: Mapping[str, object]) -> str:
+    value = data["built_at"]
+    try:
+        moment = datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        moment = None
+    if moment is None or moment.tzinfo is None:
+        raise BuildResultError("built_at", "ISO 8601 시각, 시간대 포함")
+    return str(value)
+
+
+def _check(entry: object) -> BuildCheck:
+    if not isinstance(entry, dict):
+        raise BuildResultError("checks", "no·name·verdict·note 를 가진 객체 목록")
+    no = entry.get("no")
+    if isinstance(no, bool) or not isinstance(no, int) or not 1 <= no <= SMOKE_CHECK:
+        raise BuildResultError("checks", f"검사 번호 no 는 1~{SMOKE_CHECK} 의 정수")
+    name, note = entry.get("name"), entry.get("note")
+    if not isinstance(name, str) or not name or not isinstance(note, str):
+        raise BuildResultError("checks", f"검사 {no} 의 name·note 는 문자열")
+    try:
+        verdict = _choice(entry, "verdict", _CHECK_VERDICTS)
+    except BuildResultError:
+        raise BuildResultError(
+            "checks", f"검사 {no} 의 verdict 는 pass · fail · skipped 중 하나"
+        ) from None
+    return BuildCheck(no, name, verdict, note)
+
+
+def _checks(data: Mapping[str, object]) -> tuple[BuildCheck, ...]:
+    value = data["checks"]
+    if not isinstance(value, list):
+        raise BuildResultError("checks", "no·name·verdict·note 를 가진 객체 목록")
+    checks = tuple(_check(entry) for entry in value)
+    numbers = [c.no for c in checks]
+    if len(numbers) != len(set(numbers)):
+        raise BuildResultError("checks", "같은 검사 번호가 두 번 나옴 (번호마다 한 항목)")
+    return checks
+
+
+def _network(data: Mapping[str, object]) -> tuple[str, int]:
+    value = data["network"]
+    blocked = value.get("blocked") if isinstance(value, dict) else None
+    if (
+        not isinstance(value, dict)
+        or value.get("verdict") not in _CHECK_VERDICTS
+        or isinstance(blocked, bool)
+        or not isinstance(blocked, int)
+        or blocked < 0
+    ):
+        raise BuildResultError("network", "verdict(pass·fail·skipped)·blocked(0 이상 정수) 객체")
+    return str(value["verdict"]), blocked
+
+
+def parse_build_result(data: object) -> BuildResult:
+    """build-result.json 본문을 검사한다. 틀리면 BuildResultError(필드)."""
+    if not isinstance(data, dict):
+        raise BuildResultError("schema", "JSON 객체")
+    if data.get("schema") != BUILD_RESULT_SCHEMA:
+        raise BuildResultError("schema", f'"{BUILD_RESULT_SCHEMA}"')
+    missing = [key for key in BUILD_RESULT_FIELDS if key not in data]
+    if missing:
+        raise BuildResultError(", ".join(missing), "필수 필드가 없음")
+    kit_sha256 = _sha(data, "kit_sha256")
+    commit = _optional_text(data, "commit")
+    if kit_sha256 is not None and commit is None:
+        raise BuildResultError("commit", "묶음 방식(kit_sha256 있음)이면 문자열")
+    blocked = _network(data)
+    return BuildResult(
+        _text(data, "project"), kit_sha256, commit, _built_at(data),
+        _optional_text(data, "python"), _optional_text(data, "pyinstaller"),
+        _sha(data, "package_sha256"), _checks(data), blocked[0], blocked[1],
+        _optional_text(data, "memo"), _choice(data, "verdict", _BUILD_VERDICTS),
+        _optional_text(data, "failed_step"),
+    )  # fmt: skip
+
+
+def smoke_verdict(result: BuildResult) -> BuildVerdict | None:
+    """검사 17(패키지 실행 시험)의 판정. 없거나 skipped 면 None (ERD build_result.smoke_verdict)."""
+    for check in result.checks:
+        if check.no == SMOKE_CHECK and check.verdict != "skipped":
+            return check.verdict
+    return None
+
+
+def release_status_after(verdict: BuildVerdict) -> str:
+    """가져온 결과 뒤 릴리스 상태 (BR-19): 통과면 반입 가능 ready, 실패면 build_failed."""
+    return "ready" if verdict == "pass" else "build_failed"
+
+
+def accepts_another_result(previous: Iterable[str]) -> bool:
+    """같은 묶음의 결과를 더 받을지: 통과 결과가 있으면 받지 않는다 (실패 뒤 다시 빌드는 받음)."""
+    return "pass" not in previous
