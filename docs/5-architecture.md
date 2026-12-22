@@ -154,7 +154,7 @@ layers =
 | 엑셀 왕복 | 내보내기 → 가져오기 → 차이 0, 잘못된 행 거부 | `apps/<앱>/tests/excel/` | pytest + openpyxl |
 | 회귀 | 고친 결함마다 재현 테스트 1개 | 해당 종류 폴더, 이름에 `_regression_<이슈>` | pytest |
 | E2E | 사용자 시나리오 SC-xx (SC마다 `test_scNN*.py`), 네트워크 차단 실행 | `e2e/` | Playwright, `sf gate e2e` (PRD §7.2 검사 15 실행·16) |
-| 패키지 | PyInstaller 결과물을 네트워크 차단 상태로 실행 | `packaging/smoke/` | build.ps1 + Playwright |
+| 패키지 | PyInstaller 결과물을 새 데이터 폴더·네트워크 차단 상태로 실행 (PRD §7.2 검사 17) | `e2e/`의 핵심 시나리오를 패키지 대상으로(`E2E_PACKAGE`) | build.ps1 + Playwright, launcher 네트워크 가드(§9.1) |
 
 - 테스트 데이터는 지어낸 값만 쓴다. 실제 업무 데이터는 저장소에 들어가지 않는다 (PRD NFR-03).
 - 시간·UUID·파일 경로는 고정값을 주입해 결과가 매번 같게 한다 (§2.1 D).
@@ -240,9 +240,9 @@ specfactory/
 │   ├── test_scNN_*.py      # 시나리오 SC-NN마다 하나 (에이전트 작성)
 │   └── screenshots/        # 실행마다 새로 남김. 공장이 `.sf/runs/<RUN-ID>/e2e/`로 복사
 ├── packaging/
-│   ├── launcher.py         # 백업 → 마이그레이션 → waitress → 브라우저 열기
+│   ├── launcher.py         # 잠금 → 백업 → 마이그레이션 → waitress → 브라우저 열기 (§9.1)
 │   ├── app.spec            # PyInstaller one-folder
-│   ├── build.ps1           # Windows 빌드 PC용
+│   ├── build.ps1           # Windows 빌드 PC용 (`7-cli-spec.md` §5)
 │   ├── requirements-build.txt  # 빌드 도구(PyInstaller 등), `-r ../backend/requirements/base.txt`
 │   ├── notices.json        # 고지 목록. 화면 자원·글꼴의 라이선스를 build-kit이 판정
 │   ├── docs/               # 설치·사용 설명서 (내부망용)
@@ -318,6 +318,19 @@ flowchart LR
 
 엑셀은 화면·API와 같은 어댑터 층에서 들어오므로, 가져온 행도 유스케이스의 같은 업무 규칙 검사를 받습니다. 새 버전 폴더를 처음 실행하면 launcher가 백업 후 마이그레이션을 적용합니다. 그래서 이전 버전의 데이터를 그대로 이어 씁니다.
 
+### 9.1 launcher (패키지 시작점)
+
+실행 파일을 누르면 `packaging/launcher.py`가 돕니다. 원본은 공장 템플릿 `templates/project/packaging/launcher.py`이고, 업무 문구(앱 이름)는 설정 `APP_NAME`에서 읽습니다. launcher는 조립만 하고 업무 규칙은 없습니다(§2.1 D). 근거: PRD F-15·AC-15.3~15.4, BR-24·BR-25, API-C01·API-C03.
+
+| 항목 | 결정 |
+| --- | --- |
+| 시작 순서 | 데이터 폴더 확인 → 데이터 폴더 잠금(`app.lock`) → (못 잡으면 아래 "이미 실행 중") → 더 새 버전이 만든 데이터면 시작 거부 → 적용할 마이그레이션이 있으면 백업 → 마이그레이션(실패하면 백업으로 되돌림) → 앱 정보 기록 → waitress(127.0.0.1, 기본 포트가 쓰이면 빈 포트) → 주소를 `app.url`에 기록 → 기본 브라우저 열기 |
+| 이미 실행 중 (A10-04) | 같은 데이터 폴더로 이미 실행 중이면 새로 띄우지 않고 기존 창의 주소를 연다. 판단은 `app.lock` 파일 잠금(OS 잠금, 프로세스가 끝나거나 죽으면 풀림)이 하고, `app.url`은 주소를 건네기만 한다. 두 번째 실행은 서버·백업·마이그레이션을 하지 않고 `app.url`을 최대 10초 기다려 그 주소를 브라우저로 연 뒤 끝난다. 주소가 끝내 없으면 "이미 시작하는 중"이라고 보이고 끝난다. 잠금을 잡은 실행은 시작할 때 남아 있던 `app.url`을 지우고 끝날 때도 지운다 |
+| 시작 거부 | 앱을 열지 않고 실행 창에 까닭을 보인 뒤 Enter를 기다린다: 더 새 버전이 만든 데이터, 마이그레이션 전 백업 실패, 마이그레이션 실패(백업으로 되돌린 결과를 함께 보임) |
+| 네트워크 가드 | 환경 변수 `APP_NET_GUARD=1`일 때만, Django를 읽기 전에 프로세스 안에서 `socket`의 `connect`·`connect_ex`·`create_connection`·`getaddrinfo`를 감싸 127.0.0.1·::1·localhost 밖 연결과 외부 이름 조회를 `OSError`로 막는다. `SF_NET_LOG`가 있으면 막은 시도마다 `server <대상>`을 한 줄 적는다. `sf gate e2e`의 가드(`sitecustomize.py`)와 같은 동작이고 표준 라이브러리만 쓴다. 묶인 실행 파일에는 그 가드가 따라가지 않으므로 launcher가 직접 둔다. `build.ps1`의 패키지 실행 시험(PRD §7.2 검사 17)이 켜고, 평소 실행에는 영향이 없다(`7-cli-spec.md` §5) |
+| 데이터 폴더 | Windows `%LOCALAPPDATA%\<프로젝트>\`. `data.sqlite3`, `backups/`(최근 10개), `logs/`, `secret_key`, `app.lock`, `app.url`(실행 중에만). 패키지 폴더 안에는 쓰지 않는다 |
+| 시험 | launcher 테스트는 가드 켜짐·꺼짐과 마이그레이션 실패 시 되돌림을 확인한다 |
+
 ## 10. 기술 스택 재검토 (R-09)
 
 기획서·PRD·도메인정의서·시나리오·와이어프레임에 적힌 스택은 서로 일치합니다. 이번 단계에서 새로 들어간 것은 import-linter 하나이고(PRD v0.4에 반영), 버전을 다시 확인할 항목은 두 개입니다.
@@ -355,3 +368,4 @@ flowchart LR
 | v0.2 (보완) | 2026-12-20 | 주 모델 교체 반영(T-21): §10 에이전트·모델 줄을 Qwen3.5-9B(Q4_K_M 5.7GB, 문맥 128K)로 |
 | v0.2 (보완 2) | 2026-12-22 | `sf gate e2e` 반영(T-23): §5 테스트 표 E2E 행에 명령과 검사 번호, §7.2 `e2e/` 구성(템플릿 파일, 시나리오 테스트, 스크린샷)과 E2E 파이썬·환경 변수 안내 |
 | v0.2 (보완 3) | 2026-12-22 | `sf build-kit` 반영(T-26, 사람 결정): §6 설정에 프로젝트 `sf.toml [build] python`·`[project] version`, 네트워크에 빌드 묶음 내려받기와 공장 캐시(`~/.cache/specfactory/`, `SF_CACHE_DIR`), 라이선스에 허용 목록 예외 형식(`package`, `approved_by`·`approved_on`). §7.2에 `packaging/requirements-build.txt`·`notices.json`·`sf.toml`·`license-allowlist.toml`을 넣고 `backend/requirements/build.txt`를 뺌, `build-kit/`을 프로젝트 안(git 추적 밖)으로 |
+| v0.2 (보완 4) | 2026-12-22 | Windows 빌드·launcher 반영(T-27): §9.1 launcher 신설(시작 순서, 이미 실행 중이면 기존 주소를 여는 결정 A10-04를 시범 launcher에서 옮김, 시작 거부, `APP_NET_GUARD=1`일 때만 켜는 네트워크 가드와 `SF_NET_LOG`, 데이터 폴더). §5 패키지 시험 행을 `e2e/` 핵심 시나리오의 패키지 대상 실행(검사 17)으로, §7.2 `launcher.py`·`build.ps1` 설명 |

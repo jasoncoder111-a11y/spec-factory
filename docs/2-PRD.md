@@ -167,7 +167,7 @@ P-4의 요청으로 납품 묶음의 명세 해시와 실행 설정으로 `sf re
 
 | ID | 기능 | 우선 | 수용 기준 |
 | --- | --- | --- | --- |
-| F-15 | **USB 빌드 묶음과 실행 패키지** (`sf build-kit`, Windows에서 `build.ps1`). `final` 승인이 유효한 커밋에서만 빌드 묶음(소스, Windows용 wheel 모음, 해시 고정 requirements, Python 설치 파일, 빌드 스크립트, SHA256SUMS)을 만든다. USB로 옮긴 Windows PC에서 `build.ps1`이 무결성 확인 → 오프라인 설치 → 검증 관문 → PyInstaller one-folder 빌드 → 패키지 실행 시험을 순서대로 돌린다. 실행 파일을 누르면 마이그레이션 적용 → 로컬 서버(127.0.0.1) 시작 → 기본 브라우저 열기 순으로 동작한다 | P0 | AC-15.1 Windows 빌드 PC에서 인터넷 없이 빌드가 끝난다(`pip install --no-index --require-hashes`). AC-15.2 Python이 없는 깨끗한 Windows PC에서 실행된다. AC-15.3 서버는 127.0.0.1에만 열리고, 기본 포트가 쓰이고 있으면 빈 포트를 고른다. AC-15.4 데이터(SQLite)와 로그는 사용자 데이터 폴더에 저장되어 새 버전 폴더로 바꿔도 남고, 마이그레이션 전에 자동 백업된다. AC-15.5 빌드 결과(패키지 해시, 시험 결과)를 USB로 맥북에 되가져와 증거 묶음에 넣는다. AC-15.6 빌드 묶음 생성 시 wheel 전체를 라이선스 허용 목록과 대조하고, 금지·불명이 있으면 멈춘다. 조건부는 허용 목록 예외에 사람 승인이 없으면 멈춘다(사람 판단 필요, NFR-08). AC-15.7 생성 시스템의 설정 화면에서 백업 목록(최근 10개)을 보고 되돌릴 수 있으며, 되돌리기 전에 현재 상태를 한 번 더 백업한다 |
+| F-15 | **USB 빌드 묶음과 실행 패키지** (`sf build-kit`, Windows에서 `build.ps1`). `final` 승인이 유효한 커밋에서만 빌드 묶음(소스, Windows용 wheel 모음, 해시 고정 requirements, Python 설치 파일, 빌드 스크립트, SHA256SUMS)을 만든다. USB로 옮긴 Windows PC에서 `build.ps1`이 무결성 확인 → 오프라인 설치 → 검증 관문 → PyInstaller one-folder 빌드 → 패키지 실행 시험을 순서대로 돌리고, 결과(패키지 해시, 검사별 판정, 네트워크 차단 결과)를 `build-result.json`으로 남긴다. 맥북의 `sf evidence --import`가 이 파일을 묶음 해시와 맞춰 기록한다. 실행 파일을 누르면 마이그레이션 적용 → 로컬 서버(127.0.0.1) 시작 → 기본 브라우저 열기 순으로 동작한다 | P0 | AC-15.1 Windows 빌드 PC에서 인터넷 없이 빌드가 끝난다(`pip install --no-index --require-hashes`). AC-15.2 Python이 없는 깨끗한 Windows PC에서 실행된다. AC-15.3 서버는 127.0.0.1에만 열리고, 기본 포트가 쓰이고 있으면 빈 포트를 고른다. AC-15.4 데이터(SQLite)와 로그는 사용자 데이터 폴더에 저장되어 새 버전 폴더로 바꿔도 남고, 마이그레이션 전에 자동 백업된다. AC-15.5 빌드 결과(패키지 해시, 시험 결과)를 USB로 맥북에 되가져와 증거 묶음에 넣는다. AC-15.6 빌드 묶음 생성 시 wheel 전체를 라이선스 허용 목록과 대조하고, 금지·불명이 있으면 멈춘다. 조건부는 허용 목록 예외에 사람 승인이 없으면 멈춘다(사람 판단 필요, NFR-08). AC-15.7 생성 시스템의 설정 화면에서 백업 목록(최근 10개)을 보고 되돌릴 수 있으며, 되돌리기 전에 현재 상태를 한 번 더 백업한다 |
 | F-16 | **엑셀 교환.** 화면·API에서 정해진 양식의 .xlsx로 내보내고, 받은 파일을 미리보기 → 검증 → 반영 순으로 가져온다 | P0 | AC-16.1 내보낸 파일을 다시 가져오면 데이터가 그대로다(왕복 시험). AC-16.2 업무 규칙에 어긋난 행은 반영하지 않고 행 번호와 사유를 보여주며, 오류 목록을 엑셀로 내려받을 수 있다. AC-16.3 행은 UUID로 식별해 PC끼리 키가 겹치지 않는다. AC-16.4 같은 행을 양쪽에서 고쳤으면 충돌로 표시하고 사용자가 고른다. AC-16.5 양식에 버전이 있어, 다른 버전 파일은 안내 후 거부한다. AC-16.6 반영 전에 자동 백업한다. AC-16.7 내보낸 파일 이름은 `화면명_v양식버전_날짜.xlsx`. AC-16.8 행마다 마지막 변경의 출처(직접 입력 / 엑셀 파일명)를 기록한다 |
 | F-17 | **내부망 반입 묶음** (`build.ps1` 마지막 단계). 실행 패키지, 설치·사용 설명서, 증거 묶음 요약, 오픈소스 고지 파일(THIRD_PARTY_NOTICES와 라이선스 전문), 파일별 해시 목록을 하나로 묶는다 | P0 | AC-17.1 네트워크를 끊은 PC에서 설치부터 E2E까지 통과한다. AC-17.2 앱이 외부 주소(CDN 글꼴·스크립트, 업데이트 확인, 원격 로그)로 연결을 시도하지 않는다. AC-17.3 반입 후 해시 목록으로 무결성을 확인할 수 있다. AC-17.4 앱의 "정보" 화면에서 버전·빌드 커밋·반입 묶음 해시와 오픈소스 고지를 볼 수 있다 |
 
@@ -241,19 +241,19 @@ P-4의 요청으로 납품 묶음의 명세 해시와 실행 설정으로 `sf re
     AGENTS.md               화면 지침 (템플릿 + htmx, 외부 주소 금지)
     templates/
     static/                 htmx·글꼴·CSS를 파일로 포함 (CDN 금지)
-  e2e/                      사용자 시나리오별 Playwright 테스트 (개발 서버와 패키지 양쪽)
+  e2e/                      사용자 시나리오별 Playwright 테스트 (개발 서버와 패키지 양쪽), requirements.txt(E2E 도구, 빌드 묶음에도 들어감)
   packaging/
     launcher.py             백업 → 마이그레이션 → 로컬 서버(waitress) → 브라우저 열기
     app.spec                PyInstaller one-folder 설정
     requirements-build.txt  빌드 도구(PyInstaller 등)
-    build.ps1               Windows 빌드 PC용: 무결성 → 오프라인 설치 → 관문 → 빌드 → 실행 시험 → 반입 묶음
+    build.ps1               Windows 빌드 PC용: 무결성 → 오프라인 설치 → 관문 → 빌드 → 실행 시험 → 결과(build-result.json) → 반입 묶음
     docs/                   설치·사용 설명서 (내부망용)
     smoke/                  패키지 실행 시험
   evidence/<RUN-ID>/        증거 묶음
 
 build-kit/<RUN-ID>/         USB로 옮기는 빌드 묶음 (프로젝트 안에 만들되 git으로 추적하지 않음)
   src/                      빌드할 커밋(final 승인된 HEAD)의 소스
-  wheelhouse/               Windows(win_amd64)용 wheel 파일. Python 버전은 프로젝트 설정 sf.toml [build] python (템플릿 기본 3.15.x)
+  wheelhouse/               Windows(win_amd64)용 wheel 파일(실행·관문·빌드·E2E 도구, e2e/requirements.txt 포함). Python 버전은 프로젝트 설정 sf.toml [build] python (템플릿 기본 3.15.x)
   requirements.lock.txt     wheel마다 이름==버전과 sha256 해시 (오프라인 --require-hashes 설치용)
   python-<x.y.z>-amd64.exe  Windows용 Python 설치 파일 (같은 버전)
   sbom.json                 구성별 라이선스와 허용 목록 판정
@@ -475,3 +475,4 @@ build-kit/<RUN-ID>/         USB로 옮기는 빌드 묶음 (프로젝트 안에 
 | v0.4 (보완 3) | 2026-12-20 | AC-09.3 보완(T-22): `backend` 승인은 화면용 파일만 바뀌면 유지 (도메인정의서 BR-14) |
 | v0.4 (보완 4) | 2026-12-22 | §7.2 보완(T-23, 사람 결정): 검사 15의 네트워크 차단 실행과 검사 16을 `sf gate e2e`(E2E 관문)가 판정. 차단 방식(앱 서버 소켓 가드 + 브라우저 요청 차단, 관리자 권한 불필요)과 한계(OS 수준 차단 아님, 검사 17이 보완). 요구사항(FR·AC·NFR)은 바꾸지 않음 |
 | v0.4 (보완 5) | 2026-12-22 | `sf build-kit` 세부(T-26, 사람 결정): §7.1 빌드 묶음 배치의 "Python 3.15" 고정을 프로젝트 설정 `sf.toml [build] python`(템플릿 기본 3.15.x)으로, `requirements.lock.txt`·`sbom.json` 추가, 위치를 "저장소 밖"에서 "프로젝트 안, git 추적 밖"으로(`7-cli-spec.md` 기본값과 맞춤). A-05에 공장 캐시와 환경 표지의 대상 기준 평가. NFR-08에 허용 목록 예외 형식(`package`, `approved_by`·`approved_on`, 비면 승인 전)과 예외 라이선스로 다시 판정, 승인 없는 조건부는 종료 2. AC-15.6에 승인 없는 조건부도 멈춤. §7.1 `backend/requirements/build.txt`를 `packaging/requirements-build.txt`로(아키텍처 §7.2와 맞춤) |
+| v0.4 (보완 6) | 2026-12-22 | Windows 빌드(T-27): F-15 설명에 `build-result.json`과 `sf evidence --import`의 묶음 해시 대조(AC-15.5, BR-19). §7.1 `e2e/requirements.txt`가 빌드 묶음 wheel에 들어감(검사 17의 Playwright), `build.ps1` 단계에 결과(`build-result.json`). 요구사항(AC)은 바꾸지 않음 |

@@ -167,8 +167,8 @@ sf run 42 · edu-record · RUN-20270120-3
 | --- | --- | --- | --- | --- |
 | `sf approve backend` / `sf approve final` | `--reject`, `--comment` | 단계별 수동 확인 목록을 대화형으로 묻는다. final은 유효한 backend 승인과 대상 커밋(HEAD)의 마지막 `sf gate e2e` 통과가 있고 커밋하지 않은 변경(`.sf/` 제외)이 없어야 하며, 모자라면 묻지 않고 모자란 것을 모두 보인다(AC-09.4, BR-16). final 확인 항목은 고정 6개다(와이어프레임 §6.1). 건너뜀 항목은 의견이 필수이고(BR-16), 실패 항목은 새 이슈가 된다(AC-09.6) | 0 기록, 3 선행 조건 미충족 | `approval`(stage=backend·final, target_kind=commit, 커밋 해시), `approval_check_item` |
 | `sf build-kit` | `--out <경로>`(기본 `<프로젝트>/build-kit/<RUN-ID>`), `--version <x.y.z>` | final 승인이 유효한 HEAD 커밋에서(BR-17) 소스, Windows wheel 모음(실행·빌드·관문 도구), 해시 고정 `requirements.lock.txt`, Python 설치 파일, `build.ps1`, `sbom.json`, SHA256SUMS를 만든다(아래 배치). wheel과 Python 설치 파일은 공장 캐시를 거쳐 내려받는다. wheel·화면 자원·글꼴·생성 코드의 라이선스를 판정한다(BR-28, 아래 판정 규칙). 멈추면 묶음 폴더를 지우고 판정표만 기록 폴더에 남긴다 | 0 생성, 1 금지 라이선스, 2 불명 라이선스·승인 없는 조건부 라이선스, 3 선행 조건 미충족(final 승인 없음, 커밋하지 않은 변경, `[build] python`·버전·요구 파일 없음, `==` 고정이 아닌 요구 줄, 빠진 간접 의존성)·내려받기 실패 | `run`(kind=build). 통과하면 한 트랜잭션으로 `release`(`kit_created`), `build_kit`, `sbom_component`. `.sf/runs/<RUN-ID>/build-kit/`(pip 출력, `sbom.json`) |
-| `build.ps1` (Windows) | `-Kit <경로>` | SHA256SUMS 확인 → 오프라인 설치(`--no-index --require-hashes`, BR-18) → 관문 재실행(검사 1~15) → PyInstaller one-folder 빌드 → 패키지 실행 시험(검사 17, 네트워크 차단) → 반입 묶음(패키지, 설명서, 고지 파일, 해시 목록). 끝에 `build-result.json`을 남긴다 | 0 성공, 1 단계 실패(멈춘 단계 표시) | 빌드 PC의 `out/`. 맥북으로 가져와 `sf evidence --import`가 공장 DB에 넣는다 |
-| `sf evidence` | `--import <build-result.json>`, `--previous <릴리스>` | 빌드 결과를 받아 해시를 맞추고(BR-19), 추적표, 관문 결과, 승인 기록, SBOM, 패키지 해시를 한 폴더와 한국어 요약 보고서(HTML 한 파일)로 묶는다. 이전 릴리스가 있으면 차이를 넣는다 | 0 생성, 1 추적 끊김(테스트에 닿지 않는 FR)·해시 불일치 | `build_result`, `gate_result`(gate=build), `release`(`ready`), `release_bundle`, `evidence_pack` |
+| `build.ps1` (Windows) | `-Kit <묶음 폴더>`, `-Memo "<빌드 PC 메모>"`, `-Out <폴더>`, 저장소 방식의 `-Python`, 시험용 `-Only Integrity` (아래 Windows 빌드) | 무결성(SHA256SUMS, BR-18) → Python 설치 → 오프라인 설치(`--no-index --require-hashes`, AC-15.1) → 관문 재실행(검사 1~15 중 이 PC에서 도는 것) → PyInstaller one-folder 빌드 → 패키지 실행 시험(검사 17, 네트워크 차단) → 결과(패키지, 패키지 해시 목록, `build-result.json`). 실패하면 그 단계에서 멈춘다. 반입 묶음(설명서, 고지 파일, 증거 요약)은 T-28이 결과 단계 뒤에 더한다 | 0 성공, 1 단계 실패(멈춘 단계 표시), 3 사용 오류(묶음 폴더 없음, 모르는 `-Only` 값) | 빌드 PC의 `<Out>\`(기본 `<묶음>\out\`). `build-result.json`은 멈춰도 남는다. 맥북으로 가져와 `sf evidence --import`가 공장 DB에 넣는다 |
+| `sf evidence` | `--import <build-result.json>`, `--previous <릴리스>` | 두 단계다. **가져오기(`--import`, T-27):** 빌드 결과 파일의 형식을 검사하고 묶음 해시를 공장 DB의 `build_kit`과 맞춘 뒤(BR-19) 관문 결과와 릴리스 상태를 기록한다(아래 빌드 결과 가져오기). **증거 묶음(T-29):** 추적표, 관문 결과, 승인 기록, SBOM, 패키지 해시를 한 폴더와 한국어 요약 보고서(HTML 한 파일)로 묶는다. 이전 릴리스가 있으면 차이를 넣는다. T-29 전에는 `--import` 없이 실행하면 "증거 묶음은 T-29" 안내와 종료 3 | 가져오기: 0 기록(빌드 통과), 1 기록(빌드 실패 결과)·거부(해시 불일치, 저장소 방식 결과, 이미 가져옴), 3 파일 없음·JSON 아님·schema 다름·필드 형식 오류. 증거 묶음: 0 생성, 1 추적 끊김(테스트에 닿지 않는 FR)·해시 불일치 | 가져오기: `run`(kind=build), `build_result`, `gate_result`(gate=build), `check_result`, `release`(`building`·`build_failed`), `.sf/runs/<RUN-ID>/build/build-result.json`. 증거 묶음: `release`(`ready`), `release_bundle`, `evidence_pack` |
 | `sf replay <릴리스>` | `--gate <issue·backend·e2e·build>` | 납품 커밋을 깨끗한 작업 폴더에 꺼내 검증 관문을 다시 돌리고 납품 당시 판정과 비교한다 | 0 동일, 1 차이 있음(항목별 보고) | `run`(kind=replay) |
 | `sf bench` | `--models <a,b>`, `--prompts <폴더>`, `--suite <이름>` | 기준 명세 3종을 조합별로 돌려 통과율·재시도·소요 시간·최대 메모리를 표로 낸다. 정답 테스트는 에이전트에게 보이지 않는다(AC-12.2) | 0 완료, 3 모델 서버 없음 | `run`(kind=bench), `bench/results/<날짜>.md` |
 
@@ -178,14 +178,14 @@ sf run 42 · edu-record · RUN-20270120-3
 - HEAD 커밋에 유효한 final 승인이 있다: stage=final, decision=approved, 무효 표시(`invalidated_at`) 없음, 대상 해시 = HEAD 해시, 그리고 그 커밋에 대한 마지막 final 결정이 승인이다(BR-17). 없으면 다음 할 일은 `sf gate e2e` 뒤 `sf approve final`이다.
 - `sf.toml`의 `[build] python`이 정확한 `x.y.z` 꼴이다(예: `"3.15.1"`, 템플릿 기본은 3.15 계열). Windows wheel의 대상 Python과 설치 파일 버전이 이것으로 정해진다(PRD NFR-12).
 - 릴리스 버전이 있다: `--version x.y.z`, 없으면 `sf.toml`의 `[project] version`.
-- 요구 파일이 있다: `backend/requirements/base.txt`, `backend/requirements/dev.txt`, `packaging/requirements-build.txt`, `packaging/build.ps1`, `license-allowlist.toml`, `packaging/notices.json`(화면 자원·글꼴 목록, 깨져 있어도 3).
+- 요구 파일이 있다: `backend/requirements/base.txt`, `backend/requirements/dev.txt`, `packaging/requirements-build.txt`, `e2e/requirements.txt`(패키지 실행 시험 검사 17의 Playwright, T-27), `packaging/build.ps1`, `license-allowlist.toml`, `packaging/notices.json`(화면 자원·글꼴 목록, 깨져 있어도 3).
 
 **빌드 묶음 배치 (PRD §7.1).** 기본 위치는 프로젝트 안 `build-kit/<RUN-ID>/`이고 git으로 추적하지 않습니다.
 
 ```text
 build-kit/<RUN-ID>/
   src/                       HEAD의 추적 파일 (git archive HEAD를 푼 것)
-  wheelhouse/                win_amd64·cp<xy> wheel 전부 (base.txt + dev.txt + requirements-build.txt)
+  wheelhouse/                win_amd64·cp<xy> wheel 전부 (base.txt + dev.txt + requirements-build.txt + e2e/requirements.txt)
   requirements.lock.txt      wheel마다 `이름==버전 --hash=sha256:<해시>` (pip --require-hashes용, BR-18)
   python-<x.y.z>-amd64.exe   Windows용 Python 설치 파일
   build.ps1                  src/packaging/build.ps1 복사본
@@ -193,16 +193,16 @@ build-kit/<RUN-ID>/
   SHA256SUMS                 위 모든 파일(자기 자신 제외)의 `<sha256>  <상대 경로>` (슬래시 경로, 경로순 정렬)
 ```
 
-`build_kit.sha256`은 SHA256SUMS 파일의 해시입니다. `build.ps1 -Kit`의 무결성 확인·오프라인 설치는 T-27이 맡습니다.
+`build_kit.sha256`은 SHA256SUMS 파일의 해시입니다. `build.ps1 -Kit`의 무결성 확인·오프라인 설치는 T-27이 맡습니다(아래 Windows 빌드). 묶음의 `src/e2e/`에 패키지 실행 시험이 쓰는 E2E 테스트가 들어 있습니다.
 
 **내려받기와 캐시.** Windows wheel과 Python 설치 파일은 공장 맥북이 PyPI·python.org에서 내려받아 공장 캐시에 두고, 다음부터는 캐시를 씁니다(PRD A-05). 캐시 폴더는 기본 `~/.cache/specfactory/`이고 환경 변수 `SF_CACHE_DIR`로 바꿉니다.
 
-- 요구 파일 거르기: pip는 환경 표지(`; sys_platform == "win32"` 등)를 대상이 아니라 맥북 기준으로 평가하므로, 공장이 요구 파일 세 개를 `-r`을 따라 읽어(상대 경로는 그 파일 기준, 중복 제거, 주석·빈 줄 무시) 표지를 Windows 대상 환경으로 직접 평가한다. 대상 환경은 sys_platform `win32`, platform_system `Windows`, os_name `nt`, platform_machine `AMD64`, implementation_name `cpython`, platform_python_implementation `CPython`, python_version `x.y`, python_full_version `x.y.z`, extra `""`다. 각 줄은 `이름==버전[; 표지]`이어야 하고, `==` 정확 고정이 아닌 줄(BR-18 해시 고정의 전제)과 모르는 표지 변수·문법은 종료 3이다. 거른 목록(`이름==버전`)은 기록 폴더에 남는다.
+- 요구 파일 거르기: pip는 환경 표지(`; sys_platform == "win32"` 등)를 대상이 아니라 맥북 기준으로 평가하므로, 공장이 요구 파일 네 개를 `-r`을 따라 읽어(상대 경로는 그 파일 기준, 중복 제거, 주석·빈 줄 무시) 표지를 Windows 대상 환경으로 직접 평가한다. 대상 환경은 sys_platform `win32`, platform_system `Windows`, os_name `nt`, platform_machine `AMD64`, implementation_name `cpython`, platform_python_implementation `CPython`, python_version `x.y`, python_full_version `x.y.z`, extra `""`다. 각 줄은 `이름==버전[; 표지]`이어야 하고, `==` 정확 고정이 아닌 줄(BR-18 해시 고정의 전제)과 모르는 표지 변수·문법은 종료 3이다. 거른 목록(`이름==버전`)은 기록 폴더에 남는다.
 - wheel: 거른 목록을 공장 파이썬의 `python -m pip download --no-deps --only-binary=:all: --platform win_amd64 --python-version <x.y.z> --implementation cp --abi cp<xy> -r <거른 목록> -d <묶음>/wheelhouse --cache-dir <캐시>/pip`로 받는다. `--python-version`은 x.y.z 전체를 준다(x.y만 주면 x.y.0으로 보아 `!=x.y.0` 조건이 붙은 패키지를 못 찾는다). 바이너리 wheel이 없는 등 실패하면 종료 3으로 pip 출력의 마지막 줄들과 A-05 대처(순수 Python 대체재, 빌드 PC에서 한 번 만들어 보관)를 보인다. pip 출력은 기록 폴더에 남는다.
 - 빠진 간접 의존성 검사: 받은 wheel마다 METADATA의 `Requires-Dist`를 같은 대상 환경(extra `""`)으로 평가해, 필요한 이름(소문자, `_`·`.` → `-`로 정규화)이 wheelhouse에 없으면 종료 3(`고정되지 않은 간접 의존성: …`)이다. 버전 범위는 보지 않는다. `pip`는 `python -m venv`가 늘 넣으므로 있는 것으로 본다(시범 실측: pip_api가 조건 없이 pip를 요구). sf run 의 커밋은 `.sf/`와 함께 `build-kit/`도 넣지 않는다.
 - Python 설치 파일: `<캐시>/python/python-<x.y.z>-amd64.exe`가 있으면 쓰고, 없으면 `https://www.python.org/ftp/python/<x.y.z>/python-<x.y.z>-amd64.exe`에서 받아 캐시에 둔 뒤 묶음에 복사한다. 받지 못하면 종료 3.
 
-**라이선스 판정 규칙 (BR-28, PRD NFR-08).** 묶음의 모든 구성을 판정해 `sbom.json`에 적습니다. 구성마다 쓰임(`use`)을 붙여 납품물에 들어가는 것(`runtime`, base.txt)과 도구(`build`, requirements-build.txt · `gate`, dev.txt)를 구분하지만, 판정과 멈춤 규칙은 쓰임과 관계없이 같습니다. 쓰임은 `sbom.json`과 `--json`에만 있고 공장 DB에는 없습니다(ERD `sbom_component`).
+**라이선스 판정 규칙 (BR-28, PRD NFR-08).** 묶음의 모든 구성을 판정해 `sbom.json`에 적습니다. 구성마다 쓰임(`use`)을 붙여 납품물에 들어가는 것(`runtime`, base.txt)과 도구(`build`, requirements-build.txt · `gate`, dev.txt와 e2e/requirements.txt)를 구분하지만, 판정과 멈춤 규칙은 쓰임과 관계없이 같습니다. 쓰임은 `sbom.json`과 `--json`에만 있고 공장 DB에는 없습니다(ERD `sbom_component`).
 
 | 구성 | source | 라이선스를 얻는 곳 |
 | --- | --- | --- |
@@ -230,7 +230,91 @@ sf build-kit · edu-record · RUN-20270210-1
 
 통과하면 묶음 경로와 SHA256SUMS 해시를 보이고, 마지막 줄은 `다음: USB로 옮겨 Windows에서 build.ps1 -Kit <경로>`입니다.
 
-**build-result.json의 내용.** 빌드 묶음 해시, 빌드 시각, PyInstaller·Python 버전, 패키지 SHA-256, 검사별 판정(검사 번호 포함), 네트워크 차단 시험 결과, 빌드 PC 메모(사람이 입력). 빌드 묶음 해시가 공장 DB의 `build_kit`과 다르면 `sf evidence --import`가 거부합니다.
+**Windows 빌드 (`build.ps1`, T-27, F-15).** 원본은 템플릿 `templates/project/packaging/build.ps1`이고, 프로젝트의 `packaging/build.ps1`을 `sf build-kit`이 묶음 맨 위에 복사합니다. 관리자 권한 없이 돌고, 화면 출력은 와이어프레임 WF-F08(§6.2)처럼 번호 있는 단계 한 줄씩입니다. 실행 방식은 두 가지입니다.
+
+| 방식 | 실행 | 무결성 | Python·설치 | `build-result.json` |
+| --- | --- | --- | --- | --- |
+| 묶음(납품용) | `powershell -ExecutionPolicy Bypass -File build.ps1 -Kit <묶음 폴더> [-Memo "<빌드 PC 메모>"] [-Out <폴더>]`. `-Kit`을 생략하면 스크립트 폴더(`$PSScriptRoot`)에 SHA256SUMS가 있을 때 그 폴더를 묶음으로 본다 | SHA256SUMS 전체 대조 | 묶음의 Python 설치 파일, 인터넷 없이 해시 고정 설치 | `kit_sha256` = SHA256SUMS 파일의 해시 |
+| 저장소(개발용) | 저장소의 `packaging\build.ps1`을 그대로 실행(SHA256SUMS 없음) | "없음"으로 표시하고 넘어간다 | `-Python`(기본 `py -3`)으로 가상환경, 온라인 설치 허용 | `kit_sha256: null`. `sf evidence --import`가 받지 않는다 |
+
+| 매개변수 | 뜻 |
+| --- | --- |
+| `-Kit <폴더>` | 묶음 폴더. 폴더가 없으면 종료 3 |
+| `-Memo "<문자열>"` | 빌드 PC 메모(장비 이름, Windows 버전 등. 사람이 적는다). `build-result.json`의 `memo`, 공장 DB `build_result.device` |
+| `-Out <폴더>` | 산출물 폴더. 기본 `<묶음>\out`(저장소 방식은 `<저장소>\out`) |
+| `-Python "<명령>"` | 저장소 방식에서만 쓴다. 기본 `py -3` |
+| `-Only Integrity` | 시험용. 무결성 단계만 돌리고 끝낸다. `<Out>`에 Python·가상환경 폴더를 만들지 않는다. 통과면 0, 멈추면 1이고 그때 `build-result.json`(`verdict` `fail`, `failed_step` `무결성`)을 남긴다. 공장 테스트가 맞는 묶음은 0, 한 바이트 바꾼 묶음은 1이고 아무것도 설치하지 않음을 확인한다. 다른 값은 종료 3 |
+
+| 단계 | `failed_step` | 하는 일 | 멈추는 경우 |
+| --- | --- | --- | --- |
+| 1 무결성 | `무결성` | SHA256SUMS의 모든 줄(`<sha256>  <상대 경로>`, T-26 형식. 옛 형식 `<sha256> *<경로>`도 읽는다)을 대조한다 | 해시가 다르거나 파일이 없다. 목록에 없는 파일이 묶음에 있다(SHA256SUMS 자신과 `-Out` 폴더 제외). 이때 아무것도 설치하지 않는다(BR-18) |
+| 2 Python | `Python` | 묶음의 `python-<x.y.z>-amd64.exe`를 사용자 범위로 조용히 `<Out>\python`에 설치한다(`/quiet InstallAllUsers=0 TargetDir=<Out>\python Include_launcher=0 Include_test=0 PrependPath=0 Shortcuts=0`). 같은 버전이 이미 있으면 건너뛴다 | 설치 실패, 설치된 버전이 다름 |
+| 3 오프라인 설치 | `오프라인 설치` | `<Out>\venv`를 새로 만들고 `pip install --no-index --find-links <묶음>\wheelhouse --require-hashes -r requirements.lock.txt` (BR-18, AC-15.1) | pip 실패(해시 불일치 포함) |
+| 4 관문 재실행 | `관문` | PRD §7.2 검사 1~15 중 이 PC에서 도구로 도는 것: 1 테스트, 2 커버리지 80%, 3 린트·형식, 4 타입, 5 레이어 계약·복잡도, 6 마이그레이션 누락·설정 점검, 7 Bandit, 10 라이선스 목록, 14 엑셀 왕복. 8 pip-audit는 "생략(인터넷 필요)", 맥에서만 도는 검사(7 Opengrep, 9, 10 허용 목록 판정, 11~13, 15)는 "맥"으로 표시한다 | 돈 검사가 하나라도 실패 |
+| 5 빌드 | `빌드` | PyInstaller one-folder(`packaging\app.spec`). 빌드 중에는 LOCALAPPDATA를 임시 폴더로 바꿔 이 PC의 데이터 폴더를 건드리지 않는다 | `packaging\notices.json` 없음(A11-01), 빌드 실패, 실행 파일 없음 |
+| 6 패키지 실행 시험 | `패키지 실행 시험` | 검사 17(AC-15.2~15.3): 새 사용자 데이터 폴더(임시 LOCALAPPDATA)로 실행 파일을 띄워 핵심 시나리오의 E2E를 패키지 대상으로 돌린다(`E2E_PACKAGE=<실행 파일>`). 아래 네트워크 차단 | E2E 실패, `net-blocked.log`에 한 줄이라도 있음, 서버 주소가 127.0.0.1이 아님 |
+| 7 결과 | `결과` | `<Out>\package\<프로젝트>\`(실행 패키지), `<Out>\package-SHA256SUMS.txt`(패키지 파일별 `<sha256>  <상대 경로>`, T-26 형식), `<Out>\build-result.json` | 파일을 쓰지 못함 |
+
+- 단계가 실패하면 뒤 단계를 하지 않고 그 줄을 `[실패]`로 보인 뒤 종료 1이다. 그때까지의 결과로 `build-result.json`을 남긴다(`verdict` `fail`, `failed_step`). 모두 통과하면 종료 0이다.
+- 같은 번호에 도구가 여럿이면(검사 3 린트·형식, 검사 5 계약·복잡도 등) 한 항목으로 합치고 하나라도 실패면 실패다. 이 PC에서 돈 도구가 없는 번호는 `skipped`이고 `note`에 까닭("인터넷 필요", "맥")을 적는다.
+- 반입 묶음(설명서, 고지 파일, 증거 요약, 파일별 해시)은 T-28이 7단계 뒤에 더한다(F-17).
+
+**패키지 실행 시험의 네트워크 차단.** 6단계는 실행 파일의 환경에 아래 두 변수를 줍니다. 관리자 권한이 필요 없고 OS 수준 차단은 아닙니다(PRD §7.2).
+
+| 변수 | build.ps1이 주는 값 | 받는 쪽과 동작 |
+| --- | --- | --- |
+| `APP_NET_GUARD` | `1` | launcher가 이 값이 `1`일 때만 시작하자마자 프로세스 안에서 127.0.0.1·::1·localhost 밖으로의 `socket.connect`·`connect_ex`·`create_connection`과 외부 이름 `getaddrinfo`를 `OSError`로 막는다(`sf gate e2e`의 가드와 같은 동작, 표준 라이브러리만). 묶인 실행 파일에는 공장의 `PYTHONPATH` 가드(§4)가 따라가지 않으므로 launcher가 직접 둔다. 평소 실행에는 영향이 없다(아키텍처 §9) |
+| `SF_NET_LOG` | `<Out>\net-blocked.log` | 막은 시도를 한 줄씩 적는다. launcher 가드는 `server <대상>`, 브라우저 차단(E2E `e2e/conftest.py`)은 `browser <URL>` (§4 환경 변수 계약과 같은 형식) |
+
+서버가 127.0.0.1에만 열리는지는 launcher가 데이터 폴더에 쓰는 `app.url`의 호스트로, 화면이 10초 안에 뜨는지는 E2E의 기다림으로 확인합니다(AC-15.3, NFR-09). `net-blocked.log`의 줄 수가 `build-result.json`의 `network.blocked`이고, 0이 아니면 검사 17은 실패입니다.
+
+**build-result.json (`sf.build-result.v1`).** `build.ps1`이 `<Out>\build-result.json`에 UTF-8로 씁니다. 멈춰도 그때까지의 결과로 남습니다. USB로 맥북에 가져와 `sf evidence --import`에 줍니다.
+
+| 필드 | 형식 | 뜻 |
+| --- | --- | --- |
+| `schema` | 문자열 | `"sf.build-result.v1"`. 형식이 바뀌면 올린다 |
+| `project` | 문자열 | 프로젝트 이름(`sf.toml`) |
+| `kit_sha256` | 64자 16진수 또는 null | 묶음 SHA256SUMS 파일의 sha256(공장 DB `build_kit.sha256`과 같은 값). 저장소 방식은 null |
+| `commit` | 문자열 또는 null | 묶음 `sbom.json`의 `commit`. 저장소 방식은 `git rev-parse HEAD`, 얻지 못하면 null |
+| `built_at` | ISO 8601, 시간대 포함 | 빌드를 끝내거나 멈춘 시각(예: `2027-03-15T14:02:11+09:00`) |
+| `python` | 문자열 또는 null | 빌드에 쓴 Python 버전(x.y.z). Python 단계 전에 멈췄으면 null |
+| `pyinstaller` | 문자열 또는 null | PyInstaller 버전. 설치 전에 멈췄으면 null |
+| `package_sha256` | 64자 16진수 또는 null | `package-SHA256SUMS.txt` 파일의 sha256. 결과 단계 전에 멈췄으면 null |
+| `checks` | 배열 | 검사마다 `no`(PRD §7.2 번호 1~17), `name`, `verdict`(`pass`·`fail`·`skipped`), `note`(수치·생략 까닭, 없으면 빈 문자열). 검사 17이 패키지 실행 시험이다. 돌기 전에 멈춘 검사는 넣지 않는다 |
+| `network` | 객체 | `verdict`(`pass`·`fail`, 6단계 전에 멈췄으면 `skipped`), `blocked`(막은 시도 수) |
+| `memo` | 문자열 또는 null | `-Memo`로 받은 빌드 PC 메모 |
+| `verdict` | `pass` · `fail` | 모든 단계를 통과했으면 `pass` |
+| `failed_step` | 문자열 또는 null | 멈춘 단계 이름(위 단계 표의 `failed_step` 값: `무결성`·`Python`·`오프라인 설치`·`관문`·`빌드`·`패키지 실행 시험`·`결과`). 통과면 null |
+
+**빌드 결과 가져오기 (`sf evidence --import`, T-27, AC-15.5, BR-19).** 공장이 `build-result.json`을 검사하고 기록합니다. 증거 묶음 만들기(추적표, 요약 보고서, `release_bundle`·`evidence_pack`)는 T-29가 맡습니다. 검사는 아래 순서로 하고, 하나라도 걸리면 공장 DB에 아무것도 쓰지 않고 복사본도 만들지 않습니다.
+
+1. 파일이 있고 JSON이며 `schema`가 `sf.build-result.v1`이고 필드가 모두 있고 형식이 위 표와 맞다(`kit_sha256`이 있으면 `commit`도 문자열이어야 한다). 아니면 어느 필드인지 보이고 종료 3.
+2. `kit_sha256`이 null이 아니고, 공장 DB `build_kit` 중 `sha256`이 같은 것이 있다(BR-19). null이면 "저장소 방식 결과는 받지 않음", 없으면 "묶음 해시 불일치"로 종료 1.
+3. 그 묶음(`build_kit`)의 `build_result`가 아직 없다. 있으면 "이미 가져옴"으로 종료 1. 같은 묶음으로 다시 빌드한 결과는 받지 않으므로, 다시 빌드하려면 `sf build-kit`으로 새 묶음을 만든다.
+
+검사를 모두 지나면 파일을 `.sf/runs/<RUN-ID>/build/build-result.json`에 복사하고 한 트랜잭션으로 기록합니다.
+
+- `run`: kind `build`, commit_sha = 파일의 `commit`, verdict = 파일의 `verdict`.
+- `build_result`: build_kit, built_at(파일 값), device = `memo`, package_sha256, gate_verdict = 파일의 `verdict`(빌드 관문 전체 판정), smoke_verdict(검사 17의 판정, 없거나 `skipped`면 null), imported_at(지금).
+- `gate_result`: gate `build`, commit_sha = 파일의 `commit`, verdict = 파일의 `verdict`, run = 이번 실행.
+- `check_result`: 판정이 `pass`·`fail`인 검사마다 한 행. check_name = `name`, tool = `build.ps1`, tool_version = 파일의 `schema`, metric = `note`, output_path = 복사한 파일(바이트 그대로) 경로. `skipped` 검사는 ERD `check_result.verdict` 허용값에 없어서 쓰지 않고, 복사한 파일과 `--json`에만 남는다.
+- `release.status`: 파일의 `verdict`가 `pass`면 `building`(증거 묶음 대기), `fail`이면 `build_failed`. `ready`는 T-29가 증거 묶음까지 만든 뒤다.
+
+종료 코드는 빌드가 통과한 결과를 기록하면 0, 실패한 결과를 기록하면 1(`[실패]`에 멈춘 단계 표시), 위 검사 2~3에서 거부하면 1, 검사 1에서 거부하면 3입니다. 마지막 줄은 통과면 증거 묶음이 T-29라는 안내, 실패면 고친 뒤 `sf build-kit`으로 새 묶음을 만들라는 안내입니다.
+
+**출력 예 (sf evidence --import, 통과)**
+
+```text
+sf evidence --import · edu-record · RUN-20270316-1
+[통과] 묶음 해시 일치 — build-kit/RUN-20270315-1 · 커밋 9b13d02 · 1.0.0
+[통과] 빌드 결과 — 관문 통과(검사 9개, 생략 1 · 맥 5) · 패키지 실행 시험 통과 · 외부 연결 0
+  빌드 PC: 외부망 노트북 Windows 11 · 2027-03-15T14:02:11+09:00
+  기록: .sf/runs/RUN-20270316-1/build/build-result.json
+  릴리스 1.0.0: kit_created → building
+다음: sf evidence (증거 묶음, T-29)
+```
+
+거부하면 판정 줄이 `[실패] 묶음 해시 불일치 — <kit_sha256 앞 12자>가 공장 DB에 없음`이고, 마지막 줄은 `다음: 맞는 묶음으로 빌드한 build-result.json 으로 sf evidence --import`입니다.
 
 ## 6. --json 출력 스키마
 
@@ -286,8 +370,8 @@ sf build-kit · edu-record · RUN-20270210-1
 | `gate e2e` | `commit`(대상 커밋 해시), `checks`(검사별 check_no, name, tool, tool_version, verdict, metric, output), `scenarios`(SC별 `id`·`files`(테스트 파일)·`verdict`(pass·fail·missing, missing은 테스트 없음)), `screenshots`(보관한 스크린샷 경로 목록), `blocked`(막힌 시도마다 `net-blocked.log`의 한 줄, `server <대상>` 또는 `browser <URL>`) |
 | `approve final` | `target`(대상 HEAD 커밋 해시), `approver`, `backend`(`commit`: 유효한 backend 승인의 커밋), `e2e`(`run_key`, `commit`), `decision`(approved·rejected), `comment`, `items`(항목별 `item_no`·`text`·`result`(pass·fail·skipped)·`comment`·`issue`(실패 항목의 새 이슈 표시 또는 null)). 선행 조건 미충족(종료 3)이면 `target`·`approver`만 있고, 이때 backend 승인을 무효로 했으면 `backend_invalidated`(`commit`, `files`, `reason`)가 더해진다 |
 | `status` | `plan`(완료/전체), `documents`(문서별 상태), `issues`(상태별 개수), `recent`(최근 이벤트 10개). 번호를 주면 `issue`(`number`·`task_key`·`label`·`title`·`area`·`state`·`branch`·`related`·`blocked`(멈춘 후행 이슈)·`attempts`(시도별 `seq`·`role`·`author`·`outcome`·`failed`(실패 검사 `check_no`·`name`·`metric`)·`folder`)·`detail`(마지막 시도 폴더와 파일)). 없는 번호는 종료 3 |
-| `build-kit` | `commit`(대상 HEAD 커밋 해시), `version`, `python`(x.y.z), `kit`(묶음 경로), `sha256`(SHA256SUMS 파일의 해시), `wheels`(wheel 수), `components`(구성별 `name`·`version`·`license`(판정에 쓴 라이선스, 예외가 있으면 예외의 것)·`metadata_license`(예외로 다시 판정했을 때 메타데이터에서 얻은 원래 라이선스, 아니면 null)·`source`(wheel·static_asset·generated_code·font)·`use`(runtime·build·gate. wheel은 요구 파일 base·requirements-build·dev 순으로, 화면 자원·글꼴·생성 코드는 runtime)·`verdict`·`approved_by`(승인된 조건부만, 아니면 null)), `summary`(`allowed`·`conditional`·`approved`·`unknown`·`forbidden` 개수). 종료 1·2면 `kit`·`sha256` 없이 판정 결과까지, 선행 조건 미충족·내려받기 실패(종료 3)면 비어 있을 수 있다 |
-| `evidence` | `pack_path`, `sha256`, `trace`(FR 수, 테스트에 닿은 FR 수), `diff_from`(이전 릴리스) |
+| `build-kit` | `commit`(대상 HEAD 커밋 해시), `version`, `python`(x.y.z), `kit`(묶음 경로), `sha256`(SHA256SUMS 파일의 해시), `wheels`(wheel 수), `components`(구성별 `name`·`version`·`license`(판정에 쓴 라이선스, 예외가 있으면 예외의 것)·`metadata_license`(예외로 다시 판정했을 때 메타데이터에서 얻은 원래 라이선스, 아니면 null)·`source`(wheel·static_asset·generated_code·font)·`use`(runtime·build·gate. wheel은 요구 파일 base·requirements-build·dev·e2e 순으로, 화면 자원·글꼴·생성 코드는 runtime)·`verdict`·`approved_by`(승인된 조건부만, 아니면 null)), `summary`(`allowed`·`conditional`·`approved`·`unknown`·`forbidden` 개수). 종료 1·2면 `kit`·`sha256` 없이 판정 결과까지, 선행 조건 미충족·내려받기 실패(종료 3)면 비어 있을 수 있다 |
+| `evidence` | 가져오기(`--import`, T-27): `verdict`(가져온 파일의 빌드 판정 pass·fail), `release_status`(기록 뒤 상태 `building`·`build_failed`), `build_result_id`, `kit_sha256`, `package_sha256`, `result_copy`(`.sf/runs/<RUN-ID>/build/build-result.json`). 거부(종료 1)·파일 없음·형식 오류(종료 3)면 비어 있을 수 있다. 증거 묶음(T-29): `pack_path`, `sha256`, `trace`(FR 수, 테스트에 닿은 FR 수), `diff_from`(이전 릴리스) |
 | `bench` | `rows`(조합별 pass_rate, retries, seconds, peak_mem_gb) |
 
 ## 7. 생성 시스템 공통 API
@@ -354,7 +438,7 @@ PRD의 기능 18개는 모두 명령이나 API 하나 이상으로 구현되고,
 | F-12 자체 평가 세트 | `sf bench` | 공통 규칙 | T-20 |
 | F-13 목 서버·통합 가이드 | `sf gate backend`, `sf run`(`fe` 이슈) | - | T-25 |
 | F-14 진행 현황 | `sf status` | WF-F05, WF-F06 | T-13, T-32 |
-| F-15 USB 빌드·실행 패키지 | `sf build-kit`, `build.ps1`, API-C03~C05 | WF-F08, WF-S05 | T-26, T-27 |
+| F-15 USB 빌드·실행 패키지 | `sf build-kit`, `build.ps1`, `sf evidence --import`(AC-15.5), API-C03~C05 | WF-F08, WF-S05 | T-26, T-27 |
 | F-16 엑셀 교환 | API-C06~C09 | WF-S01, WF-S03, WF-S04 | T-17 |
 | F-17 반입 묶음 | `build.ps1`, API-C01~C02 | WF-F08, WF-S06 | T-28 |
 | F-18 영향 범위 | `sf impact`, `sf plan --from-impact` | WF-F10 | T-33 |
@@ -378,3 +462,4 @@ PRD의 기능 18개는 모두 명령이나 API 하나 이상으로 구현되고,
 | v0.2 (보완 2) | 2026-12-22 | `sf gate e2e` 신설(T-23, 사람 결정): 명령 목록·§4 상세 표, 선행 조건, 환경 변수 계약(`SF_NET_LOG`, 가드 `PYTHONPATH`), 판정 규칙(검사 15 실행·16), `--json` data, §8 F-07·F-09. `sf approve final` 선행 조건을 "backend 승인과 같은 커밋의 `gate e2e` 통과"로 구체화(구현은 T-24, AC-09.4, BR-16). 명령 수 15 → 16 |
 | v0.2 (보완 3) | 2026-12-22 | `sf approve final` 구현(T-24): §5 선행 조건을 "유효한 backend 승인과 대상 커밋(HEAD)의 `gate e2e` 통과, 커밋하지 않은 변경 없음"으로 정리하고 "(확인 구현은 T-24)" 제거, §6 `approve final` data 추가 |
 | v0.2 (보완 4) | 2026-12-22 | `sf build-kit` 상세(T-26, 사람 결정): §5 행과 선행 조건(HEAD의 유효한 final 승인, 커밋하지 않은 변경 없음, `sf.toml [build] python`, 버전, 요구 파일), 묶음 배치(`requirements.lock.txt`·`sbom.json` 추가), 내려받기와 공장 캐시(`~/.cache/specfactory/`, `SF_CACHE_DIR`), 환경 표지를 공장이 Windows 대상으로 평가해 거른 목록을 `--no-deps`로 받기(`--python-version` x.y.z, `==` 고정 아니면·빠진 간접 의존성 있으면 종료 3), 라이선스 판정 규칙(SPDX OR·AND·WITH, 분류자 여럿이면 엄한 쪽, 긴 `License` 전문은 분류자로, 허용 목록 예외의 `package`가 같으면 예외 `license`로 다시 판정하고 조건부는 승인 두 칸, `metadata_license` 함께 기록, 쓰임 runtime·build·gate), 종료 코드(2에 승인 없는 조건부, 3에 선행 조건·내려받기 실패), 멈출 때 묶음 폴더를 지우고 판정표를 기록 폴더에. §6 `build-kit` data를 `commit`·`python`·`kit`·`wheels`·`components`·`summary`로 바꾸고 스키마에 `data_build_kit` 추가 |
+| v0.2 (보완 5) | 2026-12-22 | Windows 빌드와 빌드 결과 가져오기(T-27): `sf build-kit` 요구 파일에 `e2e/requirements.txt`(쓰임 gate, 검사 17의 Playwright). §5 `build.ps1` 행과 상세(묶음·저장소 두 실행 방식, 매개변수 `-Kit`·`-Memo`·`-Out`·`-Python`·시험용 `-Only Integrity`, 단계 7개와 멈춤 규칙, 산출물 폴더, 네트워크 차단 `APP_NET_GUARD`·`SF_NET_LOG`와 브라우저 차단, 반입 묶음은 T-28), `build-result.json` 필드 표(`sf.build-result.v1`). `sf evidence` 행을 가져오기(T-27: 검사·기록·상태 `building`·`build_failed`)와 증거 묶음(T-29)으로 나누고 가져오기 상세(검사 순서, 기록, 종료 코드, 출력 예). §6 `evidence` data에 가져오기 필드, 스키마에 `data_evidence`. §8 F-15에 `sf evidence --import` |
