@@ -28,9 +28,9 @@
   "$defs": {
     "verdict": {"enum": ["pass", "fail", "warn", "waiting"]},
     "data_gate_e2e": {
-      "description": "sf gate e2e 의 data (7-cli-spec.md §4·§6, PRD §7.2 검사 15 실행·16, T-23)",
+      "description": "sf gate e2e 의 data (7-cli-spec.md §4·§6, PRD §7.2 검사 15 실행·16, T-23). 선행 조건 미충족(종료 3)이면 비어 있다",
       "type": "object",
-      "required": ["commit", "checks", "scenarios", "screenshots", "blocked"],
+      "dependentRequired": {"checks": ["commit", "scenarios", "screenshots", "blocked"]},
       "additionalProperties": false,
       "properties": {
         "commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
