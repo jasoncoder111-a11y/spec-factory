@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from html import escape
 from typing import Any
 
@@ -108,6 +109,11 @@ class Report:
     unresolved: Sequence[tuple[str, Sequence[str]]]
 
 
+def local_time(moment: str) -> str:
+    """공장 DB 의 시각(ISO 8601)을 이 PC 의 시간대로 `YYYY-MM-DD HH:MM`."""
+    return datetime.fromisoformat(moment).astimezone().strftime("%Y-%m-%d %H:%M")
+
+
 def _e(value: object) -> str:
     return "-" if value is None or value == "" else escape(str(value))
 
@@ -179,13 +185,13 @@ def _gates_panel(report: Report) -> str:
 
 def _approvals_panel(report: Report) -> str:
     rows = ((_e(STAGE_TEXT.get(a["stage"], a["stage"])), _word(a["decision"]), _e(a["approver"]),
-             _e(a["decided_at"]), _e(a["target"]), _e(a["comment"]),
+             _e(local_time(a["decided_at"])), _e(a["target"]), _e(a["comment"]),
              "유효" if a["valid"] else "무효") for a in report.approvals)  # fmt: skip
     parts = [_table(("단계", "결정", "승인자", "시각", "대상", "의견", "상태"), rows)]
     for a in report.approvals:
         if a["items"]:
             stage = STAGE_TEXT.get(a["stage"], a["stage"])
-            parts.append(f"<h3>{_e(stage)} 수동 확인 항목 · {_e(a['decided_at'])}</h3>")
+            parts.append(f"<h3>{_e(stage)} 수동 확인 항목 · {_e(local_time(a['decided_at']))}</h3>")
             parts.append(_table(("번호", "항목", "결과", "의견"),
                                 ((_e(i["no"]), _e(i["text"]), _word(i["result"]),
                                   _e(i["comment"])) for i in a["items"])))  # fmt: skip

@@ -14,7 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from sf.cli.output import local_time, new_run_id
+from sf.cli.output import new_run_id
+from sf.release.report import local_time
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "templates" / "project"
 
@@ -31,9 +32,7 @@ def seoul(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 def test_template_e2e_requirements_pin_playwright_dependencies() -> None:
     """playwright 는 greenlet 을 요구한다. 고정이 없으면 sf build-kit 이 최종 승인 뒤에 멈춘다."""
     text = (TEMPLATE / "e2e" / "requirements.txt").read_text(encoding="utf-8")
-    pins = dict(
-        line.split("==") for line in text.splitlines() if line and not line.startswith("#")
-    )
+    pins = dict(line.split("==") for line in text.splitlines() if line and not line.startswith("#"))
     assert "playwright" in pins
     assert pins.get("greenlet", "").count(".") == 2
 

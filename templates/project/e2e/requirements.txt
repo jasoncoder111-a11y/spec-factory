@@ -5,3 +5,5 @@ playwright==1.66.1
 pytest==9.2.0
 # 엑셀 내려받기 결과를 열어 확인할 때 쓴다 (공통 엑셀 기능, apps/core/excel)
 openpyxl==3.1.5
+# playwright 의 간접 의존성. sf build-kit 이 고정되지 않은 간접 의존성을 거부한다 (BR-18)
+greenlet==3.5.6

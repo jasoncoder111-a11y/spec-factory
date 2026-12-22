@@ -125,13 +125,21 @@ def render_text(report: Report, verbose: bool = False) -> str:
 
 
 def new_run_id(runs_dir: Path, today: date) -> str:
-    """RUN-yyyymmdd-n. n 은 runs_dir 에 있는 같은 날 실행 폴더의 가장 큰 번호 + 1."""
+    """RUN-yyyymmdd-n. n 은 runs_dir 에 있는 같은 날 실행 폴더의 가장 큰 번호 + 1.
+
+    동시에 시작한 다른 명령이 먼저 그 번호의 폴더를 만들었으면 다음 번호로 다시 한다.
+    """
     prefix = f"RUN-{today:%Y%m%d}-"
     runs_dir.mkdir(parents=True, exist_ok=True)
     numbers = [p.name.removeprefix(prefix) for p in runs_dir.glob(prefix + "*")]
     n = 1 + max((int(s) for s in numbers if s.isdigit()), default=0)
-    (runs_dir / f"{prefix}{n}").mkdir()
-    return f"{prefix}{n}"
+    while True:
+        try:
+            (runs_dir / f"{prefix}{n}").mkdir()
+        except FileExistsError:
+            n += 1
+        else:
+            return f"{prefix}{n}"
 
 
 def save_run(runs_dir: Path, report: Report, ended_at: datetime) -> Path:
