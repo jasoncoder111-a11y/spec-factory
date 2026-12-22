@@ -2,6 +2,7 @@
 
 T-18: 문서-코드 동기화 검사 (F-08, AC-08.1~08.3, ERD §7, PRD §7.2 검사 11·12, BR-22).
 T-19: 백엔드 마감 관문 (F-07, PRD §7.2, AC-09.7, BR-28).
+T-23: E2E 관문 (F-07, F-09, PRD §7.2 검사 15 실행·16, AC-04.1, BR-11, BR-16).
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from pathlib import Path
 from sf.gate.backend import (
     GUIDE_PATH,
     BackendChecks,
+    GateCheck,
     ReviewNote,
     SkippedFile,
     backend_exit,
@@ -34,9 +36,11 @@ from sf.gate.domain import (
     compare_schema,
     parse_schema_sql,
 )
+from sf.gate.e2e import ScenarioResult, judge_e2e, scenario_ids, scenario_tests
 from sf.gate.ports import (
     BackendInspector,
     BackendProject,
+    E2EProject,
     GateRepository,
     Reviewer,
     ReviewerUnavailable,
@@ -219,3 +223,56 @@ def run_backend_gate(
         ports.repo.finish_run(run_id, clock().isoformat(), verdict)
     return BackendGateOutcome(commit, result, verdict, exit_code, review.notes, review.path,
                               review.error, review.skipped, guide)  # fmt: skip
+
+
+# ---------------------------------------------------------------- T-23 E2E 관문
+
+EXIT_PROBLEMS = 3
+
+
+@dataclass(frozen=True)
+class E2EGatePorts:
+    repo: GateRepository
+    project: E2EProject
+
+
+@dataclass(frozen=True)
+class E2EGateRequest:
+    project_name: str
+    run_key: str
+    device: str
+    out_dir: Path  # .sf/runs/<RUN-ID>/e2e
+
+
+@dataclass(frozen=True)
+class E2EGateOutcome:
+    commit: str
+    checks: tuple[GateCheck, ...]
+    verdict: str
+    exit_code: int
+    scenarios: tuple[ScenarioResult, ...]
+    screenshots: tuple[str, ...]
+    blocked: tuple[str, ...]
+    problems: tuple[str, ...]
+
+
+def run_e2e_gate(
+    ports: E2EGatePorts, request: E2EGateRequest, clock: Callable[[], datetime]
+) -> E2EGateOutcome:
+    """E2E 관문 (T-23). 선행 조건이 없으면 기록 없이 종료 3, 아니면 판정을 커밋에 묶어 남긴다."""
+    project = ports.project
+    commit = project.head()
+    problems = project.problems()
+    if problems:
+        return E2EGateOutcome(commit, (), "fail", EXIT_PROBLEMS, (), (), (), problems)
+    started = clock().isoformat()
+    with ports.repo.transaction():
+        run_id = ports.repo.start_gate_run(request.run_key, request.device, commit, started)
+    run = project.run(request.out_dir)
+    tests = scenario_tests(scenario_ids(project.scenario_doc()), project.test_files())
+    judged = judge_e2e(run, tests)
+    with ports.repo.transaction():
+        ports.repo.add_e2e_gate(run_id, commit, judged.checks, clock().isoformat())
+        ports.repo.finish_run(run_id, clock().isoformat(), judged.verdict)
+    return E2EGateOutcome(commit, judged.checks, judged.verdict, judged.exit_code,
+                          judged.scenarios, run.screenshots, run.blocked, ())  # fmt: skip

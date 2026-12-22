@@ -17,6 +17,7 @@ from typing import NoReturn
 from sf.adapters.agent import OpenCodeAgent, server_alive
 from sf.adapters.backend_gate import BackendGateTools
 from sf.adapters.bench import FolderSuite, VmStatProbe
+from sf.adapters.e2e_gate import E2EGateTools
 from sf.adapters.git import GitWorkspace
 from sf.adapters.github import GhCliGitHub, GhCliIssues, GhCliPullRequests
 from sf.adapters.mock_server import PrismMock
@@ -35,7 +36,7 @@ from sf.cli.bench import (
 )
 from sf.cli.check import render_check, run_check
 from sf.cli.draft import DraftOptions, run_draft
-from sf.cli.gate import GateOptions, render_gate, run_gate_backend
+from sf.cli.gate import GateOptions, render_gate, render_gate_e2e, run_gate_backend, run_gate_e2e
 from sf.cli.impact import render_impact, run_impact
 from sf.cli.new import NewEnv, run_new
 from sf.cli.output import Report, envelope, new_run_id, render_text, save_run
@@ -54,7 +55,7 @@ from sf.cli.run import (
 )
 from sf.cli.status import render_status, run_issue_detail, run_status, run_times
 from sf.cli.sync import SyncLinks, run_sync
-from sf.gate.ports import BackendProject, Reviewer
+from sf.gate.ports import BackendProject, E2EProject, Reviewer
 from sf.production.ports import BenchSuite, CodingAgent
 from sf.spec.domain import DOCUMENT_KINDS
 from sf.spec.ports import ReviewModel
@@ -195,9 +196,9 @@ def _parser() -> _Parser:
     bench.add_argument("--prompts", metavar="폴더", help="프롬프트 템플릿 *.md 폴더")
     bench.add_argument("--suite", default=DEFAULT_SUITE, help=f"세트 이름 (기본 {DEFAULT_SUITE})")
     bench.add_argument("--max-retry", type=int, default=3, help="패키지당 시도 상한 (기본 3)")
-    gate = commands.add_parser("gate", parents=[in_project], help="백엔드 마감 관문")
-    gate.add_argument("target", choices=["backend"])
-    gate.add_argument("--skip-review", action="store_true", help="검토 모델 의견 생략")
+    gate = commands.add_parser("gate", parents=[in_project], help="백엔드 마감 관문·E2E 관문")
+    gate.add_argument("target", choices=["backend", "e2e"])
+    gate.add_argument("--skip-review", action="store_true", help="검토 모델 의견 생략 (backend)")
     approve = commands.add_parser("approve", parents=[in_project], help="문서·backend 승인·반려")
     approve.add_argument("stage", choices=[*DOCUMENT_KINDS.values(), "backend"])
     approve.add_argument("--reject", action="store_true", help="반려한다 (사유 필수)")
@@ -303,7 +304,22 @@ def make_gate_reviewer(config: ReviewModelConfig) -> Reviewer:
     return GateReviewer(make_review_model(config))
 
 
+def make_e2e_project(project: Project) -> E2EProject:
+    """E2E 관문 어댑터 조립 지점 (T-23)."""
+    return E2EGateTools(project.root)
+
+
 def _gate(args: argparse.Namespace) -> int:
+    if args.target == "e2e":
+        return run_project_command(
+            "gate e2e",
+            args.project,
+            _env(args),
+            lambda report, project, conn: run_gate_e2e(
+                report, project, conn, lambda p: make_e2e_project(p), _now
+            ),
+            render_gate_e2e,
+        )
     options = GateOptions(
         args.skip_review, lambda p: make_backend_project(p), lambda c: make_gate_reviewer(c), _now
     )

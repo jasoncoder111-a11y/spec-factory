@@ -27,3 +27,8 @@ quantization = "Q4_K_M"
 context_length = 131072
 license = "Apache-2.0"
 model_card = "docs/env.md"
+
+# E2E 관문 (sf gate e2e, T-23). E2E 파이썬: playwright·pytest 가 든 가상환경. 상대 경로는 프로젝트 기준.
+# 이 값이 없으면 환경 변수 SF_E2E_PYTHON, 그것도 없으면 e2e/.venv/bin/python 을 쓴다.
+[e2e]
+python = "e2e/.venv/bin/python"

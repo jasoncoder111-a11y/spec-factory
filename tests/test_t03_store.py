@@ -126,9 +126,9 @@ def _event(c: sqlite3.Connection) -> str:
 
 
 def test_open_store_new_file_applies_schema_user_version_1(conn: sqlite3.Connection) -> None:
-    """T-03: 새 파일은 user_version 1, foreign_keys 켜짐."""
-    assert SCHEMA_VERSION == 1
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    """T-03: 새 파일은 user_version 2(T-23에서 1 → 2), foreign_keys 켜짐."""
+    assert SCHEMA_VERSION == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
 
@@ -139,7 +139,7 @@ def test_open_store_existing_file_reopens_with_foreign_keys_on(tmp_path: Path) -
     c = open_store(path)
     try:
         assert c.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 2
     finally:
         c.close()
 

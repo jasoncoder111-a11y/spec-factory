@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import uuid
 from collections.abc import Callable, Iterator, Sequence
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from sf.approval.domain import CheckAnswer, FindingAnswer
 from sf.approval.ports import ApprovalRecord, NewApproval
-from sf.gate.backend import BackendChecks
+from sf.gate.backend import BackendChecks, GateCheck
 from sf.production.domain import AttemptClose, PlanTask
 from sf.production.ports import (
     AttemptRow,
@@ -40,7 +41,10 @@ from sf.spec.ports import (
     TraceRef,
 )
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+UPGRADABLE_VERSION = 1  # 이 버전만 올린다 (ERD §4.3)
+_UPGRADED_TABLE = "gate_result"  # v1 → v2: gate CHECK 에 'e2e' 추가 (T-23)
+_TABLE_DDL_RE = r"CREATE TABLE {name} \(.*?\n\) STRICT;"
 
 
 class SchemaVersionError(Exception):
@@ -52,12 +56,25 @@ class SchemaVersionError(Exception):
         super().__init__(f"DB 스키마 버전 불일치: 현재 {current}, 기대 {expected}")
 
 
+class SchemaUpgradeError(SchemaVersionError):
+    """v1 → v2 업그레이드 검증에 실패해 되돌렸다. 백업 파일 위치를 알린다 (ERD §4.3)."""
+
+    def __init__(self, reason: str, backup: Path) -> None:
+        super().__init__(UPGRADABLE_VERSION)
+        self.reason = reason
+        self.backup = backup
+        self.args = (f"DB 스키마 업그레이드 실패({reason}), 백업: {backup}",)
+
+
 def _schema_sql() -> str:
     return files("sf.adapters").joinpath("schema.sql").read_text(encoding="utf-8")
 
 
 def open_store(path: Path) -> sqlite3.Connection:
-    """저장소를 연다. 폴더는 만들어 두고 새 파일이면 스키마를 적용, 아니면 버전을 확인한다."""
+    """저장소를 연다. 폴더는 만들어 두고 새 파일이면 스키마를 적용, 아니면 버전을 확인한다.
+
+    v1 이면 `<파일>.v1.bak` 으로 백업한 뒤 v2 로 올린다 (ERD §4.3). 그 밖의 버전은 오류.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     is_new = not path.exists() or path.stat().st_size == 0
     conn = sqlite3.connect(path, isolation_level=None)
@@ -66,10 +83,87 @@ def open_store(path: Path) -> sqlite3.Connection:
         conn.executescript(_schema_sql())
         return conn
     current = int(conn.execute("PRAGMA user_version").fetchone()[0])
-    if current != SCHEMA_VERSION:
+    if current == UPGRADABLE_VERSION:
+        try:
+            _upgrade_v1(conn, path.with_name(f"{path.name}.v1.bak"))
+        except BaseException:
+            conn.close()
+            raise
+    elif current != SCHEMA_VERSION:
         conn.close()
         raise SchemaVersionError(current)
     return conn
+
+
+def _schema_objects(conn: sqlite3.Connection, table: str | None = None) -> list[tuple[str, str]]:
+    """(종류, 이름) 목록. table 을 주면 그 표에 딸린 트리거·인덱스의 (종류, SQL)."""
+    if table is None:
+        rows = conn.execute(
+            "SELECT type, name FROM sqlite_schema WHERE type IN ('trigger', 'index') "
+            "AND name NOT LIKE 'sqlite_%' ORDER BY type, name"
+        )
+    else:
+        rows = conn.execute(
+            "SELECT type, sql FROM sqlite_schema WHERE tbl_name = ? "
+            "AND type IN ('trigger', 'index') AND sql IS NOT NULL ORDER BY type, name",
+            (table,),
+        )
+    return [(str(kind), str(text)) for kind, text in rows]
+
+
+def _table_ddl(name: str) -> str:
+    """schema.sql 에서 표 하나의 CREATE TABLE 문."""
+    match = re.search(_TABLE_DDL_RE.format(name=name), _schema_sql(), re.DOTALL)
+    if match is None:
+        raise RuntimeError(f"schema.sql 에 {name} 표가 없습니다")
+    return match.group(0)
+
+
+def _rebuild_table(conn: sqlite3.Connection, table: str) -> None:
+    """SQLite 표 재작성 절차: 새 표 → 행 복사 → 옛 표 삭제 → 이름 바꾸기 → 트리거·인덱스 복원."""
+    extras = _schema_objects(conn, table)
+    columns = ", ".join(str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})"))
+    temp = f"{table}_v2_new"
+    conn.execute(_table_ddl(table).replace(f"CREATE TABLE {table} ", f"CREATE TABLE {temp} ", 1))
+    conn.execute(f"INSERT INTO {temp} ({columns}) SELECT {columns} FROM {table}")  # nosec B608
+    conn.execute(f"DROP TABLE {table}")
+    conn.execute(f"ALTER TABLE {temp} RENAME TO {table}")
+    for _kind, sql in extras:
+        conn.execute(sql)
+
+
+def _verify_upgrade(conn: sqlite3.Connection, objects: list[tuple[str, str]], rows: int) -> str:
+    """올린 뒤 확인. 문제가 없으면 빈 문자열."""
+    if conn.execute("PRAGMA foreign_key_check").fetchall():
+        return "foreign_key_check 위반"
+    if _schema_objects(conn) != objects:
+        return "트리거·인덱스 목록이 달라짐"
+    if conn.execute(f"SELECT count(*) FROM {_UPGRADED_TABLE}").fetchone()[0] != rows:
+        return f"{_UPGRADED_TABLE} 행 수가 달라짐"
+    return ""
+
+
+def _upgrade_v1(conn: sqlite3.Connection, backup: Path) -> None:
+    """v1 → v2 (ERD §4.3). 백업 → foreign_keys 끄기 → 한 트랜잭션 안에서 재작성·확인."""
+    with sqlite3.connect(backup) as target:
+        conn.backup(target)
+    target.close()
+    objects = _schema_objects(conn)
+    rows = int(conn.execute(f"SELECT count(*) FROM {_UPGRADED_TABLE}").fetchone()[0])
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        _rebuild_table(conn, _UPGRADED_TABLE)
+        problem = _verify_upgrade(conn, objects, rows)
+        if problem:
+            raise SchemaUpgradeError(problem, backup)
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        conn.execute("PRAGMA foreign_keys = ON")
+        raise
+    conn.execute("COMMIT")
+    conn.execute("PRAGMA foreign_keys = ON")
 
 
 def _new_id() -> str:
@@ -630,14 +724,25 @@ class SqliteGateRepository:
     def add_backend_gate(
         self, run_id: str, commit_sha: str, result: BackendChecks, created_at: str
     ) -> str:
+        return self._add_gate(run_id, "backend", commit_sha, result.checks, created_at)
+
+    def add_e2e_gate(
+        self, run_id: str, commit_sha: str, checks: Sequence[GateCheck], created_at: str
+    ) -> str:
+        """gate_result(gate=e2e) 와 검사 15(실행)·16 check_result (T-23)."""
+        return self._add_gate(run_id, "e2e", commit_sha, checks, created_at)
+
+    def _add_gate(
+        self, run_id: str, gate: str, commit_sha: str, checks: Sequence[GateCheck], created_at: str
+    ) -> str:
         gate_id = self._new_id()
-        verdict = "fail" if result.failed else "pass"
+        verdict = "fail" if any(c.verdict == "fail" for c in checks) else "pass"
         self._conn.execute(
             "INSERT INTO gate_result (id, created_at, run_id, attempt_id, gate, commit_sha, "
-            "verdict) VALUES (?, ?, ?, NULL, 'backend', ?, ?)",
-            (gate_id, created_at, run_id, commit_sha, verdict),
+            "verdict) VALUES (?, ?, ?, NULL, ?, ?, ?)",
+            (gate_id, created_at, run_id, gate, commit_sha, verdict),
         )
-        for c in result.checks:
+        for c in checks:
             self._conn.execute(
                 "INSERT INTO check_result (id, created_at, gate_result_id, check_no, check_name, "
                 "tool, tool_version, verdict, metric, output_path) "
