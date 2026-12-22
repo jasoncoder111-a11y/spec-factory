@@ -199,7 +199,16 @@
         "result_copy": {"type": "string"},
         "pack_path": {"type": "string"},
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "trace": {"type": "object", "description": "FR 수와 테스트에 닿은 FR 수. 필드 이름은 T-29 가 정한다"},
+        "trace": {
+          "type": "object",
+          "description": "FR 수와 통과한 시험에 닿은 FR 수 (AC-10.1)",
+          "required": ["fr", "reached"],
+          "additionalProperties": false,
+          "properties": {
+            "fr": {"type": "integer", "minimum": 0},
+            "reached": {"type": "integer", "minimum": 0}
+          }
+        },
         "diff_from": {"type": ["string", "null"]}
       }
     },

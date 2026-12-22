@@ -9,7 +9,7 @@ release·build_kit 행을 직접 심는다.
 =======================
 
 명령 `sf evidence --import <경로> [--json]`, 이름 "evidence" (프로젝트 안에서 실행. `--previous` 와
-증거 묶음 만들기는 T-29 라 이번엔 없다).
+증거 묶음 만들기는 T-29 이고 test_t29_*.py 가 본다).
     `sf/cli/evidence.py`: run_evidence_import(report, project, conn, options) / render 함수.
     시계는 `sf.cli._now` (테스트가 monkeypatch 로 고정).
 
@@ -34,7 +34,7 @@ build-result.json (schema "sf.build-result.v2"):
     check_result: 검사 번호별 (pass/fail 만. skipped 는 기록하지 않는다), output_path 는
                  .sf/runs/<RUN-ID>/build/build-result.json (가져온 파일의 바이트 복사본)
     release.status: pass -> 'ready'(BR-19 반입 가능), fail -> 'build_failed' (마지막 결과를 따른다)
-출력: 마지막 줄 다음 할 일에 pass 면 "T-29"(증거 묶음은 아직 못 만든다는 안내), fail 이면 새 묶음.
+출력: 마지막 줄 다음 할 일에 pass 면 `sf evidence (증거 묶음)`, fail 이면 새 묶음.
 --json data: verdict, release_status, build_result_id, kit_sha256, package_sha256, result_copy.
 """
 
@@ -53,7 +53,9 @@ from sf.approval.ports import NewApproval
 from tests.test_t26_build_kit import NOW, PKG, SF_TOML, _commit, _git, _write
 
 KIT_SHA = hashlib.sha256(b"fake SHA256SUMS of the kit").hexdigest()
-BUNDLE_SHA = hashlib.sha256(b"fake bundle SHA256SUMS.txt").hexdigest()
+# T-29: 묶음 해시는 BOM + bundle_sums 의 sha256 이어야 가져온다.
+BUNDLE_SUMS = f"{'1' * 64}  edu-record/edu-record.exe\n"
+BUNDLE_SHA = hashlib.sha256(b"\xef\xbb\xbf" + BUNDLE_SUMS.encode()).hexdigest()
 PACKAGE_SHA = hashlib.sha256(b"fake package-SHA256SUMS").hexdigest()
 BUILT_AT = "2027-02-12T10:30:00+09:00"
 MEMO = "빌드 PC 1호기, 인터넷 차단"
@@ -70,6 +72,7 @@ def _result(**changes: Any) -> dict[str, Any]:
         "schema": "sf.build-result.v2",
         "bundle": "edu-record-0.1.0-win64",
         "bundle_sha256": BUNDLE_SHA,
+        "bundle_sums": BUNDLE_SUMS,
         "project": PKG,
         "kit_sha256": KIT_SHA,
         "commit": "",
@@ -86,7 +89,8 @@ def _result(**changes: Any) -> dict[str, Any]:
     body.update(changes)
     if body["verdict"] == "fail":
         # T-28: 8단계 전에 멈춘 실패 결과에는 묶음이 없다. 시험이 따로 정한 필드는 둔다.
-        body.update({k: None for k in ("bundle", "bundle_sha256") if k not in changes})
+        empty = ("bundle", "bundle_sha256", "bundle_sums")
+        body.update({k: None for k in empty if k not in changes})
     return body
 
 
@@ -306,14 +310,14 @@ def test_import_pass_moves_release_to_ready(
     assert _rows(world, "SELECT status FROM release") == [("ready",)]
 
 
-def test_import_pass_output_points_to_t29(
+def test_import_pass_output_points_to_evidence_pack(
     world: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """T-27: 증거 묶음은 이번에 만들지 않으므로 다음 할 일에 T-29 를 알린다."""
+    """T-27, T-29: 통과하면 다음 할 일은 증거 묶음 만들기."""
     assert _import(_write_result(world)) == 0
     out = capsys.readouterr().out
     assert out.splitlines()[0].startswith("sf evidence · ")
-    assert "T-29" in out.splitlines()[-1] and out.splitlines()[-1].startswith("다음: ")
+    assert out.splitlines()[-1] == "다음: sf evidence (증거 묶음)"
 
 
 def test_import_json_envelope(world: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
@@ -321,7 +325,7 @@ def test_import_json_envelope(world: dict[str, Any], capsys: pytest.CaptureFixtu
     assert _import(_write_result(world), "--json") == 0
     envelope = json.loads(capsys.readouterr().out)
     assert envelope["schema"] == "sf.v1" and envelope["command"] == "evidence"
-    assert envelope["exit_code"] == 0 and "T-29" in envelope["next"]
+    assert envelope["exit_code"] == 0 and envelope["next"] == "sf evidence (증거 묶음)"
     data = envelope["data"]
     assert data["verdict"] == "pass" and data["release_status"] == "ready"
     assert data["kit_sha256"] == KIT_SHA and data["package_sha256"] == PACKAGE_SHA
@@ -343,7 +347,7 @@ def test_import_failed_build_is_recorded_and_release_build_failed(
     assert _import(path) == 1
     out = capsys.readouterr().out
     assert "관문" in out and out.splitlines()[-1].startswith("다음: ")
-    assert "T-29" not in out.splitlines()[-1]
+    assert "증거 묶음" not in out.splitlines()[-1]
     assert _rows(world, "SELECT status FROM release") == [("build_failed",)]
     assert _rows(world, "SELECT gate_verdict, smoke_verdict FROM build_result") == [("fail", None)]
     assert _rows(world, "SELECT gate, verdict FROM gate_result") == [("build", "fail")]
@@ -445,10 +449,12 @@ def test_import_result_with_other_commit_is_rejected(
     _nothing_recorded(world)
 
 
-def test_evidence_without_import_points_to_t29(
+def test_evidence_without_import_needs_ready_release(
     world: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """T-27, 7-cli-spec §3: --import 없이 실행하면 증거 묶음은 T-29 라는 안내와 종료 3."""
+    """T-27, T-29, BR-19: --import 없이 실행해도 ready 릴리스가 없으면 3, 아무것도 남기지 않는다."""
     assert cli.main(["evidence"]) == 3
-    assert "T-29" in capsys.readouterr().out
+    assert capsys.readouterr().out.splitlines()[-1].startswith("다음: ")
+    assert _rows(world, "SELECT count(*) FROM evidence_pack") == [(0,)]
+    assert not (world["root"] / "evidence").exists()
     _nothing_recorded(world)

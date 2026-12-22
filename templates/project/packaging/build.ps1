@@ -98,6 +98,7 @@ $script:PyInstallerVersion = $null
 $script:PackageSha = $null
 $script:Bundle = $null
 $script:BundleSha = $null
+$script:BundleSums = $null
 $script:BuiltAt = $null
 $script:Network = [ordered]@{ verdict = "skipped"; blocked = 0 }
 
@@ -158,6 +159,7 @@ function Write-Result([string]$Verdict) {
         failed_step = $script:FailedStep
         bundle = $script:Bundle
         bundle_sha256 = $script:BundleSha
+        bundle_sums = $script:BundleSums
     }
     $json = ConvertTo-Json -InputObject $body -Depth 6
     [System.IO.File]::WriteAllText((Join-Path $OutDir "build-result.json"), $json + "`n", $Utf8)
@@ -554,6 +556,8 @@ function Invoke-Bundle {
     }
     $script:Bundle = $name
     $script:BundleSha = $sha
+    # 반입 묶음의 파일별 해시 목록을 맥으로 가져간다 (T-29, 증거 묶음의 반입 목록). ReadAllText 가 BOM 을 뺀다.
+    $script:BundleSums = [System.IO.File]::ReadAllText((Join-Path $dir "SHA256SUMS.txt"), $Utf8)
     $script:StepNote = "설명서 · 고지 파일 · 증거 요약 · 해시 목록"
 }
 

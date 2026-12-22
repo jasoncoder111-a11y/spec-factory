@@ -341,10 +341,10 @@ SpecFactory build · edu-record 1.0.0 · 커밋 9b13d02 · 묶음 E:\RUN-2027031
 │ BR-05  FR-08  US-06  WF-07   API-09  apps/records/services.py:41  TC-031~035  통과
 │ ...
 │
-└ 원본: traceability.xlsx · junit/ · sarif/ · sbom.cdx.json · approvals.json
+└ 원본: traceability.xlsx · junit/ · analysis/ · sbom.cdx.json · approvals.json · SHA256SUMS
 ```
 
-인쇄하면 탭이 차례로 펼쳐지고, PDF로도 저장됩니다(F-10).
+카드와 탭 사이에 "미해결 사항"(승인 없는 문서, 끝나지 않은 이슈, 건너뛰거나 실패한 수동 확인 항목, 빌드에서 생략한 검사, 통과한 시험이 없는 BR)을 둡니다. 인쇄하면 탭이 차례로 펼쳐지고, PDF로도 저장됩니다(F-10). 추적표 칸의 긴 시험 목록은 접은 채 인쇄하고 전체는 `traceability.xlsx`에 둡니다.
 
 ### 6.4 WF-F10 영향 범위 (`sf impact <ID>`)
 
@@ -556,3 +556,4 @@ v0.1에서 나온 후보는 모두 PRD v0.4에 반영했습니다.
 | v0.2 (보완 2) | 2026-12-22 | §6.1 `sf approve final` 선행 조건, 고정 확인 항목 6개와 출력 예(T-24) |
 | v0.2 (보완 3) | 2026-12-22 | §6.2 WF-F08 출력 예를 `build.ps1` 단계 7개(무결성 → Python → 오프라인 설치 → 관문 → 빌드 → 실행 시험 → 결과)와 `-Memo`, 산출물(`out\package\`, `package-SHA256SUMS.txt`, `build-result.json`)에 맞춤(T-27). 실패 시 `build-result.json`을 남기고 `sf evidence --import`로 기록, 저장소 방식 표시, 반입 묶음은 T-28 |
 | v0.2 (보완 4) | 2026-12-22 | §6.2 WF-F08 출력 예를 단계 8개(`[n/8]`, `[8/8] 반입 묶음`)와 끝의 `반입 묶음:` 줄·내부망 안내로(T-28, F-17). 맺음 문단에 저장소 방식의 8단계 표시, 반입 묶음 폴더 구성, 반입 묶음 해시와 정보 화면의 대조 |
+| v0.2 (보완 5) | 2026-12-23 | §6.3 WF-F09에 미해결 사항 자리, 원본 링크를 실제 배치(`analysis/`, `SHA256SUMS`)로(T-29) |

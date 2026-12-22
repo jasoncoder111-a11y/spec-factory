@@ -122,7 +122,8 @@ def test_import_pass_with_kit_but_no_bundle_is_usage_error(
     world: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
     """T-28, 설계 §5: 통과인데 kit 방식 결과에 묶음이 없으면 종료 3 (둘 다 null)."""
-    assert _import(_write_result(world, bundle=None, bundle_sha256=None)) == 3
+    path = _write_result(world, bundle=None, bundle_sha256=None, bundle_sums=None)
+    assert _import(path) == 3
     out = capsys.readouterr().out
     assert "bundle" in out and "묶음" in out
     _nothing_recorded(world)
