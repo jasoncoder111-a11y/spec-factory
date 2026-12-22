@@ -31,7 +31,14 @@ from sf.production.ports import (
     RunIssue,
 )
 from sf.release.domain import BUILD_RESULT_SCHEMA, Component
-from sf.release.ports import BuildImport, FinalApprovalRecord, KitRecord, NewKit
+from sf.release.ports import (
+    BackendApprovalRecord,
+    BuildImport,
+    FinalApprovalRecord,
+    GatePass,
+    KitRecord,
+    NewKit,
+)
 from sf.spec.ports import (
     CheckRecord,
     DocumentRecord,
@@ -840,6 +847,36 @@ class SqliteReleaseRepository:
         ).fetchall()
         return [FinalApprovalRecord(*row) for row in rows]
 
+    def valid_backend_approval(self) -> BackendApprovalRecord | None:
+        """무효가 아닌 마지막 backend 결정이 승인이면 그 기록 (T-28, BR-14)."""
+        row = self._conn.execute(
+            "SELECT approver, decided_at, target_ref, decision FROM approval "
+            "WHERE stage = 'backend' AND target_kind = 'commit' AND invalidated_at IS NULL "
+            "ORDER BY decided_at DESC, rowid DESC LIMIT 1"
+        ).fetchone()
+        if row is None or row[3] != "approved":
+            return None
+        return BackendApprovalRecord(str(row[0]), str(row[1]), str(row[2]))
+
+    def last_gate_pass(self, gate: str, commit: str) -> GatePass | None:
+        """이 커밋에서 통과한 마지막 관문과 그 검사들 (T-28)."""
+        row = self._conn.execute(
+            "SELECT g.id, r.run_key, coalesce(r.ended_at, g.created_at) FROM gate_result g "
+            "JOIN run r ON r.id = g.run_id "
+            "WHERE g.gate = ? AND g.commit_sha = ? AND g.verdict = 'pass' "
+            "ORDER BY g.created_at DESC, g.rowid DESC LIMIT 1",
+            (gate, commit),
+        ).fetchone()
+        if row is None:
+            return None
+        checks = self._conn.execute(
+            "SELECT check_no, check_name, verdict FROM check_result WHERE gate_result_id = ? "
+            "ORDER BY check_no",
+            (row[0],),
+        ).fetchall()
+        return GatePass(gate, str(row[1]), commit, str(row[2]),
+                        tuple((int(no), str(name), str(v)) for no, name, v in checks))  # fmt: skip
+
     def release_exists(self, package_id: str, version: str) -> bool:
         row = self._conn.execute(
             "SELECT 1 FROM release WHERE package_id = ? AND version = ?", (package_id, version)
@@ -900,7 +937,7 @@ class SqliteReleaseRepository:
         return [str(r[0]) for r in rows]
 
     def add_build_import(self, record: BuildImport) -> str:
-        """T-27: 가져온 빌드 결과 한 건 (7-cli-spec §5 빌드 결과 가져오기)."""
+        """T-27·T-28: 가져온 빌드 결과 한 건 (7-cli-spec §5 빌드 결과 가져오기)."""
         result, now = record.result, record.imported_at
         commit = record.kit.commit if result.commit is None else result.commit
         run_id, gate_id, result_id = self._new_id(), self._new_id(), self._new_id()
@@ -931,6 +968,13 @@ class SqliteReleaseRepository:
                 "VALUES (?, ?, ?, ?, ?, 'build.ps1', ?, ?, ?, ?)",
                 (self._new_id(), now, gate_id, c.no, c.name, BUILD_RESULT_SCHEMA, c.verdict,
                  c.note or None, record.output_path),
+            )  # fmt: skip
+        if result.verdict == "pass":
+            self._conn.execute(
+                "INSERT INTO release_bundle (id, created_at, release_id, build_result_id, path, "
+                "sha256) VALUES (?, ?, ?, ?, ?, ?)",
+                (self._new_id(), now, record.kit.release_id, result_id, result.bundle,
+                 result.bundle_sha256),
             )  # fmt: skip
         self._conn.execute(
             "UPDATE release SET status = ? WHERE id = ?", (record.status, record.kit.release_id)

@@ -1,5 +1,6 @@
 """공통 설정 (T-16, 아키텍처 §6). 환경 변수 없이도 동작한다."""
 
+import json
 import secrets
 import sys
 from pathlib import Path
@@ -16,9 +17,10 @@ APP_VERSION = "0.1.0"
 # 엑셀 양식 버전. 열 이름이 바뀌는 모델 변경 때 올린다 (API-C01, BR-26).
 # 업무 앱의 양식은 모두 이 값을 쓴다 (G2-01 A03-07).
 FORM_VERSION = 1
-# 빌드 커밋·반입 묶음 해시·오픈소스 고지 파일은 반입 묶음 빌드가 채운다 (API-C01, API-C02, T-28)
+# 빌드 커밋·반입 묶음 해시는 묶인 앱에서 release.json 이 채운다 (packaged.py, API-C01, T-28).
 COMMIT_SHA = ""
 BUNDLE_SHA256 = ""
+# 오픈소스 고지: 정보 화면과 THIRD_PARTY_NOTICES.txt 의 같은 원본 (API-C02)
 NOTICES_FILE = REPO_DIR / "packaging" / "notices.json"
 
 # 엑셀 업로드 크기 상한 (T-17, 7-cli-spec §7: 기본 20MB, 설정 가능).
@@ -41,6 +43,22 @@ def database(data_dir: Path) -> dict[str, dict[str, Any]]:
             "OPTIONS": {"transaction_mode": "IMMEDIATE", "timeout": 30},
         }
     }
+
+
+def release_info(path: Path) -> dict[str, str]:
+    """build.ps1 이 묶인 앱에 넣은 릴리스 정보 (T-28, F-17, AC-17.4).
+
+    파일이 없거나 깨졌거나 형식이 다르면 빈 dict. 앱은 그대로 뜨고 정보 화면은 "없음"을 보인다.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except OSError, ValueError:
+        return {}
+    if not isinstance(data, dict) or data.get("schema") != "sf.release-info.v1":
+        return {}
+    if not all(isinstance(data.get(key), str) for key in ("version", "commit", "bundle_sha256")):
+        return {}
+    return {key: value for key, value in data.items() if isinstance(value, str)}
 
 
 def secret_key(data_dir: Path) -> str:

@@ -5,6 +5,7 @@ T-26: 빌드 묶음 (F-15, AC-15.6, BR-17, BR-18, BR-28, NFR-08). 선행 조건(
 간접 의존성 검사.
 T-27: 빌드 결과 가져오기 (AC-15.5, BR-19, 7-cli-spec §5 build-result.json). 파일 형식 검사,
 릴리스 상태 전이(통과 ready, 실패 build_failed), 같은 묶음의 결과를 받을지.
+T-28: build-result.json v2 의 반입 묶음 필드(bundle·bundle_sha256, F-17).
 """
 
 from __future__ import annotations
@@ -294,13 +295,14 @@ def final_message(state: FinalState) -> str:
 
 # ---------------------------------------------------------------- 빌드 결과 (T-27, BR-19)
 
-BUILD_RESULT_SCHEMA = "sf.build-result.v1"
+BUILD_RESULT_SCHEMA = "sf.build-result.v2"
 BuildVerdict = Literal["pass", "fail"]
 CheckVerdict = Literal["pass", "fail", "skipped"]
 SMOKE_CHECK = 17
 BUILD_RESULT_FIELDS = (
     "schema", "project", "kit_sha256", "commit", "built_at", "python", "pyinstaller",
     "package_sha256", "checks", "network", "memo", "verdict", "failed_step",
+    "bundle", "bundle_sha256",
 )  # fmt: skip
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _BUILD_VERDICTS: tuple[BuildVerdict, ...] = ("pass", "fail")
@@ -328,7 +330,7 @@ class BuildCheck:
 
 @dataclass(frozen=True)
 class BuildResult:
-    """검사를 지난 build-result.json (sf.build-result.v1)."""
+    """검사를 지난 build-result.json (sf.build-result.v2)."""
 
     project: str
     kit_sha256: str | None
@@ -343,6 +345,8 @@ class BuildResult:
     memo: str | None
     verdict: BuildVerdict
     failed_step: str | None
+    bundle: str | None  # 반입 묶음 폴더 이름 (T-28)
+    bundle_sha256: str | None  # 반입 묶음 SHA256SUMS.txt 의 해시, 소문자
 
 
 def _optional_text(data: Mapping[str, object], key: str) -> str | None:
@@ -428,6 +432,18 @@ def _network(data: Mapping[str, object]) -> tuple[str, int]:
     return str(value["verdict"]), blocked
 
 
+def _bundle(data: Mapping[str, object]) -> tuple[str | None, str | None]:
+    """반입 묶음 이름과 해시(소문자). 함께 있거나 함께 null, 통과한 묶음 방식 결과면 있어야 한다."""
+    name, sha = _optional_text(data, "bundle"), data["bundle_sha256"]
+    if sha is not None and not (isinstance(sha, str) and _SHA256_RE.fullmatch(sha.lower())):
+        raise BuildResultError("bundle_sha256", "64자 16진수 또는 null")
+    if bool(name) != (sha is not None):
+        raise BuildResultError("bundle, bundle_sha256", "둘 다 있거나 둘 다 null")
+    if name is None and data["verdict"] == "pass" and data["kit_sha256"] is not None:
+        raise BuildResultError("bundle, bundle_sha256", "통과한 결과에는 반입 묶음이 있어야 함")
+    return name, None if sha is None else str(sha).lower()
+
+
 def parse_build_result(data: object) -> BuildResult:
     """build-result.json 본문을 검사한다. 틀리면 BuildResultError(필드)."""
     if not isinstance(data, dict):
@@ -447,7 +463,7 @@ def parse_build_result(data: object) -> BuildResult:
         _optional_text(data, "python"), _optional_text(data, "pyinstaller"),
         _sha(data, "package_sha256"), _checks(data), blocked[0], blocked[1],
         _optional_text(data, "memo"), _choice(data, "verdict", _BUILD_VERDICTS),
-        _optional_text(data, "failed_step"),
+        _optional_text(data, "failed_step"), *_bundle(data),
     )  # fmt: skip
 
 
