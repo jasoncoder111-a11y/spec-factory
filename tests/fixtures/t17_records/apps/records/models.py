@@ -6,7 +6,7 @@ from apps.core.models import BaseRecord
 
 
 class Record(BaseRecord):
-    """ENT-02 수강 기록. 관련: FR-03, BR-02."""
+    """ENT-02 수강 기록. 관련: FR-03, BR-02, BR-03."""
 
     employee_no = models.CharField(max_length=20)
     employee_name = models.CharField(max_length=50)

@@ -41,8 +41,12 @@ class FormulaEscapeTests(SimpleTestCase):
         self.assertEqual(escape_formula("=SUM(A1:A3)"), "'=SUM(A1:A3)")
 
     def test_escape_keeps_other_values(self) -> None:
-        for value in ("김가나", "", "'=x", "a=b", 7, None):
+        for value in ("김가나", "", "a=b", 7, None):
             self.assertEqual(escape_formula(value), value)
+
+    def test_escape_prefixes_text_that_already_starts_with_quote_equals(self) -> None:
+        """B20261221084755-03, A04-02: '= 로 시작하는 값도 앞에 ' 를 붙여야 왕복에서 그대로다."""
+        self.assertEqual(escape_formula("'=x"), "''=x")
 
     def test_unescape_removes_prefix_only_for_escaped_formula(self) -> None:
         self.assertEqual(unescape_formula("'=1+1"), "=1+1")

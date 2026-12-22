@@ -29,6 +29,7 @@ from apps.core.domain import (
     ConflictChanged,
     ConflictChoices,
     FormVersionMismatch,
+    PcIdentity,
     UnreadableFile,
     export_filename,
 )
@@ -45,6 +46,12 @@ FILE_NAME = "수강기록_v1_20270104.xlsx"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 IDS = [uuid.UUID(f"00000000-0000-4000-8000-00000000000{n}") for n in (1, 2, 3)]
 FORMULA_NAME = "=SUM(A1:A3)"
+PC_NAMESPACE = uuid.UUID("00000000-0000-4000-8000-0000000000ff")
+
+
+def pc_of(name: str) -> PcIdentity:
+    """이름마다 정해진 설치 ID 를 가진 PC (G2-01, K-07). 이름이 비면 설치 ID 를 모르는 PC."""
+    return PcIdentity(str(uuid.uuid5(PC_NAMESPACE, name)) if name else "", name)
 
 
 class ExcelCase(TestCase):
@@ -76,7 +83,8 @@ class ExcelCase(TestCase):
         }
 
     def export(self, pc: str = "PC-TEST-01") -> bytes:
-        return write_export(RECORD_FORM, Record.objects.order_by("employee_no"), pc, NOW)
+        rows = Record.objects.order_by("employee_no")
+        return write_export(RECORD_FORM, rows, pc_of(pc), NOW)
 
     def backup(self, reason: str) -> Backup:
         return create_backup(reason, self.data_dir, "0.1.0", NOW)
@@ -165,7 +173,8 @@ class RoundTripCases(ExcelCase):
         meta = {r[0].value: r[1].value for r in wb["_meta"].iter_rows()}
         assert meta["form_name"] == "records"
         assert meta["form_version"] in (1, "1")
-        assert meta["source_pc"] == "PC-TEST-01"
+        assert meta["source_pc"] == pc_of("PC-TEST-01").id
+        assert meta["source_pc_name"] == "PC-TEST-01"
         assert wb["_meta"].sheet_state == "hidden"
 
 
@@ -189,7 +198,7 @@ class ConvertedColumnCases(ExcelCase):
 
     def converted(self) -> bytes:
         rows = Record.objects.order_by("employee_no")
-        return write_export(CONVERTED_FORM, rows, "PC-TEST-01", NOW)
+        return write_export(CONVERTED_FORM, rows, pc_of("PC-TEST-01"), NOW)
 
     def test_export_writes_converted_value(self) -> None:
         ws = load_workbook(io.BytesIO(self.converted())).worksheets[0]
@@ -860,3 +869,127 @@ class UploadRuleCases(ExcelCase):
         response = client.post(f"/api/v1/core/imports/{created['id']}/apply", {}, format="json")
         assert response.status_code == 403
         assert ImportLog.objects.get(id=created["id"]).status == "preview"
+
+
+NEW_IDS = [uuid.UUID(f"00000000-0000-4000-8000-0000000001{n}0") for n in (1, 2)]
+NEW_KEY = (("사번", "E900"), ("이름", "새사람"), ("시작일", date(2026, 5, 4)))
+NAME_LIMIT = 255 - len("import:")
+
+
+class PreviewMatchesApplyCases(ExcelCase):
+    """B20261221084755-03 A04-01: 미리보기와 반영이 같은 결과이고 반영 때 거부도 남긴다."""
+
+    def new_rows(self, lines: tuple[int, ...]) -> bytes:
+        """내보낸 파일의 행들을 같은 사번·시작일의 새 행으로 바꾼다."""
+        data = self.export()
+        for line, new_id in zip(lines, NEW_IDS, strict=False):
+            cells = (("id", str(new_id)), ("row_version", ""), ("updated_at", ""), *NEW_KEY)
+            for header, value in (*cells, ("종료일", date(2026, 5, 8))):
+                data = self.set_cell(data, line, header, value)
+        return data
+
+    def issues(self, log: ImportLog) -> list[tuple[int, str, str]]:
+        rows = ImportIssue.objects.filter(import_log=log).order_by("row_number")
+        return list(rows.values_list("row_number", "kind", "br_id"))
+
+    def test_preview_rejects_the_later_duplicate_row(self) -> None:
+        """B20261221084755-03, A04-01, BR-03: 같은 파일의 뒤 행이 앞 행과 키가 겹치면 거부다."""
+        log, _ = self.preview(self.new_rows((2, 3)))
+        assert (log.rows_added, log.rows_rejected) == (1, 1)
+        assert self.issues(log) == [(3, "rejected", "BR-03")]
+        assert not Record.objects.filter(employee_no="E900").exists()
+
+    def test_apply_after_duplicate_preview_adds_only_the_first_row(self) -> None:
+        """B20261221084755-03, A04-01, BR-03: 반영하면 앞의 행만 들어간다."""
+        log, sheet = self.preview(self.new_rows((2, 3)))
+        self.apply(log, sheet, {})
+        added = Record.objects.filter(employee_no="E900")
+        assert list(added.values_list("id", flat=True)) == [NEW_IDS[0]]
+
+    def test_row_rejected_at_apply_time_is_recorded_not_dropped(self) -> None:
+        """B20261221084755-03, A04-01, BR-03, API-C07: 미리보기 뒤 키가 생기면 반영 때 거부 기록."""
+        log, sheet = self.preview(self.new_rows((2,)))
+        assert self.issues(log) == []
+        # 미리보기와 반영 사이에 다른 입력이 같은 사번·시작일을 먼저 넣었다.
+        Record.objects.create(
+            employee_no="E900",
+            employee_name="먼저",
+            start_date=date(2026, 5, 4),
+            end_date=date(2026, 5, 4),
+        )
+        applied = self.apply(log, sheet, {})
+        assert self.issues(log) == [(2, "rejected", "BR-03")]
+        assert (applied.rows_added, applied.rows_rejected) == (0, 1)
+        assert Record.objects.filter(employee_no="E900").count() == 1
+
+
+class QuotePrefixRoundTripCases(ExcelCase):
+    """B20261221084755-03 A04-02: 앞에 '= 가 붙은 값은 왕복에서 변하지 않는다."""
+
+    NAME = "'=주의"
+
+    def test_exported_value_is_not_an_update_on_reimport(self) -> None:
+        """B20261221084755-03, A04-02, BR-27: 고치지 않은 파일은 바뀐 행이 없다."""
+        Record.objects.filter(id=IDS[0]).update(employee_name=self.NAME)
+        log, _ = self.preview(self.export())
+        counts = (log.rows_added, log.rows_updated, log.rows_rejected, log.rows_conflict)
+        assert counts == (0, 0, 0, 0)
+
+    def test_exported_value_survives_apply_unchanged(self) -> None:
+        """B20261221084755-03, A04-02: 반영해도 값이 그대로고 버전이 오르지 않는다."""
+        Record.objects.filter(id=IDS[0]).update(employee_name=self.NAME)
+        before = Record.objects.filter(id=IDS[0]).values().get()
+        log, sheet = self.preview(self.export())
+        self.apply(log, sheet, {})
+        assert Record.objects.filter(id=IDS[0]).values().get() == before
+
+
+class StoredFileCases(ExcelCase):
+    """B20261221084755-03 A04-03: 보관한 파일이 없거나 깨졌어도 반영 API 는 500 이 아니다."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.api = APIClient(raise_request_exception=False)
+
+    def uploaded(self) -> str:
+        file = SimpleUploadedFile(FILE_NAME, self.export(), content_type=XLSX)
+        body = self.api.post("/api/v1/core/imports", {"file": file, "form": "records"}).json()
+        return str(body["id"])
+
+    def post_apply(self, log_id: str) -> Any:
+        return self.api.post(f"/api/v1/core/imports/{log_id}/apply", {}, format="json")
+
+    def test_corrupt_stored_file_is_400_validation_error(self) -> None:
+        """B20261221084755-03, A04-03, API-C07: 깨진 보관 파일이면 400 validation_error."""
+        log_id = self.uploaded()
+        (self.data_dir / "imports" / f"{log_id}.xlsx").write_bytes(b"not a zip")
+        response = self.post_apply(log_id)
+        assert (response.status_code, response.json()["code"]) == (400, "validation_error")
+        assert ImportLog.objects.get(id=log_id).status == ImportLog.Status.PREVIEW
+
+    def test_applied_log_is_422_br27_without_reading_the_file(self) -> None:
+        """B20261221084755-03, A04-03, BR-27, API-C07: 반영된 기록은 파일을 읽기 전에 422 BR-27."""
+        log_id = self.uploaded()
+        assert self.post_apply(log_id).status_code == 200
+        (self.data_dir / "imports" / f"{log_id}.xlsx").unlink()
+        response = self.post_apply(log_id)
+        assert (response.status_code, response.json()["br_id"]) == (422, "BR-27")
+
+
+class FileNameLengthCases(ExcelCase):
+    """B20261221084755-03 A03-04: updated_source 는 'import:' + 파일명이라 파일명은 248자까지다."""
+
+    def upload_named(self, length: int) -> Any:
+        name = "가" * (length - len(".xlsx")) + ".xlsx"
+        file = SimpleUploadedFile(name, self.export(), content_type=XLSX)
+        return APIClient().post("/api/v1/core/imports", {"file": file, "form": "records"})
+
+    def test_api_rejects_name_over_the_limit(self) -> None:
+        """B20261221084755-03, A03-04, API-C06: 249자 파일명은 400 validation_error."""
+        response = self.upload_named(NAME_LIMIT + 1)
+        assert (response.status_code, response.json()["code"]) == (400, "validation_error")
+        assert ImportLog.objects.count() == 0
+
+    def test_api_accepts_name_at_the_limit(self) -> None:
+        """B20261221084755-03, A03-04, API-C06: 248자 파일명은 받는다."""
+        assert self.upload_named(NAME_LIMIT).status_code == 201
