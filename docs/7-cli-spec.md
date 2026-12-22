@@ -114,7 +114,7 @@ sf check · edu-record · RUN-20270120-1
 **E2E 관문 선행 조건.** 아래가 없으면 `sf gate e2e`는 돌지 않고 종료 3으로 까닭과 다음 할 일을 보입니다.
 
 - `e2e/` 폴더와 `e2e/conftest.py`가 있다(프로젝트 템플릿, 아키텍처 §7.2).
-- E2E 파이썬을 찾을 수 있고, 그 파이썬에서 `import playwright, pytest`가 된다. 찾는 순서는 `sf.toml`의 `[e2e] python`(상대 경로는 프로젝트 기준) → 환경 변수 `SF_E2E_PYTHON` → 기본값 `e2e/.venv/bin/python`이다.
+- E2E 파이썬을 찾을 수 있고, 그 파이썬에서 `import playwright, pytest`가 된다. 공통 설정 규칙(§1.3, 뒤가 앞을 덮는다)대로 환경 변수 `SF_E2E_PYTHON`이 있으면 그것을, 없으면 `sf.toml`의 `[e2e] python`(상대 경로는 프로젝트 기준)을, 둘 다 없으면 기본값 `e2e/.venv/bin/python`을 쓴다.
 - 작업 폴더에 커밋하지 않은 변경이 없다.
 
 **E2E 관문 환경 변수 계약 (공장 → 프로젝트 E2E).** 공장은 pytest를 띄울 때 아래 환경을 넘기고, 프로젝트 E2E는 이 환경을 앱 서버 프로세스에 그대로 물려준다.
@@ -130,7 +130,7 @@ sf check · edu-record · RUN-20270120-1
 
 | 검사 | check_name | 통과 조건 | 실패 조건 | metric 예 |
 | --- | --- | --- | --- | --- |
-| 16 | `E2E` | pytest 전부 통과, 모든 SC에 E2E 테스트가 있음, 이번 실행의 스크린샷이 있음 | 테스트 실패. `docs/3-user-scenario.md`의 `SC-xx` 가운데 E2E 테스트가 없는 것(파일 이름 `test_scNN*.py`, 또는 테스트 이름·docstring에 `SC-NN`). `e2e/screenshots/`에 이번 실행 결과가 없음 | `SC 3개·테스트 4개 통과` |
+| 16 | `E2E` | pytest 전부 통과, 모든 SC에 E2E 테스트가 있음, 이번 실행의 스크린샷이 있음 | 테스트 실패. `docs/3-user-scenario.md`의 `SC-xx` 가운데 E2E 테스트가 없는 것(파일 이름 `test_scNN*.py`, 또는 테스트 이름·docstring에 `SC-NN`). `e2e/screenshots/`에 이번 실행 결과가 없음. 시나리오 문서에 SC가 하나도 없음 | `SC 3개·테스트 4개 통과` |
 | 15 | `외부 연결 금지(실행)` | `SF_NET_LOG`가 비어 있음 | 한 줄이라도 있음 | `외부 연결 시도 0건` |
 
 검사 15의 정적 부분(외부 주소 참조 0)은 지금처럼 이슈 관문이 check_name `외부 연결 금지`로 판정합니다. 같은 검사 번호의 정적·실행 판정은 check_name과 gate(issue·e2e)로 구분합니다.
@@ -169,7 +169,7 @@ sf run 42 · edu-record · RUN-20270120-3
 | `sf build-kit` | `--out <경로>`(기본 `build-kit/<RUN-ID>`), `--version <x.y.z>` | final 승인이 유효한 커밋에서(BR-17) 소스, Windows wheel 모음, 해시 고정 requirements, Python 설치 파일, `build.ps1`, SHA256SUMS를 만든다. wheel·화면 자원·생성 코드의 라이선스를 판정한다(BR-28) | 0 생성, 1 금지 라이선스, 2 불명 라이선스, 3 final 승인 없음 | `release`(`kit_created`), `build_kit`, `sbom_component` |
 | `build.ps1` (Windows) | `-Kit <경로>` | SHA256SUMS 확인 → 오프라인 설치(`--no-index --require-hashes`, BR-18) → 관문 재실행(검사 1~15) → PyInstaller one-folder 빌드 → 패키지 실행 시험(검사 17, 네트워크 차단) → 반입 묶음(패키지, 설명서, 고지 파일, 해시 목록). 끝에 `build-result.json`을 남긴다 | 0 성공, 1 단계 실패(멈춘 단계 표시) | 빌드 PC의 `out/`. 맥북으로 가져와 `sf evidence --import`가 공장 DB에 넣는다 |
 | `sf evidence` | `--import <build-result.json>`, `--previous <릴리스>` | 빌드 결과를 받아 해시를 맞추고(BR-19), 추적표, 관문 결과, 승인 기록, SBOM, 패키지 해시를 한 폴더와 한국어 요약 보고서(HTML 한 파일)로 묶는다. 이전 릴리스가 있으면 차이를 넣는다 | 0 생성, 1 추적 끊김(테스트에 닿지 않는 FR)·해시 불일치 | `build_result`, `gate_result`(gate=build), `release`(`ready`), `release_bundle`, `evidence_pack` |
-| `sf replay <릴리스>` | `--gate <issue·backend·build>` | 납품 커밋을 깨끗한 작업 폴더에 꺼내 검증 관문을 다시 돌리고 납품 당시 판정과 비교한다 | 0 동일, 1 차이 있음(항목별 보고) | `run`(kind=replay) |
+| `sf replay <릴리스>` | `--gate <issue·backend·e2e·build>` | 납품 커밋을 깨끗한 작업 폴더에 꺼내 검증 관문을 다시 돌리고 납품 당시 판정과 비교한다 | 0 동일, 1 차이 있음(항목별 보고) | `run`(kind=replay) |
 | `sf bench` | `--models <a,b>`, `--prompts <폴더>`, `--suite <이름>` | 기준 명세 3종을 조합별로 돌려 통과율·재시도·소요 시간·최대 메모리를 표로 낸다. 정답 테스트는 에이전트에게 보이지 않는다(AC-12.2) | 0 완료, 3 모델 서버 없음 | `run`(kind=bench), `bench/results/<날짜>.md` |
 
 **build-result.json의 내용.** 빌드 묶음 해시, 빌드 시각, PyInstaller·Python 버전, 패키지 SHA-256, 검사별 판정(검사 번호 포함), 네트워크 차단 시험 결과, 빌드 PC 메모(사람이 입력). 빌드 묶음 해시가 공장 DB의 `build_kit`과 다르면 `sf evidence --import`가 거부합니다.
@@ -225,7 +225,7 @@ sf run 42 · edu-record · RUN-20270120-3
 | --- | --- |
 | `run` | `issue`(번호), `attempt`(회차), `counted`, `branch`, `pr`(번호 또는 null), `checks`(검사 번호 → 판정) |
 | `gate backend` | `checks`(검사별 check_no, tool, tool_version, verdict, metric), `guide_path`, `review`(`notes`, `path`, `error`, `skipped`(검토하지 않은 파일의 `path`·`reason`)) |
-| `gate e2e` | `commit`(대상 커밋 해시), `checks`(검사별 check_no, name, tool, tool_version, verdict, metric, output), `scenarios`(SC별 `sc`·`tests`(테스트 파일)·`verdict`), `screenshots`(보관 경로), `blocked`(막힌 시도마다 `source`(server·browser)·`target`) |
+| `gate e2e` | `commit`(대상 커밋 해시), `checks`(검사별 check_no, name, tool, tool_version, verdict, metric, output), `scenarios`(SC별 `id`·`files`(테스트 파일)·`verdict`(pass·fail·missing, missing은 테스트 없음)), `screenshots`(보관한 스크린샷 경로 목록), `blocked`(막힌 시도마다 `net-blocked.log`의 한 줄, `server <대상>` 또는 `browser <URL>`) |
 | `status` | `plan`(완료/전체), `documents`(문서별 상태), `issues`(상태별 개수), `recent`(최근 이벤트 10개). 번호를 주면 `issue`(`number`·`task_key`·`label`·`title`·`area`·`state`·`branch`·`related`·`blocked`(멈춘 후행 이슈)·`attempts`(시도별 `seq`·`role`·`author`·`outcome`·`failed`(실패 검사 `check_no`·`name`·`metric`)·`folder`)·`detail`(마지막 시도 폴더와 파일)). 없는 번호는 종료 3 |
 | `build-kit` | `version`, `kit_path`, `sha256`, `components`(라이선스 판정별 개수) |
 | `evidence` | `pack_path`, `sha256`, `trace`(FR 수, 테스트에 닿은 FR 수), `diff_from`(이전 릴리스) |

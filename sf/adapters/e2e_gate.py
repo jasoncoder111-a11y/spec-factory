@@ -100,15 +100,18 @@ class E2EGateTools:
     # ------------------------------------------------------------ 선행 조건
 
     def _python(self) -> tuple[str, Path]:
-        """(보이는 이름, 실제 경로). sf.toml [e2e] python → SF_E2E_PYTHON → 기본값."""
+        """(보이는 이름, 실제 경로). SF_E2E_PYTHON → sf.toml [e2e] python → 기본값.
+
+        공통 설정 규칙(sf.toml → SF_* 환경 변수 → 옵션, 뒤가 덮는다)을 따른다.
+        """
+        from_env = self._environ.get(PYTHON_ENV)
+        if from_env:
+            return from_env, Path(from_env)
         config = self._root / "sf.toml"
         data = tomllib.loads(config.read_text(encoding="utf-8")) if config.is_file() else {}
         configured = data.get("e2e", {}).get("python")
         if configured:
             return str(configured), self._root / str(configured)
-        from_env = self._environ.get(PYTHON_ENV)
-        if from_env:
-            return from_env, Path(from_env)
         return DEFAULT_PYTHON, self._root / DEFAULT_PYTHON
 
     def _dirty(self) -> list[str]:

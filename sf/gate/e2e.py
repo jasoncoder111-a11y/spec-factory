@@ -113,9 +113,12 @@ def _e2e_check(run: E2ERun, scenarios: Sequence[ScenarioResult]) -> GateCheck:
     missing = [s.id for s in scenarios if s.verdict == "missing"]
     if missing:
         parts.append(f"테스트 없는 SC: {', '.join(missing)}")
+    if not scenarios:
+        parts.append("시나리오 문서에 SC 없음")
     if not run.screenshots:
         parts.append("이번 실행 스크린샷 없음")
-    failed = run.exit_code != 0 or run.tests_failed > 0 or bool(missing) or not run.screenshots
+    failed = (run.exit_code != 0 or run.tests_failed > 0 or bool(missing)
+              or not run.screenshots or not scenarios)  # fmt: skip
     return GateCheck(CHECK_E2E, E2E_CHECK_NAME, "pytest", run.tool_version,
                      "fail" if failed else "pass", ", ".join(parts), run.output_path)  # fmt: skip
 

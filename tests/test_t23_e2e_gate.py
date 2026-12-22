@@ -269,6 +269,15 @@ def test_gate_scenario_without_test_fails_check_16(
     assert metric is not None and "SC-03" in metric
 
 
+def test_gate_without_any_scenario_fails_check_16(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    """T-23, 검사 16 "모든 SC 통과": 시나리오 문서에 SC 가 하나도 없으면 통과로 보지 않는다."""
+    project = FakeE2EProject(_run(), doc="# 사용자 시나리오\n\n아직 없음\n")
+    outcome = _gate(conn, project, tmp_path)
+    assert _verdicts(outcome)[16] == "fail" and outcome.exit_code == 1
+    metric = next(c.metric for c in outcome.checks if c.check_no == 16)
+    assert metric is not None and "SC 없음" in metric
+
+
 def test_gate_without_fresh_screenshot_fails_check_16(
     conn: sqlite3.Connection, tmp_path: Path
 ) -> None:
@@ -454,14 +463,20 @@ def test_tools_uncommitted_change_is_refused(root: Path) -> None:
 
 
 def test_tools_python_resolution_order(tmp_path: Path) -> None:
-    """T-23: sf.toml [e2e] python → SF_E2E_PYTHON → e2e/.venv/bin/python 순서."""
+    """T-23: SF_E2E_PYTHON → sf.toml [e2e] python → e2e/.venv/bin/python 순서.
+
+    공통 설정 규칙(7-cli-spec §1.3: sf.toml → SF_* → 옵션, 뒤가 덮는다)을 따른다.
+    """
     both = make_project(tmp_path / "a", '\n[e2e]\npython = "tools/py"\n')
     only_env = make_project(tmp_path / "b")
     runner_a, runner_b = FakeRunner(both), FakeRunner(only_env)
     env = {"SF_E2E_PYTHON": "/opt/e2e/bin/python"}
-    _tools(both, runner_a, env).problems()
+    _tools(both, runner_a, {}).problems()
     _tools(only_env, runner_b, env).problems()
     assert Path(runner_a.calls[0][0][0]).resolve() == (both / "tools" / "py").resolve()
+    runner_c = FakeRunner(both)
+    _tools(both, runner_c, env).problems()
+    assert runner_c.calls == [] or runner_c.calls[0][0][0] == "/opt/e2e/bin/python"
     assert runner_b.calls == [] or runner_b.calls[0][0][0] == "/opt/e2e/bin/python"
     problems = _tools(only_env, runner_b, {}).problems()
     assert any("e2e/.venv/bin/python" in p for p in problems)

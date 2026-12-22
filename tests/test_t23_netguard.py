@@ -90,7 +90,7 @@ def test_guard_blocks_without_waiting_for_timeout(tmp_path: Path) -> None:
 def listener() -> Iterator[socket.socket]:
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.bind(("127.0.0.1", 0))
-    server.listen(1)
+    server.listen(8)  # 받아 주지 않고 두 번 연결하므로 대기열을 넉넉히 (macOS)
     yield server
     server.close()
 
