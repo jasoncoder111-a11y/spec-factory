@@ -6,12 +6,11 @@ DJANGO_SETTINGS_MODULE = "config.settings.dev"
 python_files = ["test_*.py"]
 addopts = "-ra"
 
-# apps/core 는 공장이 제공하고 공장 시험(T-16·T-17)이 검증하는 공통 뼈대라 재지 않는다.
-# 커버리지 80%(검사 2)는 업무 앱 코드에 적용한다.
+# 커버리지 80%(검사 2)는 업무 앱과 apps/core 에 함께 적용한다 (시범 G2-01 K-10·A08-02).
 [tool.coverage.run]
 source = ["apps"]
 branch = true
-omit = ["*/migrations/*", "*/tests/*", "apps/core/*"]
+omit = ["*/migrations/*", "*/tests/*"]
 
 [tool.coverage.report]
 show_missing = true

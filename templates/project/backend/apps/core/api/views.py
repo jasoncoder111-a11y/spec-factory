@@ -15,11 +15,13 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.core.domain import BackupFailed, RestoreFailed
+from apps.core.domain import BackupFailed, NoticesUnreadable, RestoreFailed
 from apps.core.http import ErrorSerializer, csrf_denied, error_response
 from apps.core.models import AppInfo, Backup
-from apps.core.selectors import find_backup, list_backups, read_notices
-from apps.core.services import create_backup, restore_backup, sync_app_info
+from apps.core.selectors import current_app_info, find_backup, list_backups, read_notices
+from apps.core.services import create_backup, restore_backup
+
+NO_APP_INFO = "앱 정보가 아직 기록되지 않았습니다. 앱을 다시 시작하세요."
 
 
 class AppInfoSerializer(serializers.ModelSerializer):
@@ -74,14 +76,11 @@ class InfoView(APIView):
         extensions={"x-req": ["F-17"]},
     )
     def get(self, request: Request) -> Response:
-        """T-21, API-C01: 실행 중인 앱의 정보."""
-        build: dict[str, str | int] = {
-            "app_version": settings.APP_VERSION,
-            "commit_sha": settings.COMMIT_SHA,
-            "bundle_sha256": settings.BUNDLE_SHA256,
-            "form_version": settings.FORM_VERSION,
-        }
-        return Response(AppInfoSerializer(sync_app_info(build, timezone.now())).data)
+        """T-21, API-C01: 실행 중인 앱의 정보. G2-01 A06-04: 시작 때 기록한 행을 읽기만 한다."""
+        info = current_app_info()
+        if info is None:
+            return error_response("server_error", NO_APP_INFO, 500)
+        return Response(AppInfoSerializer(info).data)
 
 
 class NoticeListView(APIView):
@@ -96,8 +95,12 @@ class NoticeListView(APIView):
         extensions={"x-req": ["F-17"]},
     )
     def get(self, request: Request) -> Response:
-        """T-21, API-C02: 고지 파일의 내용."""
-        return Response(NoticeSerializer(read_notices(settings.NOTICES_FILE), many=True).data)
+        """T-21, API-C02: 고지 파일의 내용. G2-01 A11-03: 깨진 파일은 공통 오류 형식으로 답한다."""
+        try:
+            notices = read_notices(settings.NOTICES_FILE)
+        except NoticesUnreadable as error:
+            return error_response("server_error", str(error), 500)
+        return Response(NoticeSerializer(notices, many=True).data)
 
 
 class BackupListView(APIView):

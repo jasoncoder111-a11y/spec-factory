@@ -68,6 +68,36 @@ class RestoreIncomplete(RestoreFailed):
     """되돌리다 실패했고 지금 데이터로도 돌아오지 못했다. 데이터가 그대로라고 알리지 않는다."""
 
 
+class NoticesUnreadable(Exception):
+    """오픈소스 고지 파일이 있지만 깨졌다 (G2-01, A11-01, A11-03, API-C02).
+
+    파일이 없는 것(개발 중)과 구분한다. 메시지는 사용자에게 그대로 보인다.
+    """
+
+
+@dataclass(frozen=True)
+class PcIdentity:
+    """PC 하나: 가리는 값인 설치 고유 ID 와 보이기만 하는 컴퓨터 이름 (G2-01, K-07, AC-16.4).
+
+    컴퓨터 이름은 PC 마다 같을 수 있어 같은 PC 판정에 쓰지 않는다.
+    """
+
+    id: str
+    name: str
+
+
+def as_install_id(raw: object) -> str:
+    """설치 ID 로 읽는다. UUID 글자가 아니면 "" (알 수 없음) (G2-01, K-07, AC-16.4).
+
+    이 변경 전 앱이 내보낸 파일은 _meta 의 source_pc 에 컴퓨터 이름만 있다. 그런 파일은
+    어느 PC 에서 왔는지 모르는 것으로 보고, 같은 PC 에서 받은 행으로 치지 않는다(충돌로 묻는다).
+    """
+    try:
+        return str(uuid.UUID(str(raw)))
+    except ValueError:
+        return ""
+
+
 @dataclass(frozen=True)
 class Column:
     """엑셀 열 하나: 머리글과 모델 필드 이름 (T-17, F-16).
@@ -120,12 +150,17 @@ class SheetRow:
 
 @dataclass(frozen=True)
 class SheetData:
-    """가져온 파일 전체 (T-17, AC-16.5): 양식 정보와 데이터 행."""
+    """가져온 파일 전체 (T-17, AC-16.5): 양식 정보와 데이터 행.
+
+    G2-01 K-07: source_pc 는 내보낸 PC 의 설치 ID 이고 모르면 "" 다. source_pc_name 은
+    사람이 읽을 컴퓨터 이름으로 판정에 쓰지 않는다.
+    """
 
     form_name: str
     form_version: int
     source_pc: str
     rows: tuple[SheetRow, ...]
+    source_pc_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -146,6 +181,7 @@ class ConflictChoices:
 def edited_on_both_sides(row: SheetRow, current: BaseRecord, received: Collection[str]) -> bool:
     """버전이 같고 값이 다른 행을 양쪽에서 고친 것으로 볼지 정한다 (T-21, AC-16.4, SC-06.6).
 
+    G2-01 K-07: PC 는 설치 ID 로 가린다(컴퓨터 이름 아님).
     두 PC 가 한 번씩 고치면 버전이 같아지므로 버전만으로는 알 수 없다. 파일과 같은 PC 에서
     받은 행과, 파일의 updated_at 이 DB 와 같은 행(이 DB 가 내보낸 상태)은 양쪽 수정이 아니다.
     received 는 파일과 같은 PC 에서만 받은 것이 확인된 updated_source 값들이다.
@@ -169,18 +205,32 @@ def next_row_version(file_version: int | None, current: BaseRecord | None) -> in
     return max(version, current.row_version) + 1
 
 
+def _needs_escape(text: str) -> bool:
+    """앞에 ' 를 붙여야 하는 글자: 수식 문자나 ' 로 시작한다 (B20261221084755-03, A04-02)."""
+    return text.startswith((FORMULA_PREFIX, ESCAPE_PREFIX))
+
+
 def escape_formula(value: object) -> object:
-    """= 로 시작하는 문자열을 '= 문자열로 바꾼다 (T-17, BR-27, NFR-07)."""
-    if isinstance(value, str) and value.startswith(FORMULA_PREFIX):
+    """수식 문자(=)나 ' 로 시작하는 문자열 앞에 ' 를 붙인다 (T-17, BR-27, NFR-07).
+
+    B20261221084755-03 A04-02: ' 로 시작하는 글자에도 붙여야 unescape_formula 로 되돌릴 때
+    원래 값과 같다. 예: '=주의 → ''=주의 → '=주의, ' → '' → '.
+    """
+    if isinstance(value, str) and _needs_escape(value):
         return ESCAPE_PREFIX + value
     return value
 
 
 def unescape_formula(value: object) -> object:
-    """escape_formula 로 붙인 앞 ' 를 뗀다 (T-17, BR-27)."""
-    if isinstance(value, str) and value.startswith(ESCAPE_PREFIX + FORMULA_PREFIX):
-        return value[len(ESCAPE_PREFIX) :]
-    return value
+    """escape_formula 로 붙인 앞 ' 하나를 뗀다 (T-17, BR-27).
+
+    B20261221084755-03 A04-02: ' 뒤에 수식 문자나 ' 가 올 때만 뗀다. 'x 처럼 사람이 적은
+    ' 는 escape_formula 가 붙이지 않는 모양이라 그대로 둔다.
+    """
+    if not isinstance(value, str) or not value.startswith(ESCAPE_PREFIX):
+        return value
+    rest = value[len(ESCAPE_PREFIX) :]
+    return rest if _needs_escape(rest) else value
 
 
 def export_filename(form: ExcelForm, today: date) -> str:

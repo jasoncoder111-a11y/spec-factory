@@ -1,4 +1,4 @@
-"""되돌리기 안전 테스트 (B20261221084755-01, A05-02, A05-03, A03-03, FR-08, US-08).
+"""되돌리기 안전 테스트 (B20261221084755-01, A05-02, A05-03, A03-03).
 
 값은 모두 지어낸 것이다. 쓰기 잠금 미들웨어는 DB 없이 가짜 응답 함수로 시험한다.
 """
@@ -62,7 +62,7 @@ class WriteLockMiddlewareTests(SimpleTestCase):
         return thread
 
     def test_post_waits_for_running_post_and_completes_after_it(self) -> None:
-        """B20261221084755-01, A05-02, FR-08: 쓰기 요청 중 다른 쓰기 요청은 끝날 때까지 기다린다."""
+        """B20261221084755-01, A05-02: 쓰기 요청 중 다른 쓰기 요청은 끝날 때까지 기다린다."""
         first = self._run("post", "/first")
         self.assertTrue(self.entered.wait(WAIT))
         second = self._run("post", "/second")
@@ -87,7 +87,7 @@ class WriteLockMiddlewareTests(SimpleTestCase):
         first.join(WAIT * 5)
 
     def test_post_gets_503_server_error_when_lock_wait_times_out(self) -> None:
-        """B20261221084755-01, A05-02, FR-08: 기다리다 제한 시간이 지나면 503 server_error 이다."""
+        """B20261221084755-01, A05-02: 기다리다 제한 시간이 지나면 503 server_error 이다."""
         with override_settings(WRITE_LOCK_TIMEOUT=0.1):
             first = self._run("post", "/first")
             self.assertTrue(self.entered.wait(WAIT))
@@ -119,7 +119,7 @@ class WriteLockMiddlewareTests(SimpleTestCase):
 
 class SettingsTests(SimpleTestCase):
     def test_settings_install_write_lock_middleware(self) -> None:
-        """B20261221084755-01, A05-02, FR-08: 쓰기 잠금 미들웨어가 MIDDLEWARE 에 들어 있다."""
+        """B20261221084755-01, A05-02: 쓰기 잠금 미들웨어가 MIDDLEWARE 에 들어 있다."""
         self.assertIn("apps.core.middleware.WriteLockMiddleware", settings.MIDDLEWARE)
 
     def test_sqlite_busy_timeout_is_at_least_30_seconds(self) -> None:
@@ -129,7 +129,7 @@ class SettingsTests(SimpleTestCase):
 
 
 class NewerBackupTests(TransactionTestCase):
-    """새 앱 버전이 만든 백업은 되돌리지 않는다 (A05-03, US-08)."""
+    """새 앱 버전이 만든 백업은 되돌리지 않는다 (A05-03)."""
 
     def setUp(self) -> None:
         self.data_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -153,7 +153,7 @@ class NewerBackupTests(TransactionTestCase):
         ImportLog.objects.create(file_name=name, form_name="f", form_version=1, source_pc="PC")
 
     def test_restore_rejects_backup_with_unknown_migration(self) -> None:
-        """B20261221084755-01, A05-03, US-08: 모르는 마이그레이션이 든 백업은 RestoreFailed 이다."""
+        """B20261221084755-01, A05-03: 모르는 마이그레이션이 든 백업은 RestoreFailed 이다."""
         item = self._future_backup()
         self._mark("now")
         with self.assertRaises(RestoreFailed) as caught:
@@ -161,7 +161,7 @@ class NewerBackupTests(TransactionTestCase):
         self.assertIn("새 버전", str(caught.exception))
 
     def test_rejected_restore_leaves_data_and_no_extra_backup(self) -> None:
-        """B20261221084755-01, A05-03, US-08: 거부하면 DB 는 그대로이고 직전 백업이 남지 않는다."""
+        """B20261221084755-01, A05-03: 거부하면 DB 는 그대로이고 직전 백업이 남지 않는다."""
         item = self._future_backup()
         self._mark("now")
         with self.assertRaises(RestoreFailed):
@@ -172,7 +172,7 @@ class NewerBackupTests(TransactionTestCase):
         self.assertEqual(files, {item.file_name})
 
     def test_api_reports_rejected_restore_as_existing_error_response(self) -> None:
-        """B20261221084755-01, A05-03, US-08: API-C05 는 기존 오류(500 server_error)로 답한다."""
+        """B20261221084755-01, A05-03: API-C05 는 기존 오류(500 server_error)로 답한다."""
         item = self._future_backup()
         response = self.client.post(f"/api/v1/core/backups/{item.pk}/restore")
         self.assertEqual((response.status_code, response.json()["code"]), (500, "server_error"))

@@ -1,4 +1,4 @@
-"""엑셀 가져오기·내보내기 보완의 core 동작 테스트 (B20261221084755-03, FR-07, BR-27).
+"""엑셀 가져오기·내보내기 보완의 core 동작 테스트 (B20261221084755-03, BR-27).
 
 DB 없이 내보내기 → 읽기 왕복만 본다. 값은 모두 지어낸 고정값이다.
 """
@@ -47,7 +47,7 @@ class FormulaRoundTripTests(SimpleTestCase):
                 self.assertEqual(unescape_formula(escape_formula(value)), value)
 
     def test_write_export_then_read_import_keeps_every_note(self) -> None:
-        """B20261221084755-03, A04-02, FR-07, BR-27: 내보낸 값을 다시 읽으면 값이 같다."""
+        """B20261221084755-03, A04-02, BR-27: 내보낸 값을 다시 읽으면 값이 같다."""
         form = _form()
         records = [_record(number, note) for number, note in enumerate(TRICKY, start=1)]
         # G2-01 K-07: 내보낸 PC 는 컴퓨터 이름 글자가 아니라 설치 ID 와 이름의 쌍이다.

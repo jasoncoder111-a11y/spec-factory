@@ -26,11 +26,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.domain import (
+    IMPORT_SOURCE_PREFIX,
     BackupFailed,
     BusinessRuleViolation,
     ConflictChoices,
     ExcelForm,
     FormVersionMismatch,
+    SheetData,
     UnreadableFile,
     export_filename,
 )
@@ -39,10 +41,19 @@ from apps.core.excel.workbook import has_macro, read_import, write_export, write
 from apps.core.http import ErrorSerializer, csrf_denied, error_response
 from apps.core.models import Backup, ImportLog
 from apps.core.selectors import find_import_log
-from apps.core.services import apply_import, create_backup, preview_import
+from apps.core.services import (
+    apply_import,
+    create_backup,
+    ensure_preview,
+    preview_import,
+    this_pc,
+)
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 RESOLUTIONS = ("file", "mine")
+# updated_source 는 "import:" + 파일명이고 최대 255자라 파일명 길이를 그만큼 줄인다.
+MAX_FILE_NAME = 255 - len(IMPORT_SOURCE_PREFIX)
+STORED_UNREADABLE = "보관한 파일을 읽을 수 없습니다. 다른 파일로 다시 가져오세요."
 
 
 @extend_schema_field(OpenApiTypes.BINARY)
@@ -57,9 +68,17 @@ class ImportUploadSerializer(serializers.Serializer):
     form = serializers.CharField(max_length=100)
 
     def validate_file(self, value: Any) -> Any:
-        """T-17, 7-cli-spec §7: xlsx 확장자만, 크기 상한(EXCEL_UPLOAD_MAX_BYTES) 이하만."""
+        """T-17, 7-cli-spec §7: xlsx 확장자만, 크기 상한(EXCEL_UPLOAD_MAX_BYTES) 이하만.
+
+        B20261221084755-03 A03-04: 파일명은 MAX_FILE_NAME 자까지만 받는다. 반영할 때
+        updated_source 에 "import:" + 파일명을 적으므로 더 길면 저장하지 못한다.
+        """
         if not str(value.name).lower().endswith(".xlsx"):
             raise serializers.ValidationError("xlsx 파일만 올릴 수 있습니다.")
+        if len(str(value.name)) > MAX_FILE_NAME:
+            raise serializers.ValidationError(
+                f"파일 이름이 너무 깁니다. {MAX_FILE_NAME}자 이하로 바꿔 다시 올리세요."
+            )
         if value.size > settings.EXCEL_UPLOAD_MAX_BYTES:
             limit = settings.EXCEL_UPLOAD_MAX_BYTES // (1024 * 1024)
             raise serializers.ValidationError(
@@ -125,6 +144,18 @@ def _not_found() -> Response:
 def _stored_file(log_id: uuid.UUID) -> Path:
     """업로드 파일 보관 위치: 데이터 폴더/imports (T-17, API-C06·C07)."""
     return settings.DATA_DIR / "imports" / f"{log_id}.xlsx"
+
+
+def _stored_sheet(log: ImportLog, form: ExcelForm) -> SheetData:
+    """보관한 업로드 파일을 다시 읽는다 (T-17, API-C07).
+
+    B20261221084755-03 A04-03: 파일이 없거나 깨졌거나 양식이 다르면 UnreadableFile 로 모아
+    500 대신 400 validation_error 로 답하게 한다.
+    """
+    try:
+        return read_import(_stored_file(log.id).read_bytes(), form)
+    except (OSError, UnreadableFile, FormVersionMismatch) as error:
+        raise UnreadableFile(STORED_UNREADABLE) from error
 
 
 def _backup(reason: str) -> Backup:
@@ -196,7 +227,10 @@ class ImportApplyView(APIView):
         extensions={"x-req": ["F-16"]},
     )
     def post(self, request: Request, id: uuid.UUID) -> Response:
-        """T-17, API-C07: 미리보기 상태의 기록만 한 번 반영한다(BR-27)."""
+        """T-17, API-C07: 미리보기 상태의 기록만 한 번 반영한다(BR-27).
+
+        B20261221084755-03 A04-03: 상태를 먼저 보고, 보관 파일을 읽지 못하면 400 이다.
+        """
         denied = csrf_denied(request)
         if denied is not None:
             return denied
@@ -207,12 +241,17 @@ class ImportApplyView(APIView):
         if not given.is_valid():
             return _invalid(given.errors)
         form = get_form(log.form_name)
-        sheet = read_import(_stored_file(log.id).read_bytes(), form)
         choices = ConflictChoices(given.validated_data.get("resolutions", {}))
         try:
+            ensure_preview(log)  # B20261221084755-03 A04-03: 파일을 읽기 전에 BR-27
+            sheet = _stored_sheet(log, form)
             applied = apply_import(log, form, sheet, choices, _backup)
         except BusinessRuleViolation as error:
             return error_response("business_rule_violation", error.message, 422, br_id=error.br_id)
+        except UnreadableFile as error:
+            return error_response(
+                "validation_error", str(error), 400, fields={"file": [str(error)]}
+            )
         except BackupFailed as error:
             return error_response("server_error", str(error), 500)
         return Response(ImportLogSerializer(applied).data)
@@ -248,9 +287,10 @@ def export_view(form: ExcelForm) -> Callable[[HttpRequest], HttpResponse]:
     """API-C09 업무 자원별 내보내기 뷰를 만든다 (T-17, AC-16.1, AC-16.7). 업무 앱 urls 가 연결."""
 
     def view(request: HttpRequest) -> HttpResponse:
-        """T-17, API-C09: 전체 행을 양식대로 내보낸다."""
+        """T-17, API-C09: 전체 행을 양식대로 내보낸다. G2-01 K-07: 이 설치의 ID 를 적는다."""
         rows = form.model._default_manager.all()
-        data = write_export(form, rows, platform.node(), timezone.now())
+        pc = this_pc(settings.DATA_DIR, platform.node())
+        data = write_export(form, rows, pc, timezone.now())
         return _xlsx(data, export_filename(form, timezone.localdate()))
 
     return require_GET(view)
