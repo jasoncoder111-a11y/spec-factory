@@ -191,11 +191,11 @@ gantt
 
 2단계는 화면을 붙이고, 최종 승인부터 반입 묶음까지 납품 길을 끝까지 엽니다. 네트워크를 끊은 Windows PC에서 시범 시스템이 돌아가면 v0.2가 끝납니다(2027년 3월 목표, 기획서 마일스톤 M1).
 
-- [ ] T-22 화면 이슈 실행 규칙
+- [x] T-22 화면 이슈 실행 규칙
   관련: F-06(frontend), WF-S01~WF-S06, AC-17.2, BR-24 · 의존: T-21 · 영역: fe · 복잡도: 중
   - [x] `fe` 이슈는 backend 승인이 유효할 때만 시작되고, 에이전트에는 와이어프레임 해당 부분과 통합 가이드만 넘어간다
   - [x] 템플릿·정적 파일에 외부 주소(http, CDN)가 있으면 관문 실패 (검사 15)
-  - [ ] htmx와 글꼴이 `frontend/static/`에 파일로 들어 있고 SBOM에 잡힌다
+  - [x] htmx와 글꼴이 `frontend/static/`에 파일로 들어 있고 SBOM에 잡힌다 (T-26: `packaging/notices.json`의 화면 자원·글꼴이 sbom_component의 static_asset·font로 기록된다)
   - [x] 화면 이슈는 한 이슈가 파일 몇 개만 다루도록 나눈다(파일 수 상한은 이슈 계획에 적는다). 나눈 첫 이슈 하나를 돌려 에이전트 성공 여부와 시간을 `attempt` 기록으로 남기고, 그 기록으로 다음 이슈의 크기를 정한다 (§8.1)
   - [x] 테스트 작성 단계가 끝날 때, 구현 전에 명세(스웨거)에 없는 주소·필드를 부르는 테스트와 자리표시 테스트(늘 실패하는 테스트)를 걸러낸다. 두 종류를 일부러 넣은 시험 이슈에서 둘 다 걸러지는 것을 확인한다. T-21의 첫 테스트 초안 8개에 대 보니 4개(T-02, T-05, T-06, T-08)가 걸렸고, 사람이 마무리한 테스트 21개 파일에서는 0건이었다
   - [x] 관문과 에이전트가 띄우는 하위 프로세스에 시간 제한과 개수 제한을 둔다. 자기 자신을 다시 부르는 테스트(§8.1의 T-08 사례)를 넣은 시험에서 제한에 걸려 멈추는 것을 확인한다
@@ -210,10 +210,10 @@ gantt
 - [x] T-25 스웨거 목 서버와 통합 가이드
   관련: F-13, AC-13.1~13.2 · 의존: T-19 · 영역: be · 복잡도: 하
   - [x] Prism 목 서버가 오프라인으로 뜨고, 가이드의 엔드포인트 목록이 `7-swagger.json`과 일치
-- [ ] T-26 빌드 묶음과 라이선스 판정 (sf build-kit)
+- [x] T-26 빌드 묶음과 라이선스 판정 (sf build-kit)
   관련: F-15, AC-15.6, NFR-08, BR-17, BR-18, BR-28, ERD `build_kit`·`sbom_component` · 의존: T-04, T-24 · 영역: pkg · 복잡도: 상
-  - [ ] final 승인이 유효한 커밋에서만 묶음이 생기고, 소스·Windows wheel·해시 고정 requirements·Python 설치 파일·`build.ps1`·SHA256SUMS가 들어 있다
-  - [ ] 모든 wheel과 화면 자원이 `sbom_component`에 기록되고, 금지·불명이 하나라도 있으면 중단
+  - [x] final 승인이 유효한 커밋에서만 묶음이 생기고, 소스·Windows wheel·해시 고정 requirements·Python 설치 파일·`build.ps1`·SHA256SUMS가 들어 있다. 시범 실측: 요구 파일을 Windows 대상으로 걸러 wheel 76개(약 47MB)와 `python-3.14.2-amd64.exe`를 받았다. 시범 실제 묶음은 final 승인과 라이선스 예외 승인(사람) 뒤에 만든다
+  - [x] 모든 wheel과 화면 자원이 `sbom_component`에 기록되고, 금지·불명이 하나라도 있으면 중단. 멈추면 묶음과 DB 기록 없이 판정표를 `.sf/runs/<RUN-ID>/build-kit/sbom.json`에 남긴다(sbom_component는 build_kit을 가리키므로). 조건부는 허용 목록 예외의 승인이 없으면 종료 2. 시범 판정: 허용 75·조건부 2(certifi, pathspec)·금지 2(pyinstaller류, 예외 `package` 지정과 승인으로 재판정 대상). 간접 의존성 검사가 시범에서 Windows 전용 colorama 누락을 찾아 고정했다
 - [ ] T-27 Windows 빌드 스크립트와 launcher
   관련: F-15, AC-15.1~15.5·15.7, API-C03~C05, BR-18, BR-19 · 의존: T-26 · 영역: pkg · 복잡도: 상
   - [ ] `build.ps1`이 무결성 확인 → 오프라인 설치 → 관문 재실행(검사 1~15) → PyInstaller one-folder 빌드 → 패키지 실행 시험(검사 17)을 순서대로 돌린다

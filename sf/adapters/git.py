@@ -1,7 +1,8 @@
-"""git CLI 어댑터: VersionControl(T-07, F-01)·Workspace(T-14, F-06)·ChangeHistory(T-22) 구현."""
+"""git CLI 어댑터: VersionControl(T-07)·Workspace(T-14)·ChangeHistory(T-22)·KitSource(T-26) 구현."""
 
 from __future__ import annotations
 
+import tarfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -92,8 +93,9 @@ class GitWorkspace:
                 for p, f in files.items() if f.is_file()}  # fmt: skip
 
     def commit_all(self, message: str) -> str | None:
-        """실행 기록 폴더 .sf/ 는 커밋하지 않는다(공장 기록은 공장 DB 와 .sf/runs 에만 둔다)."""
-        self._git("add", "-A", "--", ".", ":(exclude).sf")
+        """실행 기록 폴더 .sf/ 와 빌드 묶음 build-kit/ 은 커밋하지 않는다(공장 기록은 공장 DB 와
+        .sf/runs 에, 빌드 묶음은 USB 로 옮길 산출물이다, T-26)."""
+        self._git("add", "-A", "--", ".", ":(exclude).sf", ":(exclude)build-kit")
         staged = self._run(["git", "diff", "--cached", "--quiet"], self._root, None)
         if staged.returncode == 0:
             return None
@@ -102,6 +104,17 @@ class GitWorkspace:
 
     def head(self) -> str:
         return self._git("rev-parse", "HEAD")
+
+    def export(self, dest: Path) -> None:
+        """HEAD 의 추적 파일을 dest 에 푼다 (build-kit src/, T-26). 실패하면 CalledProcessError."""
+        dest.mkdir(parents=True, exist_ok=True)
+        archive = dest.with_name(dest.name + ".tar")
+        try:
+            self._git("archive", "--format=tar", "-o", str(archive), "HEAD")
+            with tarfile.open(archive) as tar:
+                tar.extractall(dest, filter="data")
+        finally:
+            archive.unlink(missing_ok=True)
 
     def find_commit(self, message: str) -> str | None:
         found = self._run(

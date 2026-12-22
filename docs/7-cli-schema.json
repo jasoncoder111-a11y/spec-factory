@@ -27,6 +27,10 @@
     {
       "if": {"properties": {"command": {"const": "approve final"}}, "required": ["command"]},
       "then": {"properties": {"data": {"$ref": "#/$defs/data_approve_final"}}}
+    },
+    {
+      "if": {"properties": {"command": {"const": "build-kit"}}, "required": ["command"]},
+      "then": {"properties": {"data": {"$ref": "#/$defs/data_build_kit"}}}
     }
   ],
   "$defs": {
@@ -123,6 +127,53 @@
               "comment": {"type": ["string", "null"]},
               "issue": {"type": ["string", "null"]}
             }
+          }
+        }
+      }
+    },
+    "data_build_kit": {
+      "description": "sf build-kit 의 data (7-cli-spec.md §5·§6, BR-17·BR-28, T-26). 선행 조건 미충족·내려받기 실패(종료 3)면 비어 있을 수 있다. 종료 1·2면 kit·sha256 없이 판정 결과까지",
+      "type": "object",
+      "dependentRequired": {
+        "components": ["commit", "version", "python", "wheels", "summary"],
+        "kit": ["sha256", "components"]
+      },
+      "additionalProperties": false,
+      "properties": {
+        "commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+        "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+        "python": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+        "kit": {"type": "string"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "wheels": {"type": "integer", "minimum": 0},
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "version", "license", "metadata_license", "source", "use", "verdict", "approved_by"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string"},
+              "version": {"type": "string"},
+              "license": {"type": ["string", "null"]},
+              "metadata_license": {"type": ["string", "null"]},
+              "source": {"enum": ["wheel", "static_asset", "generated_code", "font"]},
+              "use": {"enum": ["runtime", "build", "gate", null]},
+              "verdict": {"enum": ["allowed", "conditional", "unknown", "forbidden"]},
+              "approved_by": {"type": ["string", "null"]}
+            }
+          }
+        },
+        "summary": {
+          "type": "object",
+          "required": ["allowed", "conditional", "approved", "unknown", "forbidden"],
+          "additionalProperties": false,
+          "properties": {
+            "allowed": {"type": "integer", "minimum": 0},
+            "conditional": {"type": "integer", "minimum": 0},
+            "approved": {"type": "integer", "minimum": 0},
+            "unknown": {"type": "integer", "minimum": 0},
+            "forbidden": {"type": "integer", "minimum": 0}
           }
         }
       }

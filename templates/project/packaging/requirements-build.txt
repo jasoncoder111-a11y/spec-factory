@@ -1,0 +1,12 @@
+# {{project}} 빌드 전용 의존성 (정확한 버전 고정, T-26). 실행 의존성은 backend/requirements/base.txt.
+# 빌드 PC 의 별도 가상환경에만 설치한다. 배포 묶음에는 PyInstaller 자체가 들어가지 않는다.
+# 환경 표지(; sys_platform == ...)는 sf build-kit 이 Windows 대상으로 평가해 거른다.
+-r ../backend/requirements/base.txt
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+altgraph==0.17.5
+packaging==26.4
+setuptools==84.2.1
+macholib==1.16.4; sys_platform == "darwin"
+pefile==2024.8.26; sys_platform == "win32"
+pywin32-ctypes==0.2.3; sys_platform == "win32"

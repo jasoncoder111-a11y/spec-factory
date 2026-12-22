@@ -10,12 +10,12 @@ import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Literal
 
+from sf import licenses
 from sf.gate.protection import is_test_file
+from sf.licenses import LicenseClass
 
 COVERAGE_MIN = 80.0
-LicenseClass = Literal["allowed", "conditional", "forbidden", "unknown"]
 
 _TOTAL_RE = re.compile(r"^TOTAL\b.*?(\d+(?:\.\d+)?)%\s*$", re.M)
 _SECRET_PATTERNS = (
@@ -41,12 +41,6 @@ _SCANNED_SUFFIXES = frozenset(
      ".yml"}
 )  # fmt: skip
 _COMMENT_PREFIXES = ("#", "//", "/*", "*", ";")
-
-# pip-licenses 의 라이선스 문자열 → 허용 목록 분류 (license-allowlist.toml, NFR-08, BR-28)
-_FORBIDDEN = ("AGPL", "SSPL", "NON-COMMERCIAL", "NONCOMMERCIAL")
-_CONDITIONAL = ("LGPL", "LESSER GENERAL", "MPL", "MOZILLA")
-_ALLOWED = ("MIT", "BSD", "ISC", "APACHE", "PSF", "PYTHON SOFTWARE", "ZPL", "ZOPE", "PUBLIC DOMAIN",
-            "UNLICENSE", "CC0", "OFL", "HPND", "0BSD")  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -130,19 +124,8 @@ def trace_findings(changed: Mapping[str, str], related: Sequence[str]) -> list[S
 
 
 def classify_license(name: str) -> LicenseClass:
-    """pip-licenses 의 라이선스 이름을 허용·조건부·금지·불명으로 나눈다."""
-    upper = name.upper()
-    if not upper.strip() or upper.strip() in {"UNKNOWN", "UNKNOWN LICENSE"}:
-        return "unknown"
-    if any(word in upper for word in _FORBIDDEN):
-        return "forbidden"
-    if any(word in upper for word in _CONDITIONAL):
-        return "conditional"
-    if "GPL" in upper or "GENERAL PUBLIC" in upper:
-        return "forbidden"
-    if any(word in upper for word in _ALLOWED):
-        return "allowed"
-    return "unknown"
+    """pip-licenses 의 라이선스 이름·SPDX 식을 허용·조건부·금지·불명으로 나눈다 (sf.licenses)."""
+    return licenses.classify_license(name)
 
 
 def license_findings(packages: Iterable[tuple[str, str]]) -> Iterator[ScanFinding]:

@@ -117,8 +117,8 @@ erDiagram
 | 승인 | `approval_finding` | → approval, → review(선택), finding_text, decision, reason | 문서 승인 때 평가 지적별 기록. decision ∈ applied·not_applied. not_applied면 reason 필수 (AC-09.5) |
 | 승인 | `approval_check_item` | → approval, item_no, item_text, result, comment, → created_issue(선택) | 수동 확인 목록(BR-16). result ∈ pass·fail·skipped. skipped면 comment 필수, fail이면 새 이슈 (AC-09.6) |
 | 릴리스 | `release` | → package, version, commit_sha, → final_approval, status | (package, version) 유일. final_approval 필수 (BR-17). status는 §1.3 |
-| 릴리스 | `build_kit` | → release, path, sha256, python_version, wheel_count | release당 여러 개 가능(재빌드) |
-| 릴리스 | `sbom_component` | → build_kit, name, version, license, source, verdict | verdict ∈ allowed·conditional·forbidden·unknown. forbidden·unknown이면 묶음 생성 중단 (BR-28, AC-15.6) |
+| 릴리스 | `build_kit` | → release, path, sha256, python_version, wheel_count | release당 여러 개 가능(재빌드). sha256은 묶음 안 SHA256SUMS 파일의 해시(묶음의 다른 파일은 SHA256SUMS가 묶는다). python_version은 `sf.toml [build] python`의 x.y.z |
+| 릴리스 | `sbom_component` | → build_kit, name, version, license, source, verdict | verdict ∈ allowed·conditional·forbidden·unknown. forbidden·unknown·승인 없는 conditional이면 묶음 생성 중단이고, 이때는 이 테이블에 쓰지 않는다(판정표는 `.sf/runs/<RUN-ID>/build-kit/sbom.json`) (BR-28, AC-15.6). source: `wheel`(wheelhouse의 wheel), `static_asset`(`packaging/notices.json`의 화면 자원), `font`(같은 목록의 글꼴), `generated_code`(프로젝트 자신 1행). license는 판정에 쓴 라이선스(허용 목록 예외가 있으면 예외의 것). 쓰임(runtime·build·gate)·메타데이터 라이선스·예외 승인자는 묶음의 `sbom.json`과 `--json`에만 있다 |
 | 릴리스 | `build_result` | → build_kit, built_at, device, package_sha256, gate_verdict, smoke_verdict, imported_at | USB로 돌아온 결과 (AC-15.5, BR-19) |
 | 릴리스 | `release_bundle` | → release, → build_result, path, sha256 | release당 하나 |
 | 릴리스 | `evidence_pack` | → release, path, sha256, summary_path, → previous(선택) | previous가 있으면 차이 보고 포함 (AC-10.5) |
@@ -579,3 +579,4 @@ ERD와 코드가 어긋나면 이슈 관문이 실패합니다(F-08). 문서를 
 | v0.2 | 2026-12-17 | 정합성 수정: 문서 머리 표 통일, 기준 문서 버전 갱신, 파일명 `6-erd.md`·`schema.sql`과 다음 문서 순서(스웨거 → 실행계획) 반영. "집합체" → "애그리게이트", 애그리게이트 이름을 도메인정의서와 같게(이슈 → 작업, 납품 → 릴리스). **도메인정의서와 맞춤:** 문서 상태에 `needs_recheck`, 이슈 영역을 DB·BE·FE·PKG·QA로, 평가 테이블명 `spec_evaluation` → `review`, 릴리스 상태 열 추가, 시도에 역할·모델 프로필·프롬프트 버전 추가(`model_profile` 테이블 신설), 실행을 RUN-ID 단위로 바꾸고 관문 결과에 시도 연결, 수동 확인 목록 `approval_check_item` 신설(평가 지적과 분리), 명세 점검 기록 `spec_check` 신설(BR-05). BR → 제약조건 대응표와 BR-20 보존 트리거 추가. 데이터 도메인 정의와 상태 코드 대응표 추가. 공장 ERD를 mermaid erDiagram으로. trace_link 근거를 BR-05 → BR-22로 정정. 엑셀 파일 이름 규칙을 PRD와 같게. 업무 테이블 견본을 edu-record 예시로 바꾸고 BR → CheckConstraint 예 추가. 관문 검사를 PRD §7.2 번호와 연결. 본문 문체 통일, 오탈자(잏금) 수정 |
 | v0.2 (보완) | 2026-12-20 | §4.1 대응표의 BR-14 보완(T-22): backend 승인은 승인 커밋 뒤로 바뀐 파일도 본다. 표와 열은 바꾸지 않음 |
 | v0.2 (보완 2) | 2026-12-22 | `sf gate e2e` 반영(T-23, 사람 결정): `gate_result.gate`에 `e2e` 추가, 스키마 버전 1 → 2, §4.3 스키마 버전과 v1 → v2 업그레이드 규칙(백업 `.v1.bak`, 데이터·보존 트리거·외래 키·인덱스 유지). `schema.sql`도 같게 고침 |
+| v0.2 (보완 3) | 2026-12-22 | `sf build-kit` 반영(T-26, 사람 결정): §3 `build_kit.sha256`은 SHA256SUMS 파일의 해시, `sbom_component.source` 값의 쓰임, 묶음을 멈추면 `sbom_component`에 쓰지 않음, 쓰임(runtime·build·gate)·메타데이터 라이선스·승인자는 `sbom.json`에만. 스키마는 바꾸지 않음 |

@@ -142,6 +142,14 @@ def test_workspace_does_not_commit_run_logs(repo: Path) -> None:
     assert _git(repo, "show", "--name-only", "--format=", "HEAD") == "b.txt"
 
 
+def test_workspace_does_not_commit_build_kit(repo: Path) -> None:
+    """T-26: build-kit/ 의 빌드 묶음(USB 로 옮길 산출물)은 브랜치에 들어가지 않는다."""
+    ws = GitWorkspace(repo)
+    (repo / "build-kit" / "RUN-1").mkdir(parents=True)
+    (repo / "build-kit" / "RUN-1" / "SHA256SUMS").write_text("x", encoding="utf-8")
+    assert ws.commit_all("#1 묶음만") is None
+
+
 def test_workspace_finds_test_commit(repo: Path) -> None:
     """테스트 보호 기준: 제목으로 테스트 작성 커밋을 찾는다 (T-15)."""
     ws = GitWorkspace(repo)

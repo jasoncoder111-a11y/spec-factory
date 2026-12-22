@@ -30,6 +30,8 @@ from sf.production.ports import (
     NewAttempt,
     RunIssue,
 )
+from sf.release.domain import Component
+from sf.release.ports import FinalApprovalRecord, NewKit
 from sf.spec.ports import (
     CheckRecord,
     DocumentRecord,
@@ -805,6 +807,80 @@ class SqliteBenchRepository:
         self._conn.execute(
             "UPDATE run SET ended_at = ?, verdict = ? WHERE id = ?", (ended_at, verdict, run_id)
         )
+
+
+class SqliteReleaseRepository:
+    """릴리스 기록의 SQLite 구현 (T-26, ERD run kind=build·release·build_kit·sbom_component)."""
+
+    def __init__(self, conn: sqlite3.Connection, new_id: Callable[[], str] = _new_id) -> None:
+        self._conn = conn
+        self._new_id = new_id
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        self._conn.execute("COMMIT")
+
+    def package_id(self, name: str) -> str | None:
+        row = self._conn.execute("SELECT id FROM spec_package WHERE name = ?", (name,)).fetchone()
+        return None if row is None else str(row[0])
+
+    def final_approvals(self, commit: str) -> list[FinalApprovalRecord]:
+        """같은 시각에 든 결정은 넣은 순서(rowid)로 본다."""
+        rows = self._conn.execute(
+            "SELECT id, approver, decision, invalidated_at, decided_at FROM approval "
+            "WHERE stage = 'final' AND target_kind = 'commit' AND target_hash = ? "
+            "ORDER BY decided_at, rowid",
+            (commit,),
+        ).fetchall()
+        return [FinalApprovalRecord(*row) for row in rows]
+
+    def release_exists(self, package_id: str, version: str) -> bool:
+        row = self._conn.execute(
+            "SELECT 1 FROM release WHERE package_id = ? AND version = ?", (package_id, version)
+        ).fetchone()
+        return row is not None
+
+    def start_build_run(self, run_key: str, device: str, commit: str, started_at: str) -> str:
+        run_id = self._new_id()
+        self._conn.execute(
+            "INSERT INTO run (id, created_at, run_key, kind, device, commit_sha, started_at) "
+            "VALUES (?, ?, ?, 'build', ?, ?, ?)",
+            (run_id, started_at, run_key, device, commit, started_at),
+        )
+        return run_id
+
+    def finish_run(self, run_id: str, ended_at: str, verdict: str) -> None:
+        self._conn.execute(
+            "UPDATE run SET ended_at = ?, verdict = ? WHERE id = ?", (ended_at, verdict, run_id)
+        )
+
+    def add_kit(self, kit: NewKit, components: tuple[Component, ...], created_at: str) -> str:
+        release_id, kit_id = self._new_id(), self._new_id()
+        self._conn.execute(
+            "INSERT INTO release (id, created_at, package_id, version, commit_sha, "
+            "final_approval_id, status) VALUES (?, ?, ?, ?, ?, ?, 'kit_created')",
+            (release_id, created_at, kit.package_id, kit.version, kit.commit,
+             kit.final_approval_id),
+        )  # fmt: skip
+        self._conn.execute(
+            "INSERT INTO build_kit (id, created_at, release_id, path, sha256, python_version, "
+            "wheel_count) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (kit_id, created_at, release_id, kit.path, kit.sha256, kit.python, kit.wheel_count),
+        )
+        for c in components:
+            self._conn.execute(
+                "INSERT INTO sbom_component (id, created_at, build_kit_id, name, version, license, "
+                "source, verdict) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (self._new_id(), created_at, kit_id, c.name, c.version, c.license, c.source,
+                 c.verdict),
+            )  # fmt: skip
+        return kit_id
 
 
 class SqliteIssueDetailRepository:
