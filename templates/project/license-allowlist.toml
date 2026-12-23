@@ -4,8 +4,9 @@
 # 허용
 allowed = ["MIT", "BSD(0·2·3)", "ISC", "Apache 2.0", "PSF", "ZPL 2.1", "퍼블릭 도메인", "OFL(글꼴)"]
 
-# 조건부: 사람 승인 필요
-conditional = ["LGPL", "MPL 2.0", "GPL+예외(PyInstaller 부트로더)"]
+# 조건부: 사람 승인 필요. 도구의 GPL 은 그 부분이 실행 파일에 들어가지 않는지 확인하고 reason 에 적는다
+conditional = ["LGPL", "MPL 2.0", "GPL+예외(PyInstaller 부트로더)",
+               "GPL(납품물에 들어가지 않는 빌드·관문 도구)"]
 
 # 금지: 출처 불명도 금지와 같이 멈춘다
 forbidden = ["그 밖의 GPL", "AGPL", "SSPL", "비상업·내부 사용 한정", "출처 불명"]

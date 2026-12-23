@@ -779,14 +779,18 @@ GPLV2 = "Classifier: License :: OSI Approved :: GNU General Public License v2 (G
 BOOT = "GPL-2.0-or-later WITH Bootloader-exception"
 
 
-def test_build_kit_pyinstaller_gplv2_classifier_only_is_forbidden(
+def test_build_kit_pyinstaller_gplv2_classifier_only_needs_approval(
     world: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """T-26, 설계 §3.1: 분류자가 GPLv2 뿐인 pyinstaller 는 예외가 없으면 금지(종료 1)."""
+    """T-26, 설계 §3.1: 분류자가 GPLv2 뿐인 pyinstaller 는 예외가 없으면 멈춘다(종료 2).
+
+    T-30(사람 결정): 납품물에 들어가지 않는 빌드 도구의 GPL 은 금지가 아니라 조건부다.
+    """
     world["downloader"].wheels["pyinstaller"] = ("6.0.0", [GPLV2])
     _approve_final(world)
-    record = _stopped(world, capsys, 1)
-    assert _by_name(record)["pyinstaller"]["verdict"] == "forbidden"
+    record = _stopped(world, capsys, 2)
+    comp = _by_name(record)["pyinstaller"]
+    assert comp["verdict"] == "conditional" and comp["approved_by"] is None
 
 
 def test_build_kit_exception_license_with_approval_passes(
@@ -852,7 +856,7 @@ def test_build_kit_exception_license_still_forbidden_stops_with_1(
     _edit(
         world,
         "license-allowlist.toml",
-        ALLOWLIST + _exception("pyinstaller", "GPL-3.0-only", "이품질", "2027-02-09"),
+        ALLOWLIST + _exception("pyinstaller", "AGPL-3.0-only", "이품질", "2027-02-09"),
     )
     _approve_final(world)
     _stopped(world, capsys, 1)

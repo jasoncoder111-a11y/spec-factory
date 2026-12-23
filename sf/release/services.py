@@ -51,6 +51,7 @@ from sf.release.domain import (
     release_status_after,
     requires_dist,
     sha256sums_text,
+    shipped_uses,
     smoke_verdict,
     summary,
 )
@@ -353,8 +354,9 @@ def _missing(wheels: Sequence[_Wheel], python: str) -> list[str]:
 
 def _components(ready: _Ready, wheels: Sequence[_Wheel], project: str) -> tuple[Component, ...]:
     """wheel(이름순), notices.json 의 wheel 이 아닌 항목(쓰임 runtime), 생성 코드 1행."""
-    names = {normalize_name(w.name) for w in wheels}
-    judged = [judge_wheel(w.name, w.version, w.license, ready.uses.get(normalize_name(w.name)),
+    requires = {normalize_name(w.name): w.requires for w in wheels}
+    names, uses = set(requires), shipped_uses(ready.uses, requires, ready.python)
+    judged = [judge_wheel(w.name, w.version, w.license, uses.get(normalize_name(w.name)),
                           ready.exceptions)
               for w in sorted(wheels, key=lambda w: normalize_name(w.name))]  # fmt: skip
     for entry in ready.notices:

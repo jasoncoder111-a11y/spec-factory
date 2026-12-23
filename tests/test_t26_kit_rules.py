@@ -257,7 +257,8 @@ def test_exception_approver_matches_package_key_normalized() -> None:
 
 
 def _judge(metadata: str, rows: list[dict[str, str]]) -> Component:
-    return judge_wheel("pyinstaller", "6.0.0", metadata, "build", rows)
+    """납품물(runtime) 판정. 도구(build·gate)의 GPL 은 T-30 에서 조건부가 됐다(test_t30)."""
+    return judge_wheel("pyinstaller", "6.0.0", metadata, "runtime", rows)
 
 
 def test_judge_wheel_without_exception_uses_metadata() -> None:
@@ -269,7 +270,7 @@ def test_judge_wheel_without_exception_uses_metadata() -> None:
         "pyinstaller",
         "6.0.0",
         "wheel",
-        "build",
+        "runtime",
     )
     assert _judge("MPL-2.0", []).verdict == "conditional"
     assert _judge("MIT", []).approved_by is None

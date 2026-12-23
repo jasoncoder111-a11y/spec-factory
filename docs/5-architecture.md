@@ -174,7 +174,7 @@ layers =
 | 로그 | 시도별 프롬프트·응답·관문 출력을 `.sf/runs/<RUN-ID>/<이슈>/attempt-<n>/`에 (와이어프레임 WF-F06) | 개발 중에만 DEBUG 로그. 배포 패키지는 사용자 데이터 폴더에 오류 로그만, 개인정보·비밀값 없음 |
 | 백업 | 공장 SQLite는 명령마다 트랜잭션, GitHub가 이슈·코드의 사본 | 마이그레이션·엑셀 반영 전 자동 백업, 최근 10개 보관 (BR-25, AC-15.7) |
 | 업그레이드 | - | 새 버전 폴더를 나란히 두고 실행. 사용자 데이터 폴더는 그대로 쓴다 (AC-15.4) |
-| 라이선스 | 새 의존성은 requirements 변경 요청과 사람 승인으로만 (BR-13), 허용 목록 안에서만 (BR-28). 허용 목록은 프로젝트의 `license-allowlist.toml`이고, 예외는 `[[exception]]` 항목(`name`, `license`(사람이 확인한 라이선스), `reason`, `package`(pip 이름, 선택), `approved_by`, `approved_on`)이다. 두 승인 칸이 비면 승인 전이다. `sf build-kit`은 `package`가 같은 wheel을 예외의 `license`로 다시 판정하고, 조건부는 승인이 있어야 통과시킨다(PRD NFR-08, `7-cli-spec.md` §5) | 화면 자원(htmx, 글꼴, 아이콘)도 허용 목록 안에서만. 고지 파일은 빌드가 자동 생성 (F-17) |
+| 라이선스 | 새 의존성은 requirements 변경 요청과 사람 승인으로만 (BR-13), 허용 목록 안에서만 (BR-28). 허용 목록은 프로젝트의 `license-allowlist.toml`이고, 예외는 `[[exception]]` 항목(`name`, `license`(사람이 확인한 라이선스), `reason`, `package`(pip 이름, 선택), `approved_by`, `approved_on`)이다. 두 승인 칸이 비면 승인 전이다. `sf build-kit`은 `package`가 같은 wheel을 예외의 `license`로 다시 판정하고, 조건부는 승인이 있어야 통과시킨다. 납품물에 들어가지 않는 빌드·관문 도구의 GPL도 조건부다(PRD NFR-08, `7-cli-spec.md` §5) | 화면 자원(htmx, 글꼴, 아이콘)도 허용 목록 안에서만. 고지 파일은 빌드가 자동 생성 (F-17) |
 
 보안 검토는 교안 06의 방식대로 두 단계입니다. 정적 도구(Bandit, Opengrep 자체 규칙, pip-audit)가 먼저 판정하고, 구현에 쓰지 않은 다른 모델이 OWASP Top 10 기준으로 PR을 읽고 지적을 남깁니다. 지적은 판정이 아니라 수동 확인 항목입니다(PRD AC-09.7).
 
@@ -371,3 +371,4 @@ flowchart LR
 | v0.2 (보완 3) | 2026-12-22 | `sf build-kit` 반영(T-26, 사람 결정): §6 설정에 프로젝트 `sf.toml [build] python`·`[project] version`, 네트워크에 빌드 묶음 내려받기와 공장 캐시(`~/.cache/specfactory/`, `SF_CACHE_DIR`), 라이선스에 허용 목록 예외 형식(`package`, `approved_by`·`approved_on`). §7.2에 `packaging/requirements-build.txt`·`notices.json`·`sf.toml`·`license-allowlist.toml`을 넣고 `backend/requirements/build.txt`를 뺌, `build-kit/`을 프로젝트 안(git 추적 밖)으로 |
 | v0.2 (보완 4) | 2026-12-22 | Windows 빌드·launcher 반영(T-27): §9.1 launcher 신설(시작 순서, 이미 실행 중이면 기존 주소를 여는 결정 A10-04를 시범 launcher에서 옮김, 시작 거부, `APP_NET_GUARD=1`일 때만 켜는 네트워크 가드와 `SF_NET_LOG`, 데이터 폴더). §5 패키지 시험 행을 `e2e/` 핵심 시나리오의 패키지 대상 실행(검사 17)으로, §7.2 `launcher.py`·`build.ps1` 설명 |
 | v0.2 (보완 5) | 2026-12-22 | 반입 묶음·정보 화면 반영(T-28, F-17): §7.2 `packaging/docs/README.txt`(설명서 원본)와 `notices.json`(고지 파일·정보 화면의 원본, build-kit의 runtime wheel 검사). §9.1에 릴리스 정보 행(묶인 앱의 `_internal/packaging/release.json`을 `packaged` 설정이 읽어 정보 화면의 버전·커밋·반입 묶음 해시를 채움, 없으면 "없음") |
+| v0.2 (보완 6) | 2026-12-23 | §6 라이선스(T-30, 사람 결정): 납품물에 들어가지 않는 빌드·관문 도구의 GPL은 조건부(BR-28) |

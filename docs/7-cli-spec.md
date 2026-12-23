@@ -229,7 +229,7 @@ build-kit/<RUN-ID>/
 
 **고지 목록 검사 (F-17, AC-17.4).** wheel을 받은 뒤, 라이선스 판정 전에 `packaging/notices.json`을 검사합니다. 모든 항목에 `name`·`version`·`license` 문자열과 `text`(라이선스 전문, 빈 문자열이 아닌 문자열)가 있어야 하고, 쓰임 `runtime`인 wheel마다 정규화한 이름(소문자, `_`·`.` → `-`)과 버전이 같은 항목이 있어야 합니다. 빠지거나 버전이 다르면 종료 3으로 멈추고 묶음 폴더를 지웁니다. 빠진 항목은 `이름 버전` 목록으로 보이고, 마지막 줄은 `다음: packaging/notices.json 에 빠진 항목(name·version·license·text)을 더해 커밋한 뒤 sf build-kit`입니다.
 
-**라이선스 판정 규칙 (BR-28, PRD NFR-08).** 묶음의 모든 구성을 판정해 `sbom.json`에 적습니다. 구성마다 쓰임(`use`)을 붙여 납품물에 들어가는 것(`runtime`, base.txt)과 도구(`build`, requirements-build.txt · `gate`, dev.txt와 e2e/requirements.txt)를 구분하지만, 판정과 멈춤 규칙은 쓰임과 관계없이 같습니다. 쓰임은 `sbom.json`과 `--json`에만 있고 공장 DB에는 없습니다(ERD `sbom_component`).
+**라이선스 판정 규칙 (BR-28, PRD NFR-08).** 묶음의 모든 구성을 판정해 `sbom.json`에 적습니다. 구성마다 쓰임(`use`)을 붙여 납품물에 들어가는 것(`runtime`, base.txt)과 도구(`build`, requirements-build.txt · `gate`, dev.txt와 e2e/requirements.txt)를 구분합니다. 요구 파일에 적힌 쓰임이 도구여도, 실행용 wheel이 `Requires-Dist`로(거쳐서라도, Windows 대상 환경 기준) 요구하는 것은 `runtime`으로 바로잡습니다. 판정은 GPL 하나만 쓰임에 따라 다르고(아래), 멈춤 규칙은 쓰임과 관계없이 같습니다. 쓰임은 `sbom.json`과 `--json`에만 있고 공장 DB에는 없습니다(ERD `sbom_component`).
 
 | 구성 | source | 라이선스를 얻는 곳 |
 | --- | --- | --- |
@@ -239,6 +239,7 @@ build-kit/<RUN-ID>/
 | 생성 코드 | `generated_code` | 프로젝트 자신 1행. 라이선스 "자체 코드", 판정 `allowed` |
 
 - 라이선스 문자열은 허용 목록의 분류(`allowed` < `conditional` < `unknown` < `forbidden`)로 판정한다. SPDX 식은 `A OR B`면 가장 너그러운 쪽, `A AND B`면 가장 엄한 쪽, `X WITH <예외>`는 GPL 계열이면 `conditional`이다. 분류자가 여럿이면 OR·AND를 알 수 없으므로 가장 엄한 쪽으로 본다.
+- 쓰임이 `build`·`gate`인 도구의 GPL은 `forbidden` 대신 `conditional`이다(사람 승인 필요). `runtime`이거나 쓰임을 모르는 구성의 GPL, 도구라도 AGPL·SSPL·비상업은 `forbidden`이다. 승인하는 사람은 그 도구의 GPL 부분이 실행 파일에 들어가지 않는지 확인하고 `reason`에 적는다. 이슈 관문의 검사 10은 쓰임을 모르므로 GPL을 그대로 금지한다.
 - 예외가 판정을 대신한다: `license-allowlist.toml`의 `[[exception]]`에 `package`(pip 이름)가 같은 항목이 있으면 그 예외의 `license`(사람이 확인한 라이선스)로 다시 판정한다. 그 결과가 `forbidden`이면 그대로 금지, `allowed`면 통과, `conditional`이면 `approved_by`·`approved_on`이 모두 채워져 있어야 승인된 것으로 본다. 승인된 조건부도 판정은 `conditional` 그대로 두고 `approved_by`에 승인자를 적는다. `sbom.json`에는 예외로 다시 판정한 구성에 한해 메타데이터에서 얻은 원래 라이선스(`metadata_license`)와 판정에 쓴 라이선스(`license`, 공장 DB `sbom_component.license`와 같음)를 둘 다 남긴다. 예외 형식은 아키텍처 §6, PRD NFR-08.
 - 결과: `forbidden`이 하나라도 있으면 종료 1. 아니면 `unknown`이 하나라도 있으면 종료 2. 아니면 승인 없는 `conditional`이 하나라도 있으면 종료 2. 셋 다 없으면 묶음을 만들고 종료 0.
 - 종료 1·2면 묶음 폴더를 지워 부분 결과를 남기지 않고, 판정표는 `.sf/runs/<RUN-ID>/build-kit/sbom.json`에 남긴다. 공장 DB에는 `run`만 남는다. 종료 0이면 `release`(package, version, commit_sha, final_approval, status `kit_created`), `build_kit`(path, sha256, python_version, wheel_count), 구성마다 `sbom_component`를 한 트랜잭션으로 기록한다.
@@ -612,3 +613,4 @@ PRD의 기능 18개는 모두 명령이나 API 하나 이상으로 구현되고,
 | v0.2 (보완 6) | 2026-12-22 | 반입 묶음과 정보 화면(T-28, F-17): `sf build-kit` 묶음에 `release/`(`THIRD_PARTY_NOTICES.txt`, `licenses/`, `README.txt`, `evidence-summary.json` `sf.kit-summary.v1`), 요구 파일에 `packaging/docs/README.txt`, 고지 목록 검사(모든 항목에 `text`, runtime wheel마다 이름·버전이 같은 항목, 빠지면 종료 3). `build.ps1` 단계를 8개로(`[8/8] 반입 묶음`, 구성, `SHA256SUMS.txt`에서 자신과 `release.json` 제외, `release.json` `sf.release-info.v1`, 저장소 방식은 주의로 넘김, 끝 출력). `build-result.json`을 `sf.build-result.v2`로(`bundle`, `bundle_sha256`). 가져오기는 v2만 받고 두 필드 형식 검사(통과인데 반입 묶음이 없으면 종료 3), 통과 결과면 같은 트랜잭션에서 `release_bundle` 기록, 출력 한 줄과 §6 `evidence` data `bundle_sha256`. §8 F-17. **사용자 결정:** 반입 묶음 해시는 반입 묶음 `SHA256SUMS.txt` 파일의 sha256이고 `release.json` 한 파일만 목록에서 빠지며 설명서에 적는다(`release_bundle.sha256`과 같은 값). 증거 요약은 묶음 시점 요약(`sf build-kit`)과 Windows 빌드 결과를 `build.ps1`이 한국어 TXT 한 장으로 합친 것이고 완전한 증거 묶음은 T-29. 고지 원본은 `packaging/notices.json`이고 빠졌는지는 `sf build-kit`이 검사한다(종료 3) |
 | v0.2 (보완 7) | 2026-12-23 | 증거 묶음(T-29, F-10): §5 `sf evidence` 검사 순서와 종료 코드, 추적·사람 작성·경로 가림 규칙, 묶음 배치, 출력 예. `build-result.json`에 `bundle_sums`. §6 `trace` 필드 이름. `sf gate e2e`가 `junit.xml`을 남김 |
 | v0.2 (보완 8) | 2026-12-23 | 재현 실행(T-32, F-11): §5 `sf replay`의 순서·종료 코드 3, 납품 당시 판정의 출처(증거 묶음), 검사 17과 `--gate issue`의 처리, 출력 예. §6 `replay` data |
+| v0.2 (보완 9) | 2026-12-23 | §5 라이선스 판정 변경(T-30, 사람 결정, BR-28): 납품물에 들어가지 않는 빌드·관문 도구의 GPL은 조건부. 실행용 wheel이 요구하는 것은 도구 요구 파일에 적혀 있어도 `runtime` |
