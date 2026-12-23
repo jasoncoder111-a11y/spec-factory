@@ -4,11 +4,12 @@ T-26: 빌드 묶음의 내려받기(PyPI wheel·python.org 설치 파일), 대�
 T-27: 빌드 결과 가져오기의 공장 DB 기록(build_result·gate_result·check_result·release.status).
 T-28: 묶음 시점 증거 요약에 넣을 승인·관문 조회, 반입 묶음(release_bundle) 기록.
 T-29: 증거 묶음의 재료 조회(EvidenceRepository), 릴리스 커밋의 소스와 시험 다시 돌리기.
+T-32: 재현 실행의 기록, 납품 커밋 꺼내기, 관문 다시 돌리기.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
@@ -332,3 +333,46 @@ class EvidenceRepository(Protocol):
         ...
 
     def add_pack(self, pack: NewPack, created_at: str) -> str: ...
+
+
+# ------------------------------------------------------------------ 재현 실행 (T-32)
+
+
+class ReplayRepository(Protocol):
+    """재현 실행의 공장 DB: 증거 묶음 기록 조회와 run(kind=replay)."""
+
+    def package_id(self, name: str) -> str | None: ...
+
+    def pack(self, package_id: str, version: str | None) -> PackRecord | None: ...
+
+    def start_replay_run(self, run_key: str, device: str, commit: str, started_at: str) -> str: ...
+
+    def finish_run(self, run_id: str, ended_at: str, verdict: str) -> None: ...
+
+
+class ReplaySource(Protocol):
+    """대상 프로젝트의 git 저장소 (재현 실행)."""
+
+    def has_commit(self, commit: str) -> bool: ...
+
+    def checkout(self, dest: Path, commit: str) -> None:
+        """dest 에 commit 을 꺼낸 새 git 작업 폴더를 만든다. 원래 저장소는 바꾸지 않는다."""
+        ...
+
+
+class ReplayGates(Protocol):
+    """꺼낸 폴더(src)에서 검증 관문을 다시 돌린다. 원본 출력은 out_dir 에."""
+
+    def problems(self, src: Path, e2e: bool) -> tuple[str, ...]:
+        """이 장비에 없는 것(가상환경 등)과 갖추는 법. e2e 면 E2E 관문의 선행 조건도 본다."""
+        ...
+
+    def static_checks(
+        self, src: Path, out_dir: Path, numbers: Sequence[int]
+    ) -> tuple[GateCheckRow, ...]:
+        """PRD §7.2 검사 중 numbers 를 번호순으로 돈다."""
+        ...
+
+    def e2e(self, src: Path, out_dir: Path) -> tuple[GateCheckRow, ...]:
+        """E2E 관문(검사 15 실행·16)."""
+        ...

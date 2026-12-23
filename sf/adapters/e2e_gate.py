@@ -115,6 +115,10 @@ class E2EGateTools:
             return str(configured), self._root / str(configured)
         return DEFAULT_PYTHON, self._root / DEFAULT_PYTHON
 
+    def python(self) -> Path:
+        """E2E 파이썬의 절대 경로. 가상환경의 파이썬은 심볼릭 링크라 따라가지 않는다 (T-32)."""
+        return self._python()[1].absolute()
+
     def _dirty(self) -> list[str]:
         done = self._git("status", "--porcelain", "--untracked-files=all", "--no-renames")
         if done.returncode != 0:
