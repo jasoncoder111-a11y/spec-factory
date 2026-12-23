@@ -27,7 +27,9 @@ from apps.core.domain import (
     SheetRow,
     UnreadableFile,
     as_install_id,
+    escape_control,
     escape_formula,
+    unescape_control,
     unescape_formula,
 )
 from apps.core.models import BaseRecord, ImportLog
@@ -46,12 +48,13 @@ def _cell_value(value: object) -> object:
     """엑셀에 쓸 값: UUID 는 문자열, 시간대 있는 시각은 tz 없는 UTC, 수식은 문자열 (T-17).
 
     B20261221084755-03 A04-02: = 나 ' 로 시작하는 글자는 앞에 ' 를 붙여 _raw 가 되돌린다.
+    엑셀에 담을 수 없는 제어 문자는 _xHHHH_ 로 적고 _raw 가 되돌린다.
     """
     if isinstance(value, uuid.UUID):
         return str(value)
     if isinstance(value, datetime) and value.tzinfo is not None:
         return value.astimezone(UTC).replace(tzinfo=None)
-    return escape_formula(value)
+    return escape_control(escape_formula(value))
 
 
 def _to_bytes(book: Workbook) -> bytes:
@@ -121,7 +124,7 @@ def _raw(cell: Cell | MergedCell) -> object:
     """
     if cell.data_type == "f":
         return str(cell.value)
-    return unescape_formula(cell.value)
+    return unescape_formula(unescape_control(cell.value))
 
 
 def _convert(field: Field | ForeignObjectRel, value: object) -> object:

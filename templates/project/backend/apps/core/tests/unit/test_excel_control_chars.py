@@ -19,6 +19,7 @@ TEXTS = [
     "_x000B_",
     "_x005F_x000B_",
     "_x_x000B_",
+    "_xD800_",
     "a_x12_b",
     "=1+1\x0b",
     "'\x0b=",
@@ -32,7 +33,7 @@ TEXTS = [
 def test_text_survives_a_real_xlsx_round_trip(text: str) -> None:
     """T-17, AC-16.1: 파일로 저장했다 읽으면 원래 글자와 같다 (빈 글자는 빈 칸)."""
     book = Workbook()
-    book.worksheets[0]["A1"] = _cell_value(text)
+    book.worksheets[0]["A1"] = str(_cell_value(text))
     out = io.BytesIO()
     book.save(out)
     cell = load_workbook(io.BytesIO(out.getvalue())).worksheets[0]["A1"]
@@ -51,4 +52,5 @@ def test_unescape_reads_what_excel_saves() -> None:
     """T-17: 엑셀이 다시 저장한 소문자 표기도 읽고, 표기가 아닌 글자와 글자 아닌 값은 그대로다."""
     assert unescape_control("가_x000b_나") == "가\x0b나"
     assert unescape_control("_x12_") == "_x12_"
+    assert unescape_control("_xD800_") == "_xD800_"
     assert unescape_control(3) == 3

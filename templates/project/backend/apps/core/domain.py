@@ -3,6 +3,7 @@
 값 객체·순수 규칙 함수·도메인 예외만 둔다. models·표준 라이브러리만 import 한다.
 """
 
+import re
 import uuid
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
@@ -15,6 +16,11 @@ IMPORT_SOURCE_PREFIX = "import:"
 ROW_ERROR_KEY = "__error__"
 FORMULA_PREFIX = "="
 ESCAPE_PREFIX = "'"
+# xlsx(XML 1.0)에 담을 수 없는 글자. 탭·줄바꿈은 담을 수 있다. 엑셀은 _xHHHH_ 로 적는다.
+_CONTROL_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+# 짝 없는 서로게이트(D800~DFFF)는 DB 에 적을 수 없어 되돌리지 않는다.
+_NOTATION_RE = re.compile("_x((?![Dd][89A-Fa-f])[0-9A-Fa-f]{4})_")
+_NOTATION_START_RE = re.compile("_(?=x[0-9A-Fa-f]{4}_)")
 # 엑셀은 시각을 날짜 일련번호(실수)로 담는다. 왕복하면 밀리초로 반올림되어 최대 약 0.5ms
 # 어긋난다(실측).
 # 그 오차는 덮고, 사람이 따로 고친 두 시각이 우연히 들어올 틈은 거의 없도록 1ms 로 둔다.
@@ -231,6 +237,24 @@ def unescape_formula(value: object) -> object:
         return value
     rest = value[len(ESCAPE_PREFIX) :]
     return rest if _needs_escape(rest) else value
+
+
+def escape_control(value: object) -> object:
+    """엑셀에 담을 수 없는 글자를 엑셀 표기 _xHHHH_ 로 바꾼다 (T-17, AC-16.1).
+
+    원래 그렇게 생긴 글자는 앞 밑줄을 _x005F_ 로 바꿔, unescape_control 로 되돌리면 같다.
+    """
+    if not isinstance(value, str):
+        return value
+    marked = _NOTATION_START_RE.sub("_x005F_", value)
+    return _CONTROL_RE.sub(lambda found: f"_x{ord(found.group()):04X}_", marked)
+
+
+def unescape_control(value: object) -> object:
+    """엑셀 표기 _xHHHH_ 를 원래 글자로 되돌린다 (T-17, AC-16.1)."""
+    if not isinstance(value, str):
+        return value
+    return _NOTATION_RE.sub(lambda found: chr(int(found.group(1), 16)), value)
 
 
 def export_filename(form: ExcelForm, today: date) -> str:
