@@ -35,6 +35,10 @@
     {
       "if": {"properties": {"command": {"const": "evidence"}}, "required": ["command"]},
       "then": {"properties": {"data": {"$ref": "#/$defs/data_evidence"}}}
+    },
+    {
+      "if": {"properties": {"command": {"const": "replay"}}, "required": ["command"]},
+      "then": {"properties": {"data": {"$ref": "#/$defs/data_replay"}}}
     }
   ],
   "$defs": {
@@ -210,6 +214,47 @@
           }
         },
         "diff_from": {"type": ["string", "null"]}
+      }
+    },
+    "replay_check": {
+      "description": "검사 하나의 판정과 도구 (sf replay)",
+      "type": "object",
+      "required": ["verdict", "tool", "tool_version", "metric"],
+      "additionalProperties": false,
+      "properties": {
+        "verdict": {"enum": ["pass", "fail", "warn"]},
+        "tool": {"type": "string"},
+        "tool_version": {"type": "string"},
+        "metric": {"type": ["string", "null"]},
+        "output": {"type": "string"}
+      }
+    },
+    "data_replay": {
+      "description": "sf replay 의 data (7-cli-spec.md §5·§6, T-32, F-11). 비교 전에 멈추면(종료 1·3) 비어 있다",
+      "type": "object",
+      "dependentRequired": {"same": ["version", "commit", "pack", "checks"]},
+      "additionalProperties": false,
+      "properties": {
+        "version": {"type": "string"},
+        "commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+        "pack": {"type": "string"},
+        "same": {"type": "boolean"},
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["gate", "check_no", "name", "same", "delivered", "replayed"],
+            "additionalProperties": false,
+            "properties": {
+              "gate": {"enum": ["issue", "backend", "e2e", "build"]},
+              "check_no": {"type": "integer", "minimum": 1, "maximum": 17},
+              "name": {"type": "string"},
+              "same": {"type": ["boolean", "null"], "description": "다시 돌리지 않았으면 null"},
+              "delivered": {"$ref": "#/$defs/replay_check"},
+              "replayed": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/replay_check"}]}
+            }
+          }
+        }
       }
     },
     "item": {

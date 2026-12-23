@@ -274,6 +274,12 @@ def sha256sums_text(hashes: Mapping[str, str]) -> str:
     return "".join(f"{digest}  {path}\n" for path, digest in rows if path != SUMS_FILE)
 
 
+def listed_hashes(sums: bytes) -> dict[str, str]:
+    """`<sha256>  <경로>` 줄들 → 경로: 해시."""
+    rows = (line.split("  ", 1) for line in sums.decode("utf-8-sig").splitlines() if line)
+    return {row[1]: row[0] for row in rows if len(row) == 2}
+
+
 def lock_text(wheels: Sequence[tuple[str, str, str]]) -> str:
     """(이름, 버전, sha256) → `이름==버전 --hash=sha256:<해시>` 줄들, 이름(소문자) 순."""
     rows = sorted(wheels, key=lambda w: (w[0].lower(), w[1]))

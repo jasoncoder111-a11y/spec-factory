@@ -24,6 +24,7 @@ from sf.adapters.kit_download import PipWheelDownloader, PythonOrgFetcher
 from sf.adapters.mock_server import PrismMock
 from sf.adapters.model_server import GateReviewer, OpenAICompatibleServer, ServerReviewModel
 from sf.adapters.release_tests import BackendReleaseTests
+from sf.adapters.replay_gates import ReplayGateTools
 from sf.adapters.store import SchemaVersionError, open_store
 from sf.adapters.tools import IssueGateTools, lint_drafts
 from sf.cli.approve import ApproveOptions, render_approve, run_approve
@@ -47,6 +48,7 @@ from sf.cli.new import NewEnv, run_new
 from sf.cli.output import Report, envelope, new_run_id, render_text, save_run
 from sf.cli.plan import run_plan, run_plan_from_impact
 from sf.cli.project import CommandEnv, Project, run_project_command
+from sf.cli.replay import GATES, ReplayOptions, run_replay
 from sf.cli.review import ReviewModelConfig, ReviewOptions, render_review, run_review
 from sf.cli.run import (
     RunAdapters,
@@ -62,7 +64,7 @@ from sf.cli.status import render_status, run_issue_detail, run_status, run_times
 from sf.cli.sync import SyncLinks, run_sync
 from sf.gate.ports import BackendProject, E2EProject, Reviewer
 from sf.production.ports import BenchSuite, CodingAgent
-from sf.release.ports import PythonFetcher, ReleaseTests, WheelDownloader
+from sf.release.ports import PythonFetcher, ReleaseTests, ReplayGates, WheelDownloader
 from sf.spec.domain import DOCUMENT_KINDS
 from sf.spec.ports import ReviewModel
 
@@ -171,6 +173,11 @@ def make_release_tests(root: Path) -> ReleaseTests:
     return BackendReleaseTests(root)
 
 
+def make_replay_gates(project: Project) -> ReplayGates:
+    """재현 실행의 관문 조립 지점 (T-32)."""
+    return ReplayGateTools(project.root)
+
+
 def ask_user(prompt: str) -> str:
     """대화형 입력 조립 지점 (sf approve, T-12)."""
     return input(prompt)
@@ -188,6 +195,7 @@ __all__ = [
     "make_draft_model",
     "make_python_fetcher",
     "make_release_tests",
+    "make_replay_gates",
     "make_review_model",
     "make_run_adapters",
     "make_wheel_downloader",
@@ -246,8 +254,8 @@ def _parser() -> _Parser:
     status = commands.add_parser("status", parents=[in_project], help="진행 현황·이슈 상세")
     status.add_argument("issue", nargs="?", metavar="번호", help="이슈 번호 또는 작업 번호(T-xx)")
     status.add_argument("--time", action="store_true", help="이슈별 에이전트·사람 시간 표")
-    _add_build_kit(commands, in_project)
-    _add_evidence(commands, in_project)
+    for add in (_add_build_kit, _add_evidence, _add_replay):
+        add(commands, in_project)
     impact = commands.add_parser("impact", parents=[in_project], help="변경 영향 범위")
     impact.add_argument("item_key", metavar="ID")
     impact.add_argument("--depth", type=_positive, help="추적 링크를 따라갈 단계 수")
@@ -270,6 +278,14 @@ def _add_evidence(commands: Any, in_project: _Parser) -> None:
     )  # fmt: skip
     evidence.add_argument(
         "--previous", metavar="버전", help="차이를 견줄 이전 릴리스 (기본: 마지막 증거 묶음)"
+    )
+
+
+def _add_replay(commands: Any, in_project: _Parser) -> None:
+    replay = commands.add_parser("replay", parents=[in_project], help="납품 커밋의 관문 재현")
+    replay.add_argument("version", metavar="릴리스", help="증거 묶음이 있는 릴리스 버전")
+    replay.add_argument(
+        "--gate", choices=GATES, help="이 관문만 (기본: 증거 묶음에 있는 관문 모두)"
     )
 
 
@@ -498,6 +514,16 @@ def make_bench_suite(folder: Path) -> BenchSuite:
     return FolderSuite(folder, TEMPLATE_ROOT / "opencode.json")
 
 
+def _replay(args: argparse.Namespace) -> int:
+    options = ReplayOptions(args.version, args.gate, lambda p: make_replay_gates(p), _now)
+    return run_project_command(
+        "replay",
+        args.project,
+        _env(args),
+        lambda report, project, conn: run_replay(report, project, conn, options),
+    )
+
+
 def _bench(args: argparse.Namespace) -> int:
     started = _now()
     report = Report("bench", "factory", new_run_id(RUNS_DIR, started.astimezone().date()), started)
@@ -563,6 +589,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "impact": _impact,
         "build-kit": _build_kit,
         "evidence": _evidence,
+        "replay": _replay,
     }
     if args.command in commands:
         return commands[args.command](args)

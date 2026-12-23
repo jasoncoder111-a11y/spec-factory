@@ -116,6 +116,12 @@ class GitWorkspace:
         finally:
             archive.unlink(missing_ok=True)
 
+    def checkout(self, dest: Path, commit: str) -> None:
+        """commit 을 꺼낸 새 작업 폴더 (재현 실행, T-32). 객체를 빌려 쓰는 복제라 원래 저장소에는
+        작업 폴더 목록도 브랜치도 남지 않는다. 실패하면 CalledProcessError."""
+        self._git("clone", "-q", "--shared", "--no-checkout", str(self._root), str(dest))
+        self._git("-C", str(dest), "checkout", "-q", "--detach", commit)
+
     def has_commit(self, commit: str) -> bool:
         return self._commit_of(commit) is not None
 
