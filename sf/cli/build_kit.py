@@ -26,6 +26,7 @@ from sf.release.domain import (
     summary,
 )
 from sf.release.ports import PythonFetcher, WheelDownloader
+from sf.release.report import local_time
 from sf.release.services import KIT_DIR, KitOutcome, KitPorts, KitRequest, make_kit
 
 RECORD_DIR = "build-kit"
@@ -106,7 +107,7 @@ def _data(outcome: KitOutcome) -> dict[str, Any]:
 
 def _judged_items(project: Project, outcome: KitOutcome) -> list[Item]:
     approval = outcome.approval
-    when = f"{approval.decided_at[:10]} {approval.approver}" if approval else "-"
+    when = f"{local_time(approval.decided_at)[:10]} {approval.approver}" if approval else "-"
     detail = [_problem_line(c) for c in problem_components(outcome.components)]
     if outcome.exit_code and outcome.sbom_record is not None:
         detail.append(f"{SBOM_NOTE}{_relative(project, outcome.sbom_record)} (묶음은 지움)")
