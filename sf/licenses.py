@@ -8,6 +8,9 @@
 대문자 OR·AND·WITH 와 괄호만 연산자다(식별자 안의 소문자 or 는 아니다: GPL-2.0-or-later).
 A OR B 는 너그러운 쪽, A AND B 는 엄한 쪽(allowed < conditional < unknown < forbidden),
 "<GPL 계열> WITH <예외>" 는 conditional, 그 밖의 WITH 는 앞 식별자의 판정이다.
+
+tool=True 는 납품물에 들어가지 않는 빌드·관문 도구다. GPL 이 금지 대신 conditional(사람 승인
+필요)이 된다. AGPL·SSPL·비상업은 도구라도 금지다 (T-30, 2026-12-23 사람 결정).
 """
 
 from __future__ import annotations
@@ -27,8 +30,8 @@ _OPERATORS = frozenset({"OR", "AND", "WITH"})
 _TOKEN_RE = re.compile(r"\(|\)|[^\s()]+")
 
 
-def classify_name(name: str) -> LicenseClass:
-    """라이선스 이름 하나(SPDX 식이 아닌 것)를 낱말로 판정한다."""
+def classify_name(name: str, *, tool: bool = False) -> LicenseClass:
+    """라이선스 이름 하나(SPDX 식이 아닌 것)를 낱말로 판정한다. tool 은 모듈 설명 참조."""
     upper = name.upper()
     if not upper.strip() or upper.strip() in {"UNKNOWN", "UNKNOWN LICENSE"}:
         return "unknown"
@@ -37,7 +40,8 @@ def classify_name(name: str) -> LicenseClass:
     if any(word in upper for word in _CONDITIONAL):
         return "conditional"
     if _gpl_family(upper):
-        return "forbidden"
+        affero = any(word in upper for word in _AFFERO)
+        return "conditional" if tool and not affero else "forbidden"
     if any(word in upper for word in _ALLOWED):
         return "allowed"
     return "unknown"
@@ -76,8 +80,9 @@ class _Parser:
     """SPDX 식: or_expr = and_expr {OR and_expr}, and_expr = with_expr {AND with_expr},
     with_expr = primary [WITH 이름], primary = 이름 | ( or_expr )."""
 
-    def __init__(self, tokens: list[str]) -> None:
+    def __init__(self, tokens: list[str], tool: bool) -> None:
         self._tokens = tokens
+        self._tool = tool
         self._at = 0
 
     def _peek(self) -> str | None:
@@ -133,18 +138,18 @@ class _Parser:
             return result
         if not _is_name(token):
             raise ValueError(f"이름 자리에 {token}")
-        return classify_name(token)
+        return classify_name(token, tool=self._tool)
 
 
-def classify_license(name: str) -> LicenseClass:
+def classify_license(name: str, *, tool: bool = False) -> LicenseClass:
     """라이선스 이름 또는 SPDX 식을 허용·조건부·금지·불명으로 나눈다.
 
     연산자가 없으면 이름 판정 그대로다. 식이 깨져 있으면 문자열 전체를 이름으로 판정한다.
     """
     tokens = _tokens(name)
     if not any(t in _OPERATORS or t in "()" for t in tokens):
-        return classify_name(name)
+        return classify_name(name, tool=tool)
     try:
-        return _Parser(tokens).parse()
+        return _Parser(tokens, tool).parse()
     except ValueError:
-        return classify_name(name)
+        return classify_name(name, tool=tool)

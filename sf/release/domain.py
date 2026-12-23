@@ -144,7 +144,30 @@ def missing_dependencies(
     return sorted(missing)
 
 
+def shipped_uses(
+    uses: Mapping[str, Use], requires: Mapping[str, Sequence[str]], python: str
+) -> dict[str, Use]:
+    """요구 파일의 쓰임에서, 실행용이 거쳐서라도 요구하는 것을 모두 runtime 으로 바로잡는다 (T-30).
+
+    도구의 GPL 은 조건부라서, 납품물이 쓰는 것을 도구 요구 파일에만 적어 금지를 피할 수 없게 한다.
+    이름은 모두 정규화한 것, requires 는 wheel 이름 → Requires-Dist 줄들.
+    """
+    found = dict(uses)
+    waiting = [name for name, use in uses.items() if use == "runtime"]
+    seen: set[str] = set()
+    while waiting:
+        name = waiting.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        found[name] = "runtime"
+        waiting += missing_dependencies(requires.get(name, ()), (), python)
+    return found
+
+
 # ---------------------------------------------------------------- 라이선스 판정 (BR-28)
+
+TOOL_USES: frozenset[Use | None] = frozenset({"build", "gate"})
 
 
 def _matching(
@@ -179,14 +202,15 @@ def judge_component(
 ) -> Component:
     """구성 하나를 판정한다. package 가 같은 예외가 있으면 그 license 로 다시 판정한다(설계 §3.1).
 
-    조건부일 때만 승인자(두 칸 채운 예외)를 적는다.
+    조건부일 때만 승인자(두 칸 채운 예외)를 적는다. 쓰임이 도구(build·gate)면 GPL 은 조건부다.
+    쓰임을 모르면(None) 납품물처럼 엄하게 본다.
     """
     source, use = kind
     matched = _matching(name, exceptions)
     license_name, original = found_license, None
     if matched:
         license_name, original = str(matched[0].get("license") or ""), found_license
-    verdict: Verdict = classify_license(license_name)
+    verdict: Verdict = classify_license(license_name, tool=use in TOOL_USES)
     approver = exception_approver(name, exceptions) if verdict == "conditional" else None
     return Component(name, version, license_name, source, use, verdict, approver, original)
 
