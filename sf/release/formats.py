@@ -147,6 +147,12 @@ def yaml_text(body: Mapping[str, Any]) -> str:
     return "\n".join(_yaml_lines(body, "")) + "\n"
 
 
+def yaml_values(text: str) -> dict[str, Any]:
+    """yaml_text 가 쓴 글의 맨 바깥 값들. 목록·사전인 열쇠는 뺀다."""
+    pairs = (line.split(": ", 1) for line in text.splitlines() if re.match(r"\w+: ", line))
+    return {key: json.loads(value) for key, value in pairs}
+
+
 def _license(component: Component) -> list[dict[str, Any]]:
     return [{"license": {"name": component.license}}] if component.license else []
 

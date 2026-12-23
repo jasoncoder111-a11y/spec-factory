@@ -119,16 +119,20 @@ class _Tools:
 
     def __init__(self, root: Path, runner: FolderRunner) -> None:
         self.root = root.resolve()
+        self.env_root = self.root  # 가상환경을 찾을 폴더. 재현 실행은 코드와 다른 폴더다 (T-32)
         self.backend = self.root / "backend" if (self.root / "backend").is_dir() else self.root
         self._run = runner
         self._versions: dict[str, str] = {}
 
     def bin(self, tool: str) -> str | None:
         """프로젝트 가상환경 → 공장 가상환경 → PATH 순으로 찾는다."""
-        for folder in (*(self.root / v for v in _VENVS), Path(sys.executable).parent):
+        for folder in (*(self.env_root / v for v in _VENVS), Path(sys.executable).parent):
             if (folder / tool).is_file():
                 return str(folder / tool)
         return shutil.which(tool)
+
+    def has_venv(self) -> bool:
+        return any((self.env_root / v / "python").is_file() for v in _VENVS)
 
     def python(self) -> str:
         return self.bin("python") or sys.executable

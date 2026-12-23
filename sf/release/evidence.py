@@ -25,6 +25,7 @@ from sf.release.domain import (
     BuildResultError,
     Component,
     bundle_sums_bytes,
+    listed_hashes,
     parse_build_result,
     sha256sums_text,
 )
@@ -196,7 +197,7 @@ def _previous(ports: PackPorts, request: PackRequest, package_id: str) -> _Previ
     except OSError:
         _stop(EXIT_PREREQUISITE, f"이전 증거 묶음의 파일이 없습니다: {folder}",
               f"{record.version} 의 증거 묶음 폴더를 되살린 뒤 {RETRY}")  # fmt: skip
-    if _sha(sums) != record.sha256 or _listed(sums).get(TRACE_JSON) != _sha(body):
+    if _sha(sums) != record.sha256 or listed_hashes(sums).get(TRACE_JSON) != _sha(body):
         _stop(EXIT_BROKEN, f"이전 증거 묶음의 해시가 다릅니다: {folder}",
               f"{record.version} 의 증거 묶음을 만든 그대로 되돌린 뒤 {RETRY}")  # fmt: skip
     if not ports.source.has_commit(record.commit):
@@ -231,19 +232,13 @@ def _read(path: Path, what: str, next_step: str) -> bytes:
 # ------------------------------------------------------------------ 해시 대조 (종료 1)
 
 
-def _listed(sums: bytes) -> dict[str, str]:
-    """`<sha256>  <경로>` 줄들 → 경로: 해시."""
-    rows = (line.split("  ", 1) for line in sums.decode("utf-8-sig").splitlines() if line)
-    return {row[1]: row[0] for row in rows if len(row) == 2}
-
-
 def _kit_files(request: PackRequest, release: ReadyRelease) -> dict[str, bytes]:
     """빌드 묶음에서 쓰는 파일(판정표, 고지 파일, 라이선스 전문). 목록과 해시가 같아야 한다."""
     kit, back = request.root / release.kit_path, f"묶음 폴더를 되살린 뒤 {RETRY}"
     sums = _read(kit / SUMS_FILE, "빌드 묶음", back)
     if _sha(sums) != release.kit_sha256:
         _stop(EXIT_BROKEN, f"빌드 묶음 {SUMS_FILE} 의 해시가 공장 DB 와 다릅니다: {kit}", REBUILD)
-    listed = _listed(sums)
+    listed = listed_hashes(sums)
     names = ["sbom.json", "release/THIRD_PARTY_NOTICES.txt",
              *(n for n in listed if n.startswith("release/licenses/"))]  # fmt: skip
     files = {name: _read(kit / name, "빌드 묶음의 파일", back) for name in names}

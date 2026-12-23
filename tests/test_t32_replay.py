@@ -47,7 +47,9 @@ class FakeGates:
             file = out_dir / f"check-{no:02d}.txt"
             file.write_text("다시 돌린 원문\n", encoding="utf-8")
             verdict = self.verdicts.get(no, "pass")
-            rows.append(GateCheckRow(no, NAMES[no], "fake", "2.0", verdict, "다시 잰 값", str(file)))
+            rows.append(
+                GateCheckRow(no, NAMES[no], "fake", "2.0", verdict, "다시 잰 값", str(file))
+            )
         return tuple(rows)
 
     def problems(self, src: Path, e2e: bool) -> tuple[str, ...]:
@@ -138,7 +140,7 @@ def test_runs_on_clean_checkout_of_delivery_commit(
 def test_each_check_runs_once_and_windows_check_is_not_replayed(
     delivered: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """backend·build 의 검사는 번호마다 한 번만 돈다. 검사 17 은 못 돌렸다고 알리고 실패가 아니다."""
+    """backend·build 의 검사는 번호마다 한 번만 돈다. 검사 17 은 주의로 알린다."""
     gates = _gates(delivered)
     out = _replay(capsys, 0, "0.1.0")
     assert gates.asked == [(1, 3, 7)] and gates.e2e_runs == 1
@@ -302,6 +304,15 @@ def test_altered_delivery_record_is_exit_1(
     gates = _gates(delivered)
     assert "해시" in _replay(capsys, 1, "0.1.0")
     assert gates.asked == [] and _replays(delivered) == []
+
+
+def test_unreadable_reproduction_is_exit_1(
+    delivered: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """재현 정보가 깨졌으면 까닭을 보이고 1 (예외로 끝나지 않는다)."""
+    (delivered["pack"] / "reproduction.yaml").write_text("version: 0.1.0\n", encoding="utf-8")
+    _gates(delivered)
+    assert "재현 정보" in _replay(capsys, 1, "0.1.0")
 
 
 def test_resealed_pack_differs_from_factory_db(
