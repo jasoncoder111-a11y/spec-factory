@@ -39,6 +39,10 @@
     {
       "if": {"properties": {"command": {"const": "replay"}}, "required": ["command"]},
       "then": {"properties": {"data": {"$ref": "#/$defs/data_replay"}}}
+    },
+    {
+      "if": {"properties": {"command": {"const": "stamp"}}, "required": ["command"]},
+      "then": {"properties": {"data": {"$ref": "#/$defs/data_stamp"}}}
     }
   ],
   "$defs": {
@@ -227,6 +231,47 @@
         "tool_version": {"type": "string"},
         "metric": {"type": ["string", "null"]},
         "output": {"type": "string"}
+      }
+    },
+    "data_stamp": {
+      "description": "sf stamp 의 data (7-cli-spec.md §4·§6, T-35, F-06). 찍기 전에 멈추면(종료 1·3) 비어 있다",
+      "type": "object",
+      "dependentRequired": {"app": ["model", "files", "slots", "untested", "left", "checks"]},
+      "additionalProperties": false,
+      "properties": {
+        "app": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+        "model": {"type": ["string", "null"]},
+        "files": {"type": "integer", "minimum": 1},
+        "slots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "passed", "tries"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string"},
+              "passed": {"type": "boolean"},
+              "tries": {"type": "integer", "minimum": 1}
+            }
+          }
+        },
+        "untested": {"type": "array", "items": {"type": "string"}},
+        "left": {"type": "array", "items": {"type": "string"}},
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["check_no", "name", "verdict", "metric", "output"],
+            "additionalProperties": false,
+            "properties": {
+              "check_no": {"enum": [1, 3, 4, 5, 6, 12]},
+              "name": {"type": "string"},
+              "verdict": {"enum": ["pass", "fail", "warn"]},
+              "metric": {"type": ["string", "null"]},
+              "output": {"type": "string"}
+            }
+          }
+        }
       }
     },
     "data_replay": {

@@ -46,7 +46,7 @@
 
 ## 2. 명령 목록
 
-명령은 16개이고, Windows 빌드 PC에서만 도는 `build.ps1`이 하나 더 있습니다. 실행 순서는 와이어프레임 §2의 명령 흐름을 따릅니다.
+명령은 17개이고, Windows 빌드 PC에서만 도는 `build.ps1`이 하나 더 있습니다. 실행 순서는 와이어프레임 §2의 명령 흐름을 따릅니다.
 
 | 명령 | 하는 일 | 모델 사용 | 기능 | 화면 | 릴리스 |
 | --- | --- | --- | --- | --- | --- |
@@ -57,6 +57,7 @@
 | `sf approve <단계>` | 문서 8종·backend·final 승인 | 아니오 | F-09 | WF-F07 | v0.1 / final은 v0.2 |
 | `sf plan` | 실행계획 → GitHub 이슈 | 아니오 | F-05 | 공통 규칙 | v0.1 |
 | `sf sync` | GitHub와 공장 DB 맞추기 | 아니오 | F-05 | 공통 규칙 | v0.1 |
+| `sf stamp <앱>` | 명세에서 업무 앱을 찍고 규칙 빈칸 채우기 | 빈칸만 | F-06, F-08 | 공통 규칙 | v1.0 |
 | `sf run [번호]` | 이슈 실행 루프 | 예 | F-06, F-07 | WF-F04 | v0.1 |
 | `sf gate backend` | 백엔드 마감 관문 | 검토 의견만 | F-07, F-08, F-13 | 공통 규칙 | v0.1 |
 | `sf gate e2e` | 화면 E2E와 네트워크 차단 실행 관문 | 아니오 | F-07, F-09 | 공통 규칙 | v0.2 |
@@ -103,11 +104,22 @@ sf check · edu-record · RUN-20270120-1
 | --- | --- | --- | --- | --- |
 | `sf plan` | `--dry-run`(만들 이슈만 보기), `--from-impact <ID>` | 승인된 `8-plan.md`의 T-xx를 GitHub 이슈로 만든다. 명세 점검을 통과한 패키지에서만 돈다(BR-05). 이미 있는 이슈는 새로 만들지 않고, 아직 대기 중이면 제목·영역·선행 작업만 고친 계획에 맞춘다. `--from-impact`는 영향 범위 후보만 이슈로 만든다(AC-18.3) | 0 완료, 3 실행계획 미승인·점검 미통과·GitHub 인증 없음 | `issue`, `issue_dependency` |
 | `sf sync` | 없음 | GitHub의 이슈·PR 상태와 공장 DB를 맞춘다. 여러 번 돌려도 결과가 같다(AC-05.5) | 0 완료, 1 충돌(양쪽 상태가 다름, 목록 표시) | `issue.synced_at` |
+| `sf stamp <앱>` | `<앱>`은 `backend/apps/` 아래의 앱 이름(영문 소문자·숫자·밑줄, `core` 제외), `--no-fill`(찍기만 하고 모델을 쓰지 않는다) | 도메인정의서·ERD·스웨거에서 모델·API·엑셀·화면 코드를 AI 없이 찍고 마이그레이션을 만든다. 정형 코드로 옮길 수 없는 업무 규칙은 `rules.py`의 빈칸으로 두고 로컬 모델이 하나씩 채운다. 빈칸이 다 차면 PRD §7.2 검사 1·3·4·5·6·12를 돌린다. 이슈·브랜치·PR은 만들지 않는다. 아래 업무 앱 찍기 규칙 | 0 통과(`--no-fill`이면 찍기 완료), 1 검사 실패·읽을 수 없는 명세·채우기 전부터 떨어지는 검사, 2 빈칸이 남음(사람 필요), 3 선행 조건 미충족·모델 서버 없음 | `.sf/runs/<RUN-ID>/stamp/`(`slots.jsonl` 빈칸별 시도와 떨어진 까닭, 검사 원문). 공장 DB에는 쓰지 않는다 |
 | `sf run [번호]` | 번호 없으면 준비된 다음 이슈, `--human --minutes <분>`(사람이 고친 커밋을 관문에, AC-06.6. 고친 시간은 필수), `--max-retry <n>`(기본 3, BR-10) | `feature-<번호>` 브랜치 → 관련 문서 부분 추출 → 계획 → 테스트 작성 → 구현 → 이슈 관문(PRD §7.2 검사 1~15) → PR. 실패하면 실패 출력을 붙여 재시도한다. 테스트는 커밋하기 전에 걸러, 명세에 없는 주소·필드나 자리표시 테스트가 있으면 그 시도를 실패로 세고 까닭(`rejected-tests.txt`)을 붙여 다시 쓰게 한다. 테스트 단계에서 쓴 구현과 "사람 필요"로 끝날 때 남은 파일은 지우지 않고 git stash에 옮긴 뒤 이름과 목록을 보인다. 다른 브랜치에 커밋하지 않은 파일이 있으면 시작하지 않는다. 하위 프로세스는 64개까지이고 넘으면 모두 멈춘다. `fe` 이슈는 backend 승인이 유효해야 시작하고, 문서는 와이어프레임의 해당 절과 통합 가이드만 넘긴다. 실행계획의 `작업:` 줄(다룰 파일·주소)은 모든 이슈에 넘긴다 | 0 PR 생성, 1 관문 실패(재시도 남음), 2 상한 초과(사람 필요), 3 backend 승인 없음·커밋하지 않은 파일 있음 | `run`(kind=run), `attempt`, `gate_result`(gate=issue), `check_result`, `.sf/runs/<RUN-ID>/<이슈>/attempt-<n>/` |
 | `sf gate backend` | `--skip-review`(검토 모델 의견 생략) | 백엔드 마감 관문: PRD §7.2 검사 1(전체 API 테스트), 5(구조 규칙), 7·8(보안), 10(라이선스), 12(문서 동기화), 14(엑셀 왕복). 검토 모델의 SOLID·OWASP 의견은 코드를 파일 묶음으로 나눠 차례로 묻고 합치며, 판정에 넣지 않고 backend 수동 확인 목록에 넣는다(AC-09.7). 일부만 검토했으면 검토하지 않은 파일과 까닭을 화면과 기록(`review.md`·`review.json`)에 남긴다. 통과하면 통합 가이드를 만든다 | 0 통과, 1 실패, 2 라이선스 불명 | `run`(kind=gate), `gate_result`(gate=backend), `check_result`, `docs/frontend-integration.md` |
 | `sf gate e2e` | 없음(공통 옵션만) | 화면 E2E 관문: PRD §7.2 검사 16(E2E)과 검사 15의 실행 부분(네트워크 차단 실행). 대상은 지금 HEAD 커밋이고, 커밋하지 않은 변경이 있으면 거부한다(판정을 커밋에 묶어 `sf approve final`이 쓴다, AC-09.4). E2E 파이썬으로 `python -m pytest -q -p no:cacheprovider e2e`를 프로젝트 루트에서 돌린다. 시간 제한·하위 프로세스 제한은 `sf run`의 관문과 같다. 앱 서버와 브라우저 양쪽에서 127.0.0.1 밖 연결을 막고 막은 시도를 기록한다(아래 환경 변수 계약). 스크린샷은 `.sf/runs/<RUN-ID>/e2e/screenshots/`로 복사해 보관한다 | 0 통과, 1 실패, 3 선행 조건 미충족(`e2e/` 없음, E2E 파이썬 없음, 커밋하지 않은 변경 있음) | `run`(kind=gate), `gate_result`(gate=e2e, 커밋 해시), `check_result` 2개(검사 15 실행, 검사 16), `.sf/runs/<RUN-ID>/e2e/`(pytest 출력, `net-blocked.log`, 스크린샷) |
 | `sf status [번호]` | `--since <날짜>`, `--time`(이슈별 에이전트·사람 시간 표) | 번호 없으면 실행계획 체크박스·문서 승인·이슈 상태·최근 관문을 한 화면에. 번호가 있으면 시도별 프롬프트·응답·실패 출력 위치 | 0 항상(읽기 전용). 없는 이슈 번호는 3(사용 오류) | 없음(읽기만). 완료 이슈는 `8-plan.md` 체크박스에 반영(AC-14.1) |
 | `sf impact <ID>` | `--depth <n>` | 명세 항목 하나에서 추적 링크를 따라 닿는 항목·코드·테스트를 보여 주고 다시 할 작업을 후보로 낸다 | 0 완료, 3 없는 ID | 없음(후보는 `sf plan --from-impact`로 이슈화) |
+
+**업무 앱 찍기 규칙 (`sf stamp`).**
+
+- **선행 조건(종료 3):** 명세 세 가지(`1-domain-definition.md`, `6-erd.md`, `7-swagger.json`)와 `backend/.venv`의 도구(python·ruff·mypy·pytest)가 있어야 한다. 같은 이름의 앱이 있는데 공장이 찍은 것이 아니면 거절한다.
+- **손으로 고친 것 보호:** 찍은 결과가 커밋하지 않은 수정과 다르면 원래 파일로 되돌리고 멈춘다(종료 3). 커밋한 수정은 덮어쓰며 git에서 되찾는다. `rules.py`에 채운 본문은 이름이 같은 빈칸으로 옮긴다.
+- **합격 시험이 먼저다:** 시험은 `backend/apps/<앱>/tests/`에 사람이 미리 둔다. 떨어지는 시험이 없는 빈칸은 맞는지 가릴 수 없으므로 모델에 맡기지 않고 남긴다.
+- **채우기:** 빈칸마다 답을 최대 4번 받는다. 형식·타입 검사와 그 빈칸 몫의 시험을 통과하고 되던 시험을 깨지 않은 답만 남긴다(BR-11). 모델 서버가 멈추면 채운 데까지 두고, 다시 실행하면 이어서 한다.
+- **모델:** `sf.toml` `[models]`의 `stamp`·`stamp_server`·`stamp_url`, 환경 변수 `SF_STAMP_URL`. 기본값은 문서 평가와 같은 서버(8082)다. localhost 주소만 받는다(NFR-03).
+- **승인:** 승인되지 않은 명세로도 찍지만 `[주의]`로 문서 이름을 보인다. 납품 쪽 관문(`sf approve backend`·`final`, `sf build-kit`)의 조건은 그대로다.
+- 진행은 표준 오류로 보인다. `--json`이면 내지 않는다.
 
 **backend 승인 확인 규칙.** `sf run`은 이슈를 고르기 전에, `sf sync`는 병합을 반영한 뒤에 backend 승인을 확인합니다. 승인한 커밋 뒤로 기본 브랜치에서 화면용 파일(도메인정의서 §4.3) 말고 다른 백엔드 파일이 바뀌었으면 승인을 무효로 하고(BR-14), 원인 파일과 다음 할 일(`sf gate backend` → `sf approve backend`)을 보입니다. 승인한 커밋을 찾을 수 없을 때도 무효로 봅니다.
 
@@ -512,6 +524,7 @@ sf replay · edu-record · RUN-20270320-1
 | 명령 | data의 주요 필드 |
 | --- | --- |
 | `run` | `issue`(번호), `attempt`(회차), `counted`, `branch`, `pr`(번호 또는 null), `checks`(검사 번호 → 판정) |
+| `stamp` | `app`, `model`(`--no-fill`이면 null), `files`(찍은 파일 수), `slots`(이번에 맡긴 빈칸별 `name`·`passed`·`tries`), `untested`(시험이 없어 맡기지 않은 빈칸), `left`(남은 빈칸), `checks`(검사별 `check_no`·`name`·`verdict`·`metric`·`output`). 찍기 전에 멈추면 비어 있다 |
 | `gate backend` | `checks`(검사별 check_no, tool, tool_version, verdict, metric), `guide_path`, `review`(`notes`, `path`, `error`, `skipped`(검토하지 않은 파일의 `path`·`reason`)) |
 | `gate e2e` | `commit`(대상 커밋 해시), `checks`(검사별 check_no, name, tool, tool_version, verdict, metric, output), `scenarios`(SC별 `id`·`files`(테스트 파일)·`verdict`(pass·fail·missing, missing은 테스트 없음)), `screenshots`(보관한 스크린샷 경로 목록), `blocked`(막힌 시도마다 `net-blocked.log`의 한 줄, `server <대상>` 또는 `browser <URL>`) |
 | `approve final` | `target`(대상 HEAD 커밋 해시), `approver`, `backend`(`commit`: 유효한 backend 승인의 커밋), `e2e`(`run_key`, `commit`), `decision`(approved·rejected), `comment`, `items`(항목별 `item_no`·`text`·`result`(pass·fail·skipped)·`comment`·`issue`(실패 항목의 새 이슈 표시 또는 null)). 선행 조건 미충족(종료 3)이면 `target`·`approver`만 있고, 이때 backend 승인을 무효로 했으면 `backend_invalidated`(`commit`, `files`, `reason`)가 더해진다 |
@@ -576,9 +589,9 @@ PRD의 기능 18개는 모두 명령이나 API 하나 이상으로 구현되고,
 | F-03 문서 평가 | `sf review` | WF-F03 | T-11 |
 | F-04 명세 점검 | `sf check` | WF-F02 | T-08, T-09 |
 | F-05 이슈 생성 | `sf plan`, `sf sync` | 공통 규칙 | T-13 |
-| F-06 이슈 실행 | `sf run` | WF-F04 | T-14, T-22 |
+| F-06 이슈 실행 | `sf run`, `sf stamp` | WF-F04 | T-14, T-22, T-35 |
 | F-07 관문과 재시도 | `sf run`, `sf gate backend`, `sf gate e2e` | WF-F04 | T-15, T-19, T-23 |
-| F-08 문서-코드 동기화 | `sf gate backend` (이슈 관문 검사 12에도 포함) | - | T-18 |
+| F-08 문서-코드 동기화 | `sf gate backend` (이슈 관문과 `sf stamp`의 검사 12에도 포함) | - | T-18, T-35 |
 | F-09 사람 승인 | `sf approve`, `sf gate e2e`(final 선행 조건) | WF-F07 | T-12, T-23, T-24 |
 | F-10 증거 묶음 | `sf evidence` | WF-F09 | T-29 |
 | F-11 재현 실행 | `sf replay` | 공통 규칙 | T-32 |
@@ -614,3 +627,4 @@ PRD의 기능 18개는 모두 명령이나 API 하나 이상으로 구현되고,
 | v0.2 (보완 7) | 2026-12-23 | 증거 묶음(T-29, F-10): §5 `sf evidence` 검사 순서와 종료 코드, 추적·사람 작성·경로 가림 규칙, 묶음 배치, 출력 예. `build-result.json`에 `bundle_sums`. §6 `trace` 필드 이름. `sf gate e2e`가 `junit.xml`을 남김 |
 | v0.2 (보완 8) | 2026-12-23 | 재현 실행(T-32, F-11): §5 `sf replay`의 순서·종료 코드 3, 납품 당시 판정의 출처(증거 묶음), 검사 17과 `--gate issue`의 처리, 출력 예. §6 `replay` data |
 | v0.2 (보완 9) | 2026-12-23 | §5 라이선스 판정 변경(T-30, 사람 결정, BR-28): 납품물에 들어가지 않는 빌드·관문 도구의 GPL은 조건부. 실행용 wheel이 요구하는 것은 도구 요구 파일에 적혀 있어도 `runtime` |
+| v0.2 (보완 10) | 2026-12-24 | `sf stamp` 신설(T-35, 사람 결정): 명령 목록·§4 상세 표와 업무 앱 찍기 규칙, §6 `stamp` data, §8 F-06·F-08. 명령 수 16 → 17 |

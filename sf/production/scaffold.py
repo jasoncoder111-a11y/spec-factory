@@ -96,7 +96,10 @@ def _check_calls(entity: Entity, entities: Sequence[Entity], values: str) -> lis
 _DELETED_NOTE = "모든 모델에 is_deleted 가 있다. 참이면 삭제 표시된 행이다."
 
 
-_DAYS_NOTE = "날짜 열에 날 수 열을 더할 때는 add_days(날짜 식, 날 수 식) 을 쓴다."
+_DAYS_NOTE = (
+    "날짜 열에 날 수 열을 더할 때는 add_days(날짜 식, 날 수 식) 을 쓴다. "
+    "식은 <, > 로 비교할 수 없다. annotate 로 이름을 붙인 뒤 이름__lt=값 처럼 비교한다."
+)
 
 
 def _docstring(lines: Sequence[str], indent: str = "    ") -> str:
@@ -376,6 +379,15 @@ def render_queries(app: str, entities: Sequence[Entity]) -> str:
     return _module("목록·검색·조회.", imports, blocks)
 
 
+def _reference_notes(entity: Entity, entities: Sequence[Entity]) -> list[str]:
+    models = {other.table: other.model for other in entities}
+    return [
+        f"{c.name} 값은 번호가 아니라 {models[c.target]} 객체다. 다시 조회하지 않는다."
+        for c in entity.columns
+        if c.target in models
+    ]
+
+
 def _check_slots(entity: Entity, entities: Sequence[Entity]) -> list[str]:
     if not (_can_create(entity) or entity.update_api):
         return []
@@ -392,6 +404,7 @@ def _check_slots(entity: Entity, entities: Sequence[Entity]) -> list[str]:
                 f"{entity.name} 은 바꾸기 전 값, changes 는 바꿀 값(필드 이름 → 값)이다.",
                 f"등록이면 {entity.name}._state.adding 이 참이고 둘 다 새 값이다. 저장된 뒤의 값은",
                 f'changes.get("필드", {entity.name}.필드) 로 얻는다.',
+                *_reference_notes(entity, entities),
                 "어기면 BusinessRuleViolation 을 낸다.",
                 f'문구: "{rule.message}"' if rule.message else "",
                 f'br_id: "{rule.br}"',
