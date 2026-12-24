@@ -135,3 +135,12 @@ def test_slot_tells_how_to_get_today(files: dict[str, str]) -> None:
     slots = files["rules.py"].split("\ndef ")[1:]
     checks = [slot for slot in slots if slot.startswith("check_")]
     assert checks and all("timezone.localdate()" in slot for slot in checks)
+
+
+def test_models_keep_the_meaning_written_in_the_erd() -> None:
+    row = "| 이름 | `name` | varchar | 50 | N | - | - | |"
+    erd = _erd()
+    assert erd.count(row) == 1
+    erd = erd.replace(row, "| 이름 | `name` | varchar | 50 | N | - | - | 비우면 휴직 (BR-01) |")
+    models = render_app("courses", erd, _spec(), MESSAGES)["models.py"]
+    assert "    # 이름: 비우면 휴직\n    name = models.CharField(" in models
