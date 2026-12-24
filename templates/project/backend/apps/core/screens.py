@@ -22,7 +22,9 @@ from rest_framework.serializers import Serializer
 
 from apps.core.api.base import CONFLICT_MESSAGE, page_of
 from apps.core.domain import BusinessRuleViolation
+from apps.core.import_screens import ImportScreens
 from apps.core.models import BaseRecord
+from apps.core.system_screens import ABOUT, BACKUPS, SystemScreens
 
 CHOICE_LIMIT = 100
 YES_NO = (("true", "예"), ("false", "아니오"))
@@ -62,6 +64,7 @@ class Screen:
     update_input: type[Serializer] | None = None
     update: Callable[..., BaseRecord] | None = None
     exports: bool = False
+    imports: bool = False
 
 
 class _Refused(Exception):
@@ -130,28 +133,50 @@ class ScreenSet:
             ]
             if screen.update:
                 found.append(path(f"{name}/<uuid:pk>", self._edit(screen), name=f"{name}-edit"))
-        return found
+        imported = [s for s in self._screens.values() if s.imports]
+        needs = {s.path: tuple(self._pointed(s)) for s in imported}
+        found += ImportScreens(self._page, {s.path: s.label for s in imported}, needs).urls()
+        return found + SystemScreens(self._page).urls()
+
+    def _pointed(self, screen: Screen) -> list[str]:
+        """이 자료가 가리키는 다른 자료의 이름."""
+        targets = dict.fromkeys(i.target for i in screen.items if i.target not in ("", screen.path))
+        return [self._screens[target].label for target in targets]
 
     # --- 그리기 ---
 
     def _render(
         self, request: HttpRequest, screen: Screen, name: str, status: int = 200, **more: Any
     ) -> HttpResponse:
+        return self._page(request, name, screen.path, status, **more)
+
+    def _page(
+        self, request: HttpRequest, name: str, current: str, status: int = 200, **more: Any
+    ) -> HttpResponse:
+        """메뉴가 있는 틀에 그린다. current 는 자료 화면의 path 이거나 공통 화면의 주소 이름이다."""
         menu = [
-            {"label": s.label, "url": reverse(f"{s.path}-list"), "current": s is screen}
+            {"label": s.label, "url": reverse(f"{s.path}-list"), "current": s.path == current}
             for s in self._screens.values()
         ]
-        context = {
+        system = [
+            {"label": label, "url": reverse(url), "current": url == current}
+            for label, url in (("백업", BACKUPS), ("정보", ABOUT))
+        ]
+        context: dict[str, Any] = {
             "app_name": settings.APP_NAME,
             "app_version": settings.APP_VERSION,
             "menu": menu,
-            # 템플릿은 함수를 만나면 부르므로 Screen 을 통째로 넘기지 않는다.
-            "label": screen.label,
-            "editable": screen.update is not None,
-            "list_url": reverse(f"{screen.path}-list"),
-            **more,
+            "system_menu": system,
         }
-        return render(request, f"screens/{name}.html", context, status=status)
+        screen = self._screens.get(current)
+        if screen:
+            # 템플릿은 함수를 만나면 부르므로 Screen 을 통째로 넘기지 않는다.
+            context |= {
+                "label": screen.label,
+                "editable": screen.update is not None,
+                "list_url": reverse(f"{screen.path}-list"),
+            }
+        return render(request, f"screens/{name}.html", {**context, **more}, status=status)
 
     def _missing(self, request: HttpRequest, screen: Screen) -> HttpResponse:
         return self._render(request, screen, "missing", 404)
@@ -248,6 +273,7 @@ class ScreenSet:
                 rows=table,
                 count=page["count"],
                 invalid=not valid,
+                import_url=reverse(f"{screen.path}-import") if screen.imports else "",
                 export_url=_export_url(screen, given) if valid else "",
                 **_paging(given, page["count"], query.validated_data if valid else {}),
             )

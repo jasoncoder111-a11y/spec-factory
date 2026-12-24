@@ -1,0 +1,44 @@
+{% extends "screens/base.html" %}
+{% block title %}백업{% endblock %}
+{% block content %}
+<h1>백업</h1>
+<section aria-labelledby="data-dir-title">
+  <h2 id="data-dir-title">데이터 폴더</h2>
+  <p><span id="data-dir-path">{{ data_dir }}</span>
+    <button type="button" data-copy="#data-dir-path" data-copy-done="복사했습니다." data-copy-fail="경로를 선택했습니다. Ctrl+C로 복사하세요.">경로 복사</button></p>
+</section>
+<section aria-labelledby="backup-title">
+  <h2 id="backup-title">백업 목록</h2>
+  <p class="empty">최근 {{ keep }}개를 보관합니다.</p>
+  <p class="empty">백업은 이 PC의 데이터 폴더에만 있습니다. 중요한 자료는 USB 등 다른 곳에도 복사해 두세요.</p>
+  {% if backups %}
+  <table>
+    <caption class="empty">백업 목록</caption>
+    <thead>
+      <tr><th scope="col" class="date">시각</th><th scope="col" class="wide">까닭</th><th scope="col" class="act"><span class="empty">작업</span></th></tr>
+    </thead>
+    <tbody>
+      {% for row in backups %}
+      <tr>
+        <td class="date">{{ row.item.created_at|date:"Y-m-d H:i" }}</td>
+        <td class="wide">{{ row.reason }}</td>
+        <td class="act">
+          <form method="post" action="{% url 'restore' row.item.id %}"
+                onsubmit="return confirm('이 시점으로 되돌리시겠습니까? 되돌린 뒤에도 지금 상태로 돌아올 수 있습니다. 지금 상태는 먼저 백업됩니다.');">
+            {% csrf_token %}
+            <button type="submit">이 시점으로 되돌리기</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">아직 백업이 없습니다. [지금 백업]을 누르세요.</p>
+  {% endif %}
+  <form method="post" action="{% url 'backup-new' %}">
+    {% csrf_token %}
+    <button type="submit">지금 백업</button>
+  </form>
+</section>
+{% endblock %}

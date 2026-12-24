@@ -19,6 +19,7 @@
 <p class="actions">
   <a href="{{ list_url }}/new">{{ label }} 등록</a>
   {% if export_url %}<a href="{{ export_url }}">엑셀 내보내기</a>{% endif %}
+  {% if import_url %}<a href="{{ import_url }}">엑셀 가져오기</a>{% endif %}
 </p>
 {% if invalid %}<p role="alert">조회 조건을 확인해 주세요.</p>{% endif %}
 <table>

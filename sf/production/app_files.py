@@ -55,7 +55,7 @@ def render_app(app: str, erd: str, swagger_text: str, rules_text: str) -> dict[s
         files["excel.py"] = render_excel(app, forms, swagger)
         files["urls.py"] = with_export_url(files["urls.py"], app)
         files["apps.py"] += _READY.format(app=app)
-    files["screens.py"] = render_screens(app, entities, swagger, [f.entity for f in forms])
+    files["screens.py"] = render_screens(app, entities, swagger, forms)
     return files
 
 

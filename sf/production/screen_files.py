@@ -7,11 +7,13 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from sf.production.blueprint import DERIVED, Column, Entity, UnsupportedSpec
+from sf.production.excel_files import Form
 
 _NOTICE = "공장이 명세에서 찍은 코드다. 고칠 일은 명세에서 고친다."
 _KINDS = {"varchar": "text", "text": "long", "date": "date", "bool": "yes_no", "integer": "number"}
 _SCHEMA_KINDS = {"boolean": "yes_no", "integer": "number"}
 _ENDS = {"_from": "부터", "_to": "까지"}
+_RESERVED = {"imports", "system", "static", "api"}
 _PAGING = {"page", "page_size"}
 Schema = Mapping[str, Any]
 
@@ -117,7 +119,9 @@ def _filters(entity: Entity, by_table: Mapping[str, Entity], swagger: Schema) ->
     return items
 
 
-def _screen(entity: Entity, by_table: Mapping[str, Entity], swagger: Schema, exported: bool) -> str:
+def _screen(
+    entity: Entity, by_table: Mapping[str, Entity], swagger: Schema, form: Form | None
+) -> str:
     def listed(items: Sequence[str]) -> str:
         return "(" + "".join(f"{item}, " for item in items) + ")"
 
@@ -138,21 +142,28 @@ def _screen(entity: Entity, by_table: Mapping[str, Entity], swagger: Schema, exp
     ]
     if entity.update_api:
         lines += [f"update_input={name}UpdateSerializer", f"update=update_{one}"]
-    if exported:
+    if form:
         lines.append("exports=True")
+    if form and form.imports:
+        lines.append("imports=True")
     return f"Screen({', '.join(lines)})"
 
 
 def render_screens(
-    app: str, entities: Sequence[Entity], swagger: Schema, exported: Sequence[Entity]
+    app: str, entities: Sequence[Entity], swagger: Schema, forms: Sequence[Form]
 ) -> str:
     """화면 정의와 주소. 첫 자료의 목록이 첫 화면이다."""
     by_table = {e.table: e for e in entities}
     for entity in entities:
         missing = {c.target for c in entity.columns if c.target} - set(by_table)
+        if screen_path(entity) in _RESERVED:
+            raise UnsupportedSpec(f"{entity.table}: 공통 화면과 주소가 겹침 {screen_path(entity)}")
         if missing:
             raise UnsupportedSpec(f"{entity.table}: 화면이 없는 자료를 가리킴 {sorted(missing)}")
-    screens = "".join(f"    {_screen(e, by_table, swagger, e in exported)},\n" for e in entities)
+    by_entity = {f.entity.table: f for f in forms}
+    screens = "".join(
+        f"    {_screen(e, by_table, swagger, by_entity.get(e.table))},\n" for e in entities
+    )
     body = f"SCREENS = (\n{screens})\n\nurlpatterns = ScreenSet(SCREENS).urls()\n"
     sources = {
         "crud": r"\b(?:create|update)_\w+(?=[,)])",

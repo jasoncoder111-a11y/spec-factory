@@ -1,0 +1,83 @@
+{% extends "screens/base.html" %}
+{% block title %}엑셀 가져오기{% endblock %}
+{% block content %}
+<h1>엑셀 가져오기 미리보기</h1>
+<dl>
+  <dt>파일</dt><dd>{{ log.file_name }}</dd>
+  <dt>양식</dt><dd>{{ log.form_name }} (양식 v{{ log.form_version }})</dd>
+</dl>
+<ul aria-label="행 수 요약">
+  <li>새 행 {{ log.rows_added }}</li>
+  <li>바뀐 행 {{ log.rows_updated }}</li>
+  <li>충돌 {{ log.rows_conflict }}</li>
+  <li>오류 {{ log.rows_rejected }}</li>
+  <li>변화 없음 {{ unchanged }}</li>
+</ul>
+{% if issues %}
+<table>
+  <caption class="empty">오류 행 목록</caption>
+  <thead>
+    <tr><th scope="col" class="num">행 번호</th><th scope="col">사유</th></tr>
+  </thead>
+  <tbody>
+    {% for issue in issues %}
+    <tr><td class="num">{{ issue.row_number }}</td><td>{{ issue.message }}{% if issue.br_id %} ({{ issue.br_id }}){% endif %}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% if has_problems %}
+<p><a href="{{ issues_url }}">오류 목록 엑셀로 받기</a></p>
+{% endif %}
+{% if apply_error %}<p role="alert" class="error">{{ apply_error }}</p>{% endif %}
+{% if file_error %}<p role="alert" class="error">{{ file_error }}</p>{% endif %}
+{% if applied %}<p role="status">이미 반영한 파일입니다.</p>{% endif %}
+{% if can_apply %}
+<p class="empty">오류 행은 반영하지 않습니다. 반영 전에 자동 백업합니다.</p>
+<form method="post" action="{% url 'import-apply' log.id %}"{% if conflicts %} hx-on:change="const b=this.querySelector('button[type=submit]');b.disabled=!this.checkValidity();b.textContent=(+b.dataset.base+this.querySelectorAll('input[value=file]:checked').length)+'행 반영'" hx-on:focusin="this.dispatchEvent(new Event('change'))" hx-on:pointerenter="this.dispatchEvent(new Event('change'))"{% endif %}>
+  {% csrf_token %}
+  {% if conflicts %}<input type="hidden" name="seen" value="{{ seen }}">{% endif %}
+  {% for conflict in conflicts %}
+  <fieldset>
+    <legend>충돌 {{ forloop.counter }}/{{ forloop.revcounter0|add:forloop.counter }} · {{ conflict.row_number }}행 · {{ conflict.key_label }} {{ conflict.key }}</legend>
+    <p>{{ conflict.reason }}</p>
+    {% if conflict.note %}<p class="empty">{{ conflict.note }}</p>{% endif %}
+    <table>
+      <caption class="empty">{{ conflict.row_number }}행 값 비교</caption>
+      <thead>
+        <tr>
+          <th scope="col">항목</th>
+          <th scope="col">내 PC ({{ conflict.mine_time }} 수정)</th>
+          <th scope="col">받은 파일 ({{ conflict.file_time }} 수정)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for column in conflict.columns %}
+        <tr>
+          <th scope="row">{{ column.header }}</th>
+          <td>{{ column.mine }}</td>
+          <td>{{ column.file }}{% if column.differs %} <strong>다름</strong>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p>
+      <label><input type="radio" name="choice-{{ conflict.row_number }}" value="file" required{% if conflict.selected == "file" %} checked{% endif %}> 받은 파일 값 쓰기</label>
+      <label><input type="radio" name="choice-{{ conflict.row_number }}" value="mine" required{% if conflict.selected == "mine" %} checked{% endif %}> 내 PC 값 유지</label>
+    </p>
+  </fieldset>
+  {% endfor %}
+  {% if nothing_to_apply %}<p class="empty">반영할 행이 없습니다.</p>{% endif %}
+  <p>
+    <button type="submit" data-base="{{ apply_count }}"{% if apply_disabled %} disabled{% endif %}>{{ apply_count }}행 반영</button>
+    <a href="{{ import_url }}">다른 파일</a>
+    <a href="{{ list_url }}">취소</a>
+  </p>
+</form>
+{% else %}
+<p>
+  <a href="{{ import_url }}">다른 파일</a>
+  <a href="{{ list_url }}">취소</a>
+</p>
+{% endif %}
+{% endblock %}

@@ -15,10 +15,14 @@
     <nav aria-label="주 메뉴">
       {% for entry in menu %}<a href="{{ entry.url }}"{% if entry.current %} aria-current="page"{% endif %}>{{ entry.label }}</a>
       {% endfor %}
+      <span class="right">
+        {% for entry in system_menu %}<a href="{{ entry.url }}"{% if entry.current %} aria-current="page"{% endif %}>{{ entry.label }}</a>
+        {% endfor %}
+      </span>
     </nav>
   </header>
   <main>
-    {% for message in messages %}<p role="status">{{ message }}</p>
+    {% for message in messages %}<p role="{% if message.level_tag == "error" %}alert{% else %}status{% endif %}">{{ message }}</p>
     {% endfor %}
     {% block content %}{% endblock %}
   </main>
