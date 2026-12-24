@@ -2,6 +2,7 @@
  * 1. htmx 요청이 실패하면(4xx·5xx·연결 끊김) 화면 위에 알림을 띄운다. 무응답으로 멈추지 않게.
  * 2. 폼을 보내는 동안 같은 폼의 단추를 막아 두 번 보내지 않게 한다.
  * 3. htmx 로 입력 폼이 열리면 그 폼으로 스크롤하고 첫 입력에 초점을 둔다.
+ * 4. data-copy="#선택자" 단추는 그 요소의 글자를 클립보드에 복사한다. 못 쓰면 글자를 선택해 준다.
  */
 (function () {
   "use strict";
@@ -49,6 +50,38 @@
   });
   window.addEventListener("pageshow", function () {
     document.querySelectorAll('form[aria-busy="true"]').forEach(function (form) { busy(form, false); });
+  });
+
+  function selectText(target) {
+    var range = document.createRange();
+    range.selectNodeContents(target);
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest ? event.target.closest("[data-copy]") : null;
+    if (!button) return;
+    var target = document.querySelector(button.getAttribute("data-copy"));
+    if (!target) return;
+    var status = button.nextElementSibling;
+    if (!status || status.getAttribute("role") !== "status") {
+      status = document.createElement("span");
+      status.setAttribute("role", "status");
+      status.className = "empty";
+      button.insertAdjacentElement("afterend", status);
+    }
+    function say(text) { window.setTimeout(function () { status.textContent = text; }, 50); }
+    var text = target.textContent.trim();
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(
+        function () { say(button.getAttribute("data-copy-done")); },
+        function () { selectText(target); say(button.getAttribute("data-copy-fail")); }
+      );
+    } else {
+      selectText(target);
+      say(button.getAttribute("data-copy-fail"));
+    }
   });
 
   document.addEventListener("htmx:afterSwap", function (event) {

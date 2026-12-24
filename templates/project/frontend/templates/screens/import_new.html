@@ -1,0 +1,20 @@
+{% extends "screens/base.html" %}
+{% block title %}엑셀 가져오기{% endblock %}
+{% block content %}
+<h1>엑셀 가져오기 · {{ form_name }}</h1>
+<p>가져올 .xlsx 파일을 고르세요. 이 시스템에서 내보낸 양식만 받습니다.</p>
+{% if needs %}<p class="muted">{{ needs|join:"·" }} 자료를 먼저 가져오세요. 이 파일의 행이 그 자료를 가리킵니다.</p>{% endif %}
+<p class="muted">내보낸 파일에는 삭제 표시된 행도 들어 있습니다.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post" enctype="multipart/form-data">
+  {% csrf_token %}
+  <p>
+    <label for="import-file">파일</label>
+    <input id="import-file" type="file" name="file" accept=".xlsx">
+  </p>
+  <p>
+    <button type="submit">미리보기</button>
+    <a href="{{ list_url }}">취소</a>
+  </p>
+</form>
+{% endblock %}

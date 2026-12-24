@@ -7,6 +7,7 @@ import re
 import pytest
 
 from sf.production.app_files import render_app, wire_contract, wire_urls
+from sf.production.blueprint import UnsupportedSpec
 from tests.test_t35_app_generator import MESSAGES, _erd, _spec
 from tests.test_t35_excel_files import TEACHER, _course, _exporting, _with_forms
 
@@ -61,6 +62,18 @@ def test_same_write_functions_as_the_api(course: str) -> None:
 def test_the_excel_link_appears_only_with_a_form() -> None:
     assert "exports=True" not in _screens()
     assert _screens(_with_forms(_course(), TEACHER), _exporting()).count("exports=True") == 2
+
+
+def test_the_import_link_appears_only_for_importable_forms() -> None:
+    source = _screens(_with_forms(_course(), TEACHER), _exporting())
+    assert "imports=True" in _screen(source, "courses")
+    assert "imports=True" not in _screen(source, "teachers")
+
+
+def test_an_entity_may_not_take_the_address_of_a_shared_screen() -> None:
+    text = _spec().replace("/courses", "/imports")
+    with pytest.raises(UnsupportedSpec, match="겹침"):
+        _screens(swagger=text)
 
 
 def test_screens_are_wired_after_the_api_and_above_every_layer() -> None:
