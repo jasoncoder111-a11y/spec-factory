@@ -1,0 +1,110 @@
+"""늘 같은 모양의 규칙(기록 수 세기, 기록이 있으면 삭제 금지)은 빈칸으로 남기지 않고 찍는다."""
+
+import ast
+import json
+
+import pytest
+
+from sf.production.app_files import render_app, wire_contract
+from tests.test_t35_app_generator import MESSAGES, _erd, _spec
+
+COUNT = "삭제 표시 안 된 과정 수"
+BLOCK = "삭제 표시 안 된 과정이 있는 강사는 삭제 표시할 수 없다"
+
+
+def _render(
+    count: str = COUNT, block: str = BLOCK, message: str = "과정이 있습니다."
+) -> dict[str, str]:
+    swagger = json.loads(_spec())
+    schemas = swagger["components"]["schemas"]
+    schemas["Teacher"]["properties"]["course_count"] = {
+        "type": "integer",
+        "description": f"파생 값: {count}",
+    }
+    schemas["TeacherUpdate"] = {
+        "required": ["row_version"],
+        "properties": {
+            "row_version": {"type": "integer"},
+            "name": {"type": "string"},
+            "is_deleted": {"type": "boolean"},
+        },
+    }
+    ref = {"$ref": "#/components/schemas/TeacherUpdate"}
+    swagger["paths"]["/api/v1/teachers/{id}"] = {
+        "patch": {
+            "operationId": "API-06",
+            "requestBody": {"content": {"application/json": {"schema": ref}}},
+        }
+    }
+    erd = _erd().replace("관련: FR-02, BR-01", "관련: FR-02, BR-01, BR-04")
+    rules = f"{MESSAGES.rstrip()}\n| **BR-04** | 검증 | {block} | {message} |\n"
+    return render_app("courses", erd, json.dumps(swagger), rules)
+
+
+def _functions(source: str) -> set[str]:
+    return {node.name for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)}
+
+
+def test_known_shapes_are_stamped_and_leave_no_slot() -> None:
+    files = _render()
+    assert {"teacher_rows", "check_teacher_br_04"} <= _functions(files["fixed_rules.py"])
+    assert not {"teacher_rows", "check_teacher_br_04"} & _functions(files["rules.py"])
+    assert "NotImplementedError" not in files["fixed_rules.py"]
+    assert 'BusinessRuleViolation("과정이 있습니다.", br_id="BR-04")' in files["fixed_rules.py"]
+
+
+def test_callers_use_the_stamped_rules() -> None:
+    files = _render()
+    assert "fixed_rules.check_teacher_br_04(teacher, changes)" in files["crud.py"]
+    assert "rules.check_course_br_03(course, changes)" in files["crud.py"]
+    assert "fixed_rules.teacher_rows()" in files["queries.py"]
+
+
+def test_state_word_in_front_limits_the_rows() -> None:
+    source = _render(count="삭제 표시 안 된 모집 중 과정 수")["fixed_rules.py"]
+    rows = source.split("def teacher_rows")[1]
+    assert 'EduCourse.objects.filter(status="open")' in rows or 'status="open"' in rows
+
+
+@pytest.mark.parametrize(
+    "count", ["과정 수", "삭제 표시 안 된 인기 과정 수", "삭제 표시 안 된 과정 수의 평균"]
+)
+def test_unknown_count_stays_a_slot(count: str) -> None:
+    files = _render(count=count)
+    assert "teacher_rows" in _functions(files["rules.py"])
+    assert "rules.teacher_rows(" in files["queries.py"]
+    assert "fixed_rules.teacher_rows" not in files["queries.py"]
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "과정이 있는 강사는 삭제 표시할 수 없다",
+        "삭제 표시 안 된 과정이 있는 직원은 삭제 표시할 수 없다",
+        "삭제 표시 안 된 과정이 있는 강사는 이름을 바꿀 수 없다",
+        "삭제 표시 안 된 과정이 있는 강사는 삭제 표시할 수 없다. 관리자는 할 수 있다",
+    ],
+)
+def test_unknown_block_stays_a_slot(block: str) -> None:
+    assert "check_teacher_br_04" in _functions(_render(block=block)["rules.py"])
+
+
+def test_block_without_a_message_stays_a_slot() -> None:
+    assert "check_teacher_br_04" in _functions(_render(message="-")["rules.py"])
+
+
+def test_every_file_is_still_valid_python() -> None:
+    for source in _render().values():
+        ast.parse(source)
+
+
+def test_no_file_when_nothing_is_known() -> None:
+    files = _render(count="과정 수", block="강사는 다섯 명을 넘을 수 없다")
+    assert "fixed_rules.py" not in files and "fixed_rules" not in files["crud.py"]
+
+
+def test_contract_section_is_renewed_and_keeps_the_others() -> None:
+    old = "[importlinter]\n\n[importlinter:contract:courses-layers]\nname = 옛것\n\n[importlinter:contract:z]\nname = z\n"
+    new = wire_contract(old, "courses")
+    assert "옛것" not in new and "name = z" in new and "(fixed_rules)" in new
+    assert wire_contract(new, "courses") == new
