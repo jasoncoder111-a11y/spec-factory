@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import textwrap
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -111,6 +112,13 @@ def _model_default(column: Column) -> list[str]:
     return []
 
 
+def _meaning(column: Column) -> list[str]:
+    """ERD 에만 적힌 뜻(거짓이면 폐강 등)을 남긴다. 규칙을 채울 모델은 models.py 만 본다."""
+    if column.choices or not re.sub(r"BR-\d+|\W", "", column.note):
+        return []
+    return [f"    # {line}" for line in textwrap.wrap(f"{column.label}: {column.note}", 44)]
+
+
 def _model(entity: Entity) -> str:
     lines = [f"class {entity.model}(BaseRecord):"]
     lines.append(f'    """{entity.ent} {entity.label}. {entity.refs}."""')
@@ -119,7 +127,9 @@ def _model(entity: Entity) -> str:
             lines += ["", f"    class {column.name.capitalize()}(models.TextChoices):"]
             lines += [f'        {v.upper()} = "{v}", "{label}"' for v, label in column.choices]
     lines.append("")
-    lines += [f"    {c.name} = models.{_model_field(entity, c)}" for c in entity.columns]
+    for column in entity.columns:
+        lines += _meaning(column)
+        lines.append(f"    {column.name} = models.{_model_field(entity, column)}")
     lines += ["", "    class Meta:", f'        db_table = "{entity.table}"']
     checks = [c.check for c in entity.columns if c.check]
     if checks:

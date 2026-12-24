@@ -40,6 +40,7 @@ class Column:
     length: str = ""
     choices: tuple[tuple[str, str], ...] = ()
     check: tuple[str, str, str] | None = None
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -154,6 +155,7 @@ def _column(cells: list[str]) -> Column:
         length=length,
         choices=_choices(column, constraint, note),
         check=(check[1], check[2], check[3]) if check else None,
+        note=re.sub(r"\s*\((?:BR-\d+[·, ]*)+\)", "", note).strip(),
     )
 
 
