@@ -73,7 +73,9 @@ def _stub(source: str, name: str) -> str:
     if rows:
         zero = "Value(0, output_field=IntegerField())"
         values = ", ".join(f"{derived}={zero}" for derived in derived_names(source, name))
-        return f"    return {rows[1]}.objects.annotate({values})"
+        given = [argument.arg for argument in _functions(source)[name].args.args]
+        start = "rows" if "rows" in given else f"{rows[1]}.objects"
+        return f"    return {start}.annotate({values})"
     return "    return Q()" if returns == "Q" else "    return None"
 
 

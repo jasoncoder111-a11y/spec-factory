@@ -144,3 +144,9 @@ def test_models_keep_the_meaning_written_in_the_erd() -> None:
     erd = erd.replace(row, "| 이름 | `name` | varchar | 50 | N | - | - | 비우면 휴직 (BR-01) |")
     models = render_app("courses", erd, _spec(), MESSAGES)["models.py"]
     assert "    # 이름: 비우면 휴직\n    name = models.CharField(" in models
+
+
+def test_slots_can_add_days_to_a_date(files: dict[str, str]) -> None:
+    assert "from apps.core.dates import add_days" in files["rules.py"]
+    rows = files["rules.py"].split("def course_rows")[1]
+    assert "add_days(" in rows

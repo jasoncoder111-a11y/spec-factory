@@ -120,3 +120,12 @@ def test_stamping_twice_keeps_the_filled_slots(tmp_path: Path) -> None:
     stamp_app(tmp_path, "courses", Path("/bin"), FakeTools())
     assert name not in empty_slots(rules.read_text())
     assert (tmp_path / "backend/apps/courses/migrations/__init__.py").is_file()
+
+
+def test_unused_imports_are_removed_only_when_every_slot_is_filled(backend: Path) -> None:
+    tools = FakeTools()
+    work = _work(backend, tools)
+    work.save('def a() -> None:\n    """x"""\n    raise NotImplementedError("a")\n')
+    assert tools.called == ["ruff format"]
+    work.save('def a() -> None:\n    """x"""\n    return None\n')
+    assert tools.called[1:] == ["ruff check", "ruff format"]

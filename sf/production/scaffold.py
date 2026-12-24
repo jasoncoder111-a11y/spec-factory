@@ -11,8 +11,14 @@ import re
 import textwrap
 from collections.abc import Sequence
 
-from sf.production.blueprint import Column, Entity, UnsupportedSpec
-from sf.production.fixed_rules import check_name, fixed_blocks, has_fixed_rows, is_fixed_rule
+from sf.production.blueprint import Column, Derived, Entity, UnsupportedSpec
+from sf.production.fixed_rules import (
+    check_name,
+    fixed_blocks,
+    has_fixed_rows,
+    is_fixed_rule,
+    unknown_values,
+)
 
 MAX_ARGS = 5
 _NOTICE = "공장이 ERD·스웨거에서 찍은 코드다. 고칠 일은 명세나 rules.py 에서 고친다."
@@ -88,6 +94,9 @@ def _check_calls(entity: Entity, entities: Sequence[Entity], values: str) -> lis
 
 
 _DELETED_NOTE = "모든 모델에 is_deleted 가 있다. 참이면 삭제 표시된 행이다."
+
+
+_DAYS_NOTE = "날짜 열에 날 수 열을 더할 때는 add_days(날짜 식, 날 수 식) 을 쓴다."
 
 
 def _docstring(lines: Sequence[str], indent: str = "    ") -> str:
@@ -282,7 +291,8 @@ def search_choices[T: BaseRecord](
 
 
 def _uses_today(entity: Entity, entities: Sequence[Entity]) -> bool:
-    return bool(entity.listing.conditions) or _has_row_slot(entity, entities)
+    slots = _has_row_slot(entity, entities) or _value_slots(entity, entities)
+    return bool(entity.listing.conditions or slots)
 
 
 def _rows(entity: Entity, entities: Sequence[Entity], today: str) -> str:
@@ -291,6 +301,8 @@ def _rows(entity: Entity, entities: Sequence[Entity], today: str) -> str:
         source = f"rules.{entity.name}_rows({today})"
     elif has_fixed_rows(entity, entities):
         source = f"fixed_rules.{entity.name}_rows()"
+    for derived in _value_slots(entity, entities):
+        source = f"rules.{entity.name}_{derived.name}({source}, {today})"
     related = ", ".join(f'"{name}"' for name in entity.related)
     return f"{source}.select_related({related})" if related else source
 
@@ -298,6 +310,11 @@ def _rows(entity: Entity, entities: Sequence[Entity], today: str) -> str:
 def _has_row_slot(entity: Entity, entities: Sequence[Entity]) -> bool:
     needed = bool(entity.derived) or entity.key is None
     return needed and not has_fixed_rows(entity, entities)
+
+
+def _value_slots(entity: Entity, entities: Sequence[Entity]) -> list[Derived]:
+    """나머지는 찍었고 값 하나씩만 남은 빈칸."""
+    return unknown_values(entity, entities) if has_fixed_rows(entity, entities) else []
 
 
 def _listing(entity: Entity, entities: Sequence[Entity]) -> str:
@@ -400,10 +417,20 @@ def _row_slots(entity: Entity, entities: Sequence[Entity]) -> list[str]:
         lines += [f"{d.name}: {d.text}" for d in entity.derived]
         if entity.key is None:
             lines += ["목록에 보일 순서대로 order_by 도 한다.", entity.order]
-        doc = _docstring([*lines, _DELETED_NOTE])
+        doc = _docstring([*lines, _DELETED_NOTE, _DAYS_NOTE])
         slots.append(
             f"def {entity.name}_rows(today: date) -> QuerySet[{entity.model}]:\n"
             f'{doc}\n    raise NotImplementedError("{entity.name}_rows")\n'
+        )
+    for derived in _value_slots(entity, entities):
+        name = f"{entity.name}_{derived.name}"
+        lines = [f"{entity.label} 행들(rows)에 {derived.name} 을 annotate 로 붙여 돌려준다.", ""]
+        lines += [f"{derived.name}: {derived.text}", "행을 빼거나 더하지 않는다."]
+        doc = _docstring([*lines, _DELETED_NOTE, _DAYS_NOTE])
+        rows = f"QuerySet[{entity.model}]"
+        slots.append(
+            f"def {name}(rows: {rows}, today: date) -> {rows}:\n"
+            f'{doc}\n    raise NotImplementedError("{name}")\n'
         )
     for name, _ in entity.listing.conditions:
         doc = _docstring(
@@ -425,6 +452,7 @@ def render_rules(app: str, entities: Sequence[Entity]) -> str:
         *(f"from django.db.models import {name}" for name in tools),
         "from django.db.models import BooleanField, IntegerField, When",
         "from django.utils import timezone",
+        "from apps.core.dates import add_days",
         f"from apps.{app}.domain import BusinessRuleViolation",
         *(line for _, line in _model_imports(app, entities)),
     ]

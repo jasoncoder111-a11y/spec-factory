@@ -6,7 +6,7 @@ from collections.abc import Sequence
 import pytest
 
 from sf.production.ports import ChatMessage, ChatReply, ModelServerDown
-from sf.production.slot_fill import MAX_TRIES, SYSTEM, CheckReport, fill_slots
+from sf.production.slot_fill import MAX_TRIES, SYSTEM, CheckReport, NotReady, fill_slots
 from sf.production.slot_text import (
     answer_body,
     carry_over,
@@ -201,3 +201,34 @@ def test_filled_bodies_move_to_a_newly_stamped_file() -> None:
 
 def test_the_model_is_told_that_foreign_keys_are_objects() -> None:
     assert "외래 키 값은 번호가 아니라 모델 객체" in SYSTEM
+
+
+ONE_VALUE = '''from datetime import date
+
+from apps.a.models import Item
+
+
+def item_is_late(rows: QuerySet[Item], today: date) -> QuerySet[Item]:
+    """rows 에 is_late 를 붙인다.
+
+    is_late: 늦었는가
+    """
+    raise NotImplementedError("item_is_late")
+'''
+
+
+def test_a_single_value_slot_is_stubbed_on_the_given_rows() -> None:
+    text = with_stubs(ONE_VALUE)
+    assert "return rows.annotate(is_late=Value(0, output_field=IntegerField()))" in text
+    assert owes(ONE_VALUE, "item_is_late", "test_any", 'assert row["is_late"]')
+
+
+def test_a_project_that_is_already_broken_is_not_blamed_on_the_model() -> None:
+    class Broken(FakeWorkspace):
+        def check(self, text: str) -> CheckReport:
+            return CheckReport("mypy", "apps.core.dates 없음")
+
+    model = FakeModel(GOOD)
+    with pytest.raises(NotReady, match=r"apps\.core\.dates"):
+        fill_slots(Broken(), model, only=["check_item_br_02"])
+    assert model.asked == []

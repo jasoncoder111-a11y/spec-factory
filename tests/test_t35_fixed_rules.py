@@ -109,3 +109,28 @@ def test_contract_section_is_renewed_and_keeps_the_others() -> None:
     new = wire_contract(old, "courses")
     assert "옛것" not in new and "name = z" in new and "(fixed_rules)" in new
     assert wire_contract(new, "courses") == new
+
+
+def _mixed() -> dict[str, str]:
+    """찍을 수 있는 수 세기와 처음 보는 계산이 한 자료에 섞인 명세."""
+    swagger = json.loads(_spec())
+    course = swagger["components"]["schemas"]["Teacher"]["properties"]
+    course["course_count"] = {"type": "integer", "description": f"파생 값: {COUNT}"}
+    course["is_busy"] = {"type": "boolean", "description": "파생 값: 바쁜 강사인가 (BR-05)"}
+    rule = "| **BR-05** | 파생 | 바쁜 강사는 이번 주 과정이 둘 이상이다 | - |"
+    return render_app("courses", _erd(), json.dumps(swagger), f"{MESSAGES.rstrip()}\n{rule}\n")
+
+
+def test_only_the_unknown_value_becomes_a_slot() -> None:
+    files = _mixed()
+    assert "teacher_rows" in _functions(files["fixed_rules.py"])
+    assert "teacher_is_busy" in _functions(files["rules.py"])
+    assert "teacher_rows" not in _functions(files["rules.py"])
+    slot = files["rules.py"].split("def teacher_is_busy")[1].split("\ndef ")[0]
+    assert "이번 주 과정이 둘 이상" in " ".join(slot.split()) and "course_count" not in slot
+
+
+def test_the_list_joins_stamped_and_slot_values() -> None:
+    queries = _mixed()["queries.py"]
+    assert "rules.teacher_is_busy(fixed_rules.teacher_rows(), day)" in queries
+    assert "rules.teacher_is_busy(fixed_rules.teacher_rows(), timezone.localdate())" in queries

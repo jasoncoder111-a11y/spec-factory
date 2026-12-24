@@ -7,7 +7,7 @@ CSRF 토큰을 요구하고, 업로드는 xlsx만·크기 상한 안에서만 �
 
 import platform
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +39,7 @@ from apps.core.domain import (
 from apps.core.excel.registry import get_form
 from apps.core.excel.workbook import has_macro, read_import, write_export, write_issues
 from apps.core.http import ErrorSerializer, csrf_denied, error_response
-from apps.core.models import Backup, ImportLog
+from apps.core.models import Backup, BaseRecord, ImportLog
 from apps.core.selectors import find_import_log
 from apps.core.services import (
     apply_import,
@@ -283,14 +283,18 @@ def _xlsx(data: bytes, file_name: str) -> HttpResponse:
     return response
 
 
+def export_response(form: ExcelForm, rows: Iterable[BaseRecord]) -> HttpResponse:
+    """고른 행을 양식대로 내보낸다 (API-C09, AC-16.7). G2-01 K-07: 이 설치의 ID 를 적는다."""
+    pc = this_pc(settings.DATA_DIR, platform.node())
+    data = write_export(form, rows, pc, timezone.now())
+    return _xlsx(data, export_filename(form, timezone.localdate()))
+
+
 def export_view(form: ExcelForm) -> Callable[[HttpRequest], HttpResponse]:
     """API-C09 업무 자원별 내보내기 뷰를 만든다 (T-17, AC-16.1, AC-16.7). 업무 앱 urls 가 연결."""
 
     def view(request: HttpRequest) -> HttpResponse:
         """T-17, API-C09: 전체 행을 양식대로 내보낸다. G2-01 K-07: 이 설치의 ID 를 적는다."""
-        rows = form.model._default_manager.all()
-        pc = this_pc(settings.DATA_DIR, platform.node())
-        data = write_export(form, rows, pc, timezone.now())
-        return _xlsx(data, export_filename(form, timezone.localdate()))
+        return export_response(form, form.model._default_manager.all())
 
     return require_GET(view)

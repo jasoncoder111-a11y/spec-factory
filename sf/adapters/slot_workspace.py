@@ -10,7 +10,7 @@ from pathlib import Path
 from sf.adapters.process import FolderRunner, ProcessLimitExceeded, run_in
 from sf.production.app_files import render_app, wire_contract, wire_settings, wire_urls
 from sf.production.slot_fill import CheckReport
-from sf.production.slot_text import carry_over
+from sf.production.slot_text import carry_over, empty_slots
 
 CHECK_TIMEOUT = 240.0
 _NO_CACHE = ("-p", "no:cacheprovider")
@@ -50,8 +50,10 @@ class DjangoSlotWorkspace:
         return self._rules.read_text(encoding="utf-8")
 
     def save(self, text: str) -> None:
-        """본문을 남기고 형식을 맞춘다."""
+        """본문을 남기고 형식을 맞춘다. 빈칸이 다 차면 안 쓴 import 를 치운다."""
         self._rules.write_text(text, encoding="utf-8")
+        if not empty_slots(text):
+            self._tool("ruff", "check", "-q", "--fix", "--select", "F401", str(self._rules))
         self._tool("ruff", "format", str(self._rules))
 
     def check(self, text: str) -> CheckReport:
