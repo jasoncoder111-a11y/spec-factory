@@ -1,0 +1,3 @@
+{% for option in options %}<option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+{% endfor %}{% if more %}<option value="" disabled>더 있습니다. 찾기로 좁혀 주세요.</option>
+{% endif %}

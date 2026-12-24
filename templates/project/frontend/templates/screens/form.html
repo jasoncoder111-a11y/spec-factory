@@ -1,0 +1,30 @@
+{% extends "screens/base.html" %}
+{% block title %}{{ label }} {% if row %}수정{% else %}등록{% endif %}{% endblock %}
+{% block content %}
+<h1>{{ label }} {% if row %}수정{% else %}등록{% endif %}</h1>
+{% if title %}<p>{{ title }}</p>{% endif %}
+{% if refused %}<p role="alert">{{ refused.message }}{% if refused.br_id %} ({{ refused.br_id }}){% endif %}</p>{% endif %}
+<section>
+<form method="post" novalidate>
+  {% csrf_token %}
+  {% if row %}<input type="hidden" name="row_version" value="{{ row_version }}">{% endif %}
+  {% for control in controls %}
+  {% if control.more %}<p>
+    <label for="id_{{ control.item.name }}_find">{{ control.item.label }} 찾기</label>
+    {% include "screens/_find.html" with prefix="id_" %}
+  </p>{% endif %}
+  <p>
+    <label for="id_{{ control.item.name }}">{{ control.item.label }}{% if control.item.optional %} (선택){% endif %}</label>
+    {% include "screens/_control.html" with prefix="id_" blank="고르세요" text_type="text" %}
+    {% if control.item.hint %}<span class="muted">{{ control.item.hint }}</span>{% endif %}
+    {% if control.error %}<span class="error">{{ control.error }}</span>{% endif %}
+  </p>
+  {% endfor %}
+  <p>
+    <button type="submit">저장</button>
+    {% if row %}<button type="submit" name="action" value="delete" onclick="return confirm('삭제할까요? 목록에서 보이지 않게 됩니다.')">삭제</button>{% endif %}
+    <a href="{{ list_url }}">목록으로</a>
+  </p>
+</form>
+</section>
+{% endblock %}

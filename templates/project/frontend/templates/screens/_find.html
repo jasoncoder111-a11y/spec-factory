@@ -1,0 +1,1 @@
+<input id="{{ prefix }}{{ control.item.name }}_find" type="search" name="find" form="" autocomplete="off" placeholder="번호·이름 일부" hx-get="{{ control.search_url }}" hx-trigger="input changed delay:300ms" hx-target="#{{ prefix }}{{ control.item.name }}_options" hx-vals='js:{kept: document.getElementById("{{ prefix }}{{ control.item.name }}").value}'>

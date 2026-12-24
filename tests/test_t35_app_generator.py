@@ -46,6 +46,7 @@ def files() -> dict[str, str]:
 
 def test_every_file_is_valid_python(files: dict[str, str]) -> None:
     names = {"models", "domain", "rules", "crud", "queries", "serializers", "api", "urls", "apps"}
+    names |= {"screens"}
     assert set(files) == {f"{name}.py" for name in names}
     for source in files.values():
         ast.parse(source)

@@ -130,7 +130,7 @@ form p:has(> label:only-of-type) > label { grid-column: 1; }
 form p:has(> label:only-of-type) > :is(input, select, textarea) { grid-column: 2; width: 100%; }
 form p:has(> label:only-of-type) > textarea { align-self: start; }
 form p:has(> label:only-of-type):has(> textarea) > label { align-self: start; padding-top: 8px; }
-form p:has(> label:only-of-type) > span.error { grid-column: 2; }
+form p:has(> label:only-of-type) > :is(span.error, span.muted) { grid-column: 2; }
 /* 폼 안의 라디오 묶음: 테두리 없이 한 줄로, 제목(legend)은 라벨 열에 */
 form fieldset {
   display: flex;
