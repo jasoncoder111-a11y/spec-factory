@@ -2,9 +2,11 @@
 
 import subprocess
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
+from sf.adapters.process import ProcessLimitExceeded
 from sf.adapters.slot_workspace import DjangoSlotWorkspace, ToolFailed, stamp_app
 from sf.production.slot_text import empty_slots, fill
 from tests.test_t35_app_generator import MESSAGES, _erd, _spec
@@ -73,7 +75,16 @@ def test_endless_code_counts_as_a_failed_try(backend: Path) -> None:
     tools = FakeTools()
     tools.hang = True
     work = _work(backend, tools)
-    assert "시간" in work.check("임시 = 2\n").error
+    assert work.check("임시 = 2\n").stage == "시간 초과"
+    assert work.rules() == "원래 = 1\n"
+
+
+def test_code_that_spawns_too_much_counts_as_a_failed_try(backend: Path) -> None:
+    def spawn(args: list[str], cwd: Path, timeout: float | None) -> NoReturn:
+        raise ProcessLimitExceeded(64)
+
+    work = DjangoSlotWorkspace(backend, "a", Path("/bin"), spawn)
+    assert "64" in work.check("임시 = 2\n").error
     assert work.rules() == "원래 = 1\n"
 
 

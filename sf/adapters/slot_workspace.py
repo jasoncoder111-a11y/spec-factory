@@ -7,7 +7,7 @@ import re
 import subprocess  # nosec B404 (예외 이름만 쓴다)
 from pathlib import Path
 
-from sf.adapters.process import FolderRunner, run_in
+from sf.adapters.process import FolderRunner, ProcessLimitExceeded, run_in
 from sf.production.app_files import render_app, wire_contract, wire_settings, wire_urls
 from sf.production.slot_fill import CheckReport
 from sf.production.slot_text import carry_over
@@ -61,6 +61,8 @@ class DjangoSlotWorkspace:
             return self._checked()
         except subprocess.TimeoutExpired:
             return CheckReport("시간 초과", f"검사가 {CHECK_TIMEOUT:.0f}초 안에 끝나지 않는다")
+        except ProcessLimitExceeded as exc:
+            return CheckReport("프로세스 초과", str(exc))
         finally:
             self._rules.write_bytes(before)
 
