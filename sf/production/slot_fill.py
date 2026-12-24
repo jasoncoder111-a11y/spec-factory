@@ -13,6 +13,7 @@ MAX_TRIES = 4
 MAX_TOKENS = 6000  # 생각하는 모델은 답보다 생각에 더 쓴다 (gpt-oss-20b 는 한 답에 1,200~4,800)
 _SHOWN_FAILURES = 3
 _SHOWN_TESTS = 2
+_KEPT_DETAIL = 600
 
 SYSTEM = """너는 Django 개발자다. 공장이 만든 rules.py 에서 지정한 함수 하나의 본문만 채운다.
 - 함수 이름, 인자, 반환 타입을 바꾸지 않는다. 다른 함수는 신경 쓰지 않는다.
@@ -118,7 +119,7 @@ def _fill_one(work: SlotWorkspace, model: ModelServer, name: str) -> SlotResult:
         if verdict is None:
             work.save(fill(work.rules(), name, body))
             return SlotResult(name, True, tried, tuple(reasons))
-        reasons.append(verdict.reason)
+        reasons.append(f"{verdict.reason}: {verdict.detail[-_KEPT_DETAIL:]}")
         asked = question + _again(work, answer, verdict)
     return SlotResult(name, False, MAX_TRIES, tuple(reasons))
 

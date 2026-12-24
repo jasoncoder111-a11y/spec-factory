@@ -12,9 +12,7 @@ import textwrap
 _BLOCK_RE = re.compile(r"```(?:python)?\n(.*?)```", re.DOTALL)
 _IMPORT_RE = re.compile(r"\A(?:\s*(?:from \S+ )?import (?:\([^)]*\)|[^\n]*)\n)+")
 _DERIVED_RE = re.compile(r"^(\w+): ", re.MULTILINE)
-_BANNED = frozenset(
-    {"open", "exec", "eval", "compile", "globals", "getattr", "setattr", "delattr", "input"}
-)
+_BANNED = frozenset({"open", "exec", "eval", "compile", "globals", "setattr", "delattr", "input"})
 
 
 def _functions(source: str) -> dict[str, ast.FunctionDef]:
@@ -104,8 +102,19 @@ def owes(source: str, name: str, test: str, output: str) -> bool:
     return any(derived in output for derived in derived_names(source, name))
 
 
+def _plain_getattr(call: ast.Call) -> bool:
+    """getattr(행, "_state") 처럼 글자로 적은 평범한 이름만 읽는가."""
+    name = call.args[1] if len(call.args) > 1 else None
+    known = isinstance(name, ast.Constant) and isinstance(name.value, str)
+    return known and "__" not in str(getattr(name, "value", ""))
+
+
 def _refuse_unsafe(node: ast.FunctionDef) -> None:
+    calls = [part for part in ast.walk(node) if isinstance(part, ast.Call)]
+    plain = {id(call.func) for call in calls if _plain_getattr(call)}
     for part in ast.walk(node):
+        if isinstance(part, ast.Name) and part.id == "getattr" and id(part) not in plain:
+            raise ValueError("getattr 는 이름을 글자로 적을 때만 쓴다")
         if isinstance(part, ast.Import | ast.ImportFrom):
             raise ValueError("함수 안에 import 를 쓰지 않는다")
         if isinstance(part, ast.Name) and (part.id in _BANNED or part.id.startswith("__")):

@@ -135,6 +135,25 @@ def test_unusable_answers_are_refused_with_a_reason(answer: str) -> None:
         answer_body(answer, RULES, "check_item_br_02")
 
 
+def test_reading_a_plain_attribute_by_name_is_allowed() -> None:
+    answer = '```python\nreturn getattr(item, "_state", None)\n```'
+    assert "getattr" in answer_body(answer, RULES, "check_item_br_02")
+
+
+@pytest.mark.parametrize(
+    "call", ['getattr(item, "__class__")', "getattr(item, changes)", "getattr"]
+)
+def test_reading_hidden_or_computed_attributes_is_refused(call: str) -> None:
+    with pytest.raises(ValueError, match="getattr"):
+        answer_body(f"```python\nreturn {call}\n```", RULES, "check_item_br_02")
+
+
+def test_the_result_tells_why_each_try_failed() -> None:
+    model = FakeModel("```python\nimport os\ndef other(): ...\n```", GOOD)
+    result = fill_slots(FakeWorkspace(), model, only=["check_item_br_02"])[0]
+    assert "check_item_br_02 함수가 답에 없다" in result.reasons[0]
+
+
 def test_a_right_answer_is_saved() -> None:
     work = FakeWorkspace()
     results = fill_slots(work, FakeModel(GOOD), only=["check_item_br_02"])
