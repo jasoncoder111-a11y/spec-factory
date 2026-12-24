@@ -6,7 +6,7 @@ from collections.abc import Sequence
 import pytest
 
 from sf.production.ports import ChatMessage, ChatReply, ModelServerDown
-from sf.production.slot_fill import MAX_TRIES, CheckReport, fill_slots
+from sf.production.slot_fill import MAX_TRIES, SYSTEM, CheckReport, fill_slots
 from sf.production.slot_text import (
     answer_body,
     carry_over,
@@ -197,3 +197,7 @@ def test_filled_bodies_move_to_a_newly_stamped_file() -> None:
     moved = carry_over(old, new)
     assert "새 설명" in moved and "check_item_br_02" not in empty_slots(moved)
     assert "item_rows" in empty_slots(moved)
+
+
+def test_the_model_is_told_that_foreign_keys_are_objects() -> None:
+    assert "외래 키 값은 번호가 아니라 모델 객체" in SYSTEM
