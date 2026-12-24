@@ -1006,7 +1006,7 @@ def test_build_kit_json_data(world: dict[str, Any], capsys: pytest.CaptureFixtur
 def test_template_sf_toml_has_build_python_and_version() -> None:
     """T-26, 설계 §5: 템플릿 sf.toml 에 [build] python(3.15 계열 x.y.z)과 [project] version."""
     data = tomllib.loads((TEMPLATES / "sf.toml").read_text(encoding="utf-8"))
-    assert data["build"]["python"] == "3.15.1"
+    assert data["build"]["python"] == "3.15.3"
     assert data["project"]["version"] == "0.1.0"
 
 
