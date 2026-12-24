@@ -383,14 +383,15 @@ def _row_slots(entity: Entity) -> list[str]:
         lines += [f"{d.name}: {d.text}" for d in entity.derived]
         if entity.key is None:
             lines += ["목록에 보일 순서대로 order_by 도 한다.", entity.order]
+        doc = _docstring([*lines, _DELETED_NOTE])
         slots.append(
             f"def {entity.name}_rows(today: date) -> QuerySet[{entity.model}]:\n"
-            f'{_docstring([*lines, _DELETED_NOTE])}\n    raise NotImplementedError("{entity.name}_rows")\n'
+            f'{doc}\n    raise NotImplementedError("{entity.name}_rows")\n'
         )
     for name, _ in entity.listing.conditions:
-        api = entity.listing.api
-        meaning = f"{api}: 목록 조건 {name} 의 값을 Q 조건으로 바꾼다."
-        doc = _docstring([meaning, _DELETED_NOTE])
+        doc = _docstring(
+            [f"{entity.listing.api}: 목록 조건 {name} 의 값을 Q 조건으로 바꾼다.", _DELETED_NOTE]
+        )
         slots.append(
             f"def {entity.name}_{name}_condition(value: str, today: date) -> Q:\n"
             f'{doc}\n    raise NotImplementedError("{name}")\n'
