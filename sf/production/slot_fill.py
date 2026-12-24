@@ -27,6 +27,10 @@ SYSTEM = """너는 Django 개발자다. 공장이 만든 rules.py 에서 지정�
 - 완성한 함수 전체를 ```python 블록 하나로만 답한다."""
 
 
+class NotReady(Exception):
+    """빈칸을 채우기 전부터 검사가 떨어진다. 모델의 잘못이 아니므로 시작하지 않는다."""
+
+
 @dataclass(frozen=True)
 class CheckReport:
     """채점 결과. 형식·타입 검사에서 멈췄으면 error, 시험까지 갔으면 failures(시험 이름 → 출력)."""
@@ -106,7 +110,10 @@ def _again(work: SlotWorkspace, answer: str, verdict: _Verdict) -> str:
 
 
 def _fill_one(work: SlotWorkspace, model: ModelServer, name: str) -> SlotResult:
-    known = work.check(with_stubs(work.rules())).failures
+    before = work.check(with_stubs(work.rules()))
+    if before.error:
+        raise NotReady(f"{before.stage}: {before.error}")
+    known = before.failures
     question = asked = _question(work, name)
     reasons: list[str] = []
     for tried in range(1, MAX_TRIES + 1):

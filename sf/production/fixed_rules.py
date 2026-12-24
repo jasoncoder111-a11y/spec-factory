@@ -63,23 +63,28 @@ def is_fixed_rule(rule: Rule, entity: Entity, entities: Sequence[Entity]) -> boo
 
 
 def has_fixed_rows(entity: Entity, entities: Sequence[Entity]) -> bool:
-    """파생 값을 모두 찍을 수 있는가. 목록 순서까지 정해야 하는 자료는 빈칸으로 둔다."""
-    known = all(_count(d, entity, entities) for d in entity.derived)
-    return bool(entity.derived) and entity.key is not None and known
+    """찍을 수 있는 파생 값이 있는가. 목록 순서까지 정해야 하는 자료는 통째로 빈칸으로 둔다."""
+    return entity.key is not None and len(unknown_values(entity, entities)) < len(entity.derived)
+
+
+def unknown_values(entity: Entity, entities: Sequence[Entity]) -> list[Derived]:
+    """찍을 수 없는 파생 값. 값마다 빈칸 하나가 된다."""
+    return [d for d in entity.derived if _count(d, entity, entities) is None]
 
 
 def _rows_code(entity: Entity, entities: Sequence[Entity]) -> str:
     lines = []
     for derived in entity.derived:
         rows = _count(derived, entity, entities)
-        assert rows is not None
+        if rows is None:
+            continue
         source = f"{rows.model}.objects.all()"
         if rows.state:
             source = f'{rows.model}.objects.filter({rows.state[0]}="{rows.state[1]}")'
         lines.append(f'        {derived.name}=count_of({source}, "{rows.field}"),')
     listed = "\n".join(lines)
     return f'''def {entity.name}_rows() -> QuerySet[{entity.model}]:
-    """{entity.label} 전체에 파생 값을 붙인다. 삭제 표시된 행도 남긴다."""
+    """{entity.label} 전체에 찍을 수 있는 파생 값을 붙인다. 삭제 표시된 행도 남긴다."""
     return {entity.model}.objects.annotate(
 {listed}
     )
