@@ -16,6 +16,7 @@ from sf.production.blueprint import (
     read_entities,
     schema_models,
 )
+from sf.production.excel_files import read_forms, render_excel, with_export_url
 from sf.production.scaffold import (
     render_crud,
     render_fixed_rules,
@@ -46,7 +47,14 @@ def render_app(app: str, erd: str, swagger_text: str, rules_text: str) -> dict[s
         "apps.py": _APPS.format(app=app, name=app.capitalize()),
     }
     fixed = render_fixed_rules(app, entities)
-    return {**files, "fixed_rules.py": fixed} if fixed else files
+    if fixed:
+        files["fixed_rules.py"] = fixed
+    forms = read_forms(erd, entities)
+    if forms:
+        files["excel.py"] = render_excel(app, forms, swagger)
+        files["urls.py"] = with_export_url(files["urls.py"], app)
+        files["apps.py"] += _READY.format(app=app)
+    return files
 
 
 _DOMAIN = f'''"""업무 규칙 위반.
@@ -72,6 +80,17 @@ from django.apps import AppConfig
 class {name}Config(AppConfig):
     name = "apps.{app}"
     label = "{app}"
+'''
+
+
+_READY = '''
+    def ready(self) -> None:
+        """가져올 수 있는 엑셀 양식을 등록한다. 모델이 준비된 뒤에 import 한다."""
+        from apps.core.excel.registry import register
+        from apps.{app}.excel import IMPORT_FORMS
+
+        for form in IMPORT_FORMS:
+            register(form)
 '''
 
 
@@ -442,7 +461,15 @@ def wire_contract(text: str, app: str) -> str:
     if start >= 0:
         end = text.find("[importlinter:", start + 1)
         text = text[:start] + (text[end:] if end >= 0 else "")
-    layers = ("api", "serializers", "crud | queries", "rules", "(fixed_rules)", "domain", "models")
+    layers = (
+        "api | (excel)",
+        "serializers",
+        "crud | queries",
+        "rules",
+        "(fixed_rules)",
+        "domain",
+        "models",
+    )
     listed = "\n".join(f"    {layer}" for layer in layers)
     return f"""{text.rstrip()}
 
