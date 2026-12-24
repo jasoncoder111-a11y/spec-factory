@@ -39,3 +39,10 @@ def test_bundled_assets_match_their_notices() -> None:
 def test_every_notice_is_complete() -> None:
     for entry in NOTICES:
         assert all(str(entry.get(k, "")).strip() for k in ("name", "version", "license", "text"))
+
+
+def test_new_projects_get_the_common_screen_e2e() -> None:
+    """찍은 화면의 E2E 는 템플릿이 준다. 시나리오(SC)를 시험했다고 주장하지는 않는다."""
+    source = (ROOT / "e2e/test_common_screens.py").read_text(encoding="utf-8")
+    assert "pytestmark = pytest.mark.skipif(" in source
+    assert not re.search(r"SC-\d", source)
