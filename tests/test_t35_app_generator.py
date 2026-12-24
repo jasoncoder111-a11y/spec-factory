@@ -119,3 +119,8 @@ def test_entity_named_record_does_not_clash_with_the_shared_names() -> None:
 
 def test_slot_tells_how_to_know_a_new_row(files: dict[str, str]) -> None:
     assert "course._state.adding" in files["rules.py"]
+
+
+def test_every_slot_names_the_deleted_flag(files: dict[str, str]) -> None:
+    slots = files["rules.py"].split("\ndef ")[1:]
+    assert slots and all("is_deleted" in slot for slot in slots)

@@ -81,6 +81,7 @@ def _checks(entity: Entity) -> list[str]:
 
 
 def _docstring(lines: Sequence[str], indent: str = "    ") -> str:
+    lines = [*lines, "모든 모델에 is_deleted 가 있다. 참이면 삭제 표시된 행이다."]
     wrapped = [part for line in lines for part in (textwrap.wrap(line, _WRAP) or [""])]
     while not wrapped[-1]:
         wrapped.pop()
