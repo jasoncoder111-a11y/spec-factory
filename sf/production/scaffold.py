@@ -80,8 +80,10 @@ def _checks(entity: Entity) -> list[str]:
     return [f"check_{entity.name}_{rule.br.lower().replace('-', '_')}" for rule in entity.rules]
 
 
+_DELETED_NOTE = "모든 모델에 is_deleted 가 있다. 참이면 삭제 표시된 행이다."
+
+
 def _docstring(lines: Sequence[str], indent: str = "    ") -> str:
-    lines = [*lines, "모든 모델에 is_deleted 가 있다. 참이면 삭제 표시된 행이다."]
     wrapped = [part for line in lines for part in (textwrap.wrap(line, _WRAP) or [""])]
     while not wrapped[-1]:
         wrapped.pop()
@@ -361,6 +363,7 @@ def _check_slots(entity: Entity) -> list[str]:
                 "어기면 BusinessRuleViolation 을 낸다.",
                 f'문구: "{rule.message}"' if rule.message else "",
                 f'br_id: "{rule.br}"',
+                _DELETED_NOTE,
             ]
         )
         slots.append(
@@ -382,10 +385,12 @@ def _row_slots(entity: Entity) -> list[str]:
             lines += ["목록에 보일 순서대로 order_by 도 한다.", entity.order]
         slots.append(
             f"def {entity.name}_rows(today: date) -> QuerySet[{entity.model}]:\n"
-            f'{_docstring(lines)}\n    raise NotImplementedError("{entity.name}_rows")\n'
+            f'{_docstring([*lines, _DELETED_NOTE])}\n    raise NotImplementedError("{entity.name}_rows")\n'
         )
     for name, _ in entity.listing.conditions:
-        doc = _docstring([f"{entity.listing.api}: 목록 조건 {name} 의 값을 Q 조건으로 바꾼다."])
+        doc = _docstring(
+            [f"{entity.listing.api}: 목록 조건 {name} 의 값을 Q 조건으로 바꾼다.", _DELETED_NOTE]
+        )
         slots.append(
             f"def {entity.name}_{name}_condition(value: str, today: date) -> Q:\n"
             f'{doc}\n    raise NotImplementedError("{name}")\n'

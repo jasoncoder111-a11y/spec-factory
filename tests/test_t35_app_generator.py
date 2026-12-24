@@ -124,3 +124,8 @@ def test_slot_tells_how_to_know_a_new_row(files: dict[str, str]) -> None:
 def test_every_slot_names_the_deleted_flag(files: dict[str, str]) -> None:
     slots = files["rules.py"].split("\ndef ")[1:]
     assert slots and all("is_deleted" in slot for slot in slots)
+
+
+def test_deleted_flag_note_stays_in_the_slots(files: dict[str, str]) -> None:
+    note = "모든 모델에 is_deleted 가 있다"
+    assert note not in files["crud.py"] and note not in files["queries.py"]
