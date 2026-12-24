@@ -1,6 +1,7 @@
 """설계도(Entity)로 정형 코드를 찍는다. AI를 쓰지 않으며 같은 명세에서는 늘 같은 코드가 나온다.
 
-crud.py·queries.py 는 완성된 코드, rules.py 는 로컬 모델이나 사람이 채울 작은 빈칸이다.
+crud.py·queries.py·fixed_rules.py 는 완성된 코드다.
+rules.py 는 로컬 모델이나 사람이 채울 작은 빈칸이다.
 결과는 ruff 로 정렬·형식을 맞춘 뒤 쓴다.
 """
 
@@ -11,6 +12,7 @@ import textwrap
 from collections.abc import Sequence
 
 from sf.production.blueprint import Column, Entity, UnsupportedSpec
+from sf.production.fixed_rules import check_name, fixed_blocks, has_fixed_rows, is_fixed_rule
 
 MAX_ARGS = 5
 _NOTICE = "공장이 ERD·스웨거에서 찍은 코드다. 고칠 일은 명세나 rules.py 에서 고친다."
@@ -76,8 +78,13 @@ def _can_create(entity: Entity) -> bool:
     return all(req or _default(entity.field(name)) is not None for name, req in entity.create)
 
 
-def _checks(entity: Entity) -> list[str]:
-    return [f"check_{entity.name}_{rule.br.lower().replace('-', '_')}" for rule in entity.rules]
+def _check_calls(entity: Entity, entities: Sequence[Entity], values: str) -> list[str]:
+    """규칙을 명세 순서대로 부른다. 찍은 규칙과 빈칸은 파일만 다르다."""
+    calls = []
+    for rule in entity.rules:
+        module = "fixed_rules" if is_fixed_rule(rule, entity, entities) else "rules"
+        calls.append(f"{module}.{check_name(entity, rule)}({entity.name}, {values})")
+    return calls
 
 
 _DELETED_NOTE = "모든 모델에 is_deleted 가 있다. 참이면 삭제 표시된 행이다."
@@ -114,7 +121,7 @@ def _violation(entity: Entity) -> str:
     return f'"{_particle(key.label, "이", "가")} 중복됩니다.", "{key.br}"'
 
 
-def _create(entity: Entity) -> str:
+def _create(entity: Entity, entities: Sequence[Entity]) -> str:
     given = sorted(entity.create, key=lambda item: not item[1])
     direct, overflow = given[:MAX_ARGS], given[MAX_ARGS:]
     params = []
@@ -137,7 +144,7 @@ def _create(entity: Entity) -> str:
     if key and key.pattern:
         steps.append(f'validate_{key.name}(values["{key.name}"])')
     steps.append(f"{entity.name} = {entity.model}(**values)")
-    steps += [f"rules.{check}({entity.name}, values)" for check in _checks(entity)]
+    steps += _check_calls(entity, entities, "values")
     steps += [f"save_record({entity.name}, {_violation(entity)})", f"return {entity.name}"]
     body = "\n".join(f"    {step}" for step in steps)
     doc = _docstring([f"{entity.create_api}: {_particle(entity.label, '을', '를')} 등록한다."])
@@ -155,12 +162,12 @@ def create_{entity.name}({", ".join(params)}, **imported: Unpack[{typed}]) -> {e
 """
 
 
-def _update(entity: Entity) -> str:
+def _update(entity: Entity, entities: Sequence[Entity]) -> str:
     key, name = entity.key, entity.name
     steps = []
     if key and key.pattern:
         steps += [f'if "{key.name}" in changes:', f'    validate_{key.name}(changes["{key.name}"])']
-    steps += [f"rules.{check}({name}, changes)" for check in _checks(entity)]
+    steps += _check_calls(entity, entities, "changes")
     steps += [f"apply_changes({name}, changes, {_violation(entity)})", f"return {name}"]
     body = "\n".join(f"    {step}" for step in steps)
     doc = _docstring(
@@ -227,6 +234,7 @@ def render_crud(app: str, entities: Sequence[Entity]) -> str:
         ("transaction", "from django.db import transaction"),
         ("BaseRecord", "from apps.core.models import BaseRecord"),
         ("rules", f"from apps.{app} import rules"),
+        ("fixed_rules", f"from apps.{app} import fixed_rules"),
         ("BusinessRuleViolation", f"from apps.{app}.domain import BusinessRuleViolation"),
         *_model_imports(app, entities),
     ]
@@ -234,9 +242,9 @@ def render_crud(app: str, entities: Sequence[Entity]) -> str:
     blocks.append(_SAVE)
     for entity in entities:
         if _can_create(entity):
-            blocks.append(_create(entity))
+            blocks.append(_create(entity, entities))
         if entity.update_api:
-            blocks.append(_update(entity))
+            blocks.append(_update(entity, entities))
     return _module("등록·수정.", imports, blocks)
 
 
@@ -273,27 +281,31 @@ def search_choices[T: BaseRecord](
 '''
 
 
-def _uses_today(entity: Entity) -> bool:
-    return bool(entity.derived or entity.listing.conditions or entity.key is None)
+def _uses_today(entity: Entity, entities: Sequence[Entity]) -> bool:
+    return bool(entity.listing.conditions) or _has_row_slot(entity, entities)
 
 
-def _rows(entity: Entity, today: str) -> str:
-    source = f"rules.{entity.name}_rows({today})" if _has_rows(entity) else ""
-    source = source or f"{entity.model}.objects.all()"
+def _rows(entity: Entity, entities: Sequence[Entity], today: str) -> str:
+    source = f"{entity.model}.objects.all()"
+    if _has_row_slot(entity, entities):
+        source = f"rules.{entity.name}_rows({today})"
+    elif has_fixed_rows(entity, entities):
+        source = f"fixed_rules.{entity.name}_rows()"
     related = ", ".join(f'"{name}"' for name in entity.related)
     return f"{source}.select_related({related})" if related else source
 
 
-def _has_rows(entity: Entity) -> bool:
-    return bool(entity.derived) or entity.key is None
+def _has_row_slot(entity: Entity, entities: Sequence[Entity]) -> bool:
+    needed = bool(entity.derived) or entity.key is None
+    return needed and not has_fixed_rows(entity, entities)
 
 
-def _listing(entity: Entity) -> str:
-    today = ", today: date | None = None" if _uses_today(entity) else ""
+def _listing(entity: Entity, entities: Sequence[Entity]) -> str:
+    today = ", today: date | None = None" if _uses_today(entity, entities) else ""
     lookups = ", ".join(f'"{a}": "{b}"' for a, b in entity.listing.lookups)
     search = ", ".join(f'"{name}"' for name in entity.listing.search)
     steps = ["day = today or timezone.localdate()"] if today else []
-    steps += [f"rows = {_rows(entity, 'day')}", "if not include_deleted:"]
+    steps += [f"rows = {_rows(entity, entities, 'day')}", "if not include_deleted:"]
     steps.append("    rows = rows.filter(is_deleted=False)")
     for name, default in entity.listing.conditions:
         value = f'filters.get("{name}", "{default}")'
@@ -311,8 +323,8 @@ def _listing(entity: Entity) -> str:
 """
 
 
-def _single(entity: Entity) -> str:
-    rows = _rows(entity, "timezone.localdate()")
+def _single(entity: Entity, entities: Sequence[Entity]) -> str:
+    rows = _rows(entity, entities, "timezone.localdate()")
     name, model = entity.name, entity.model
     return f'''def get_{name}({name}_id: uuid.UUID) -> {model}:
     """삭제 표시된 것도 돌려준다. 없으면 DoesNotExist."""
@@ -338,19 +350,22 @@ def render_queries(app: str, entities: Sequence[Entity]) -> str:
         ("timezone", "from django.utils import timezone"),
         ("BaseRecord", "from apps.core.models import BaseRecord"),
         ("rules", f"from apps.{app} import rules"),
+        ("fixed_rules", f"from apps.{app} import fixed_rules"),
         *_model_imports(app, entities),
     ]
     blocks = [_QUERY_HELPERS]
     for entity in entities:
-        blocks += [_listing(entity), _single(entity)]
+        blocks += [_listing(entity, entities), _single(entity, entities)]
     return _module("목록·검색·조회.", imports, blocks)
 
 
-def _check_slots(entity: Entity) -> list[str]:
+def _check_slots(entity: Entity, entities: Sequence[Entity]) -> list[str]:
     if not (_can_create(entity) or entity.update_api):
         return []
     slots = []
-    for rule, check in zip(entity.rules, _checks(entity), strict=True):
+    for rule in entity.rules:
+        if is_fixed_rule(rule, entity, entities):
+            continue
         doc = _docstring(
             [
                 f"{rule.br}: {rule.text}",
@@ -366,16 +381,17 @@ def _check_slots(entity: Entity) -> list[str]:
                 _DELETED_NOTE,
             ]
         )
+        head = f"def {check_name(entity, rule)}({entity.name}: {entity.model}"
         slots.append(
-            f"def {check}({entity.name}: {entity.model}, changes: dict[str, Any]) -> None:\n"
+            f"{head}, changes: dict[str, Any]) -> None:\n"
             f'{doc}\n    raise NotImplementedError("{rule.br}")\n'
         )
     return slots
 
 
-def _row_slots(entity: Entity) -> list[str]:
+def _row_slots(entity: Entity, entities: Sequence[Entity]) -> list[str]:
     slots = []
-    if _has_rows(entity):
+    if _has_row_slot(entity, entities):
         lines = [
             f"{entity.label} 전체에 파생 값을 annotate 로 붙인다. 삭제 표시된 행도 남긴다.",
             "",
@@ -412,5 +428,23 @@ def render_rules(app: str, entities: Sequence[Entity]) -> str:
         *(line for _, line in _model_imports(app, entities)),
     ]
     imports = [("", line) for line in always]
-    blocks = [slot for e in entities for slot in (*_check_slots(e), *_row_slots(e))]
+    blocks = [
+        slot for e in entities for slot in (*_check_slots(e, entities), *_row_slots(e, entities))
+    ]
     return _module("업무 규칙 빈칸.", imports, blocks).replace(_NOTICE, "이 파일만 채운다.")
+
+
+def render_fixed_rules(app: str, entities: Sequence[Entity]) -> str:
+    """늘 같은 모양의 규칙. 찍을 것이 없으면 빈 문자열."""
+    blocks = fixed_blocks(entities)
+    if not blocks:
+        return ""
+    imports = [
+        ("Any", "from typing import Any"),
+        *((n, f"from django.db.models import {n}") for n in ("Count", "IntegerField", "OuterRef")),
+        *((n, f"from django.db.models import {n}") for n in ("QuerySet", "Subquery")),
+        ("Coalesce", "from django.db.models.functions import Coalesce"),
+        ("BusinessRuleViolation", f"from apps.{app}.domain import BusinessRuleViolation"),
+        *_model_imports(app, entities),
+    ]
+    return _module("늘 같은 모양의 업무 규칙.", imports, blocks)

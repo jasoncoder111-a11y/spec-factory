@@ -104,7 +104,8 @@ def test_no_file_when_nothing_is_known() -> None:
 
 
 def test_contract_section_is_renewed_and_keeps_the_others() -> None:
-    old = "[importlinter]\n\n[importlinter:contract:courses-layers]\nname = 옛것\n\n[importlinter:contract:z]\nname = z\n"
+    mine = "[importlinter:contract:courses-layers]\nname = 옛것\n\n"
+    old = f"[importlinter]\n\n{mine}[importlinter:contract:z]\nname = z\n"
     new = wire_contract(old, "courses")
     assert "옛것" not in new and "name = z" in new and "(fixed_rules)" in new
     assert wire_contract(new, "courses") == new

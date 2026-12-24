@@ -15,7 +15,12 @@ from sf.production.blueprint import (
     read_entities,
     schema_models,
 )
-from sf.production.scaffold import render_crud, render_queries, render_rules
+from sf.production.scaffold import (
+    render_crud,
+    render_fixed_rules,
+    render_queries,
+    render_rules,
+)
 
 _NOTICE = "공장이 명세에서 찍은 코드다. 고칠 일은 명세나 rules.py 에서 고친다."
 _COMMON = {"id", "row_version", "updated_at", "updated_source", "created_at", "is_deleted"}
@@ -28,7 +33,7 @@ def render_app(app: str, erd: str, swagger_text: str, rules_text: str) -> dict[s
     """파일 이름 → 내용."""
     entities = read_entities(erd, swagger_text, rules_text, schema_models(erd, swagger_text))
     swagger = json.loads(swagger_text)
-    return {
+    files = {
         "models.py": _models(entities),
         "domain.py": _DOMAIN,
         "rules.py": render_rules(app, entities),
@@ -39,6 +44,8 @@ def render_app(app: str, erd: str, swagger_text: str, rules_text: str) -> dict[s
         "urls.py": _urls(app, entities),
         "apps.py": _APPS.format(app=app, name=app.capitalize()),
     }
+    fixed = render_fixed_rules(app, entities)
+    return {**files, "fixed_rules.py": fixed} if fixed else files
 
 
 _DOMAIN = f'''"""업무 규칙 위반.
@@ -419,11 +426,13 @@ def wire_urls(text: str, app: str) -> str:
 
 
 def wire_contract(text: str, app: str) -> str:
-    """.importlinter 에 찍은 앱의 레이어 계약을 더한다."""
+    """.importlinter 에 찍은 앱의 레이어 계약을 넣는다. 이미 있으면 새것으로 바꾼다."""
     title = f"[importlinter:contract:{app}-layers]"
-    if title in text:
-        return text
-    layers = ("api", "serializers", "crud | queries", "rules", "domain", "models")
+    start = text.find(title)
+    if start >= 0:
+        end = text.find("[importlinter:", start + 1)
+        text = text[:start] + (text[end:] if end >= 0 else "")
+    layers = ("api", "serializers", "crud | queries", "rules", "(fixed_rules)", "domain", "models")
     listed = "\n".join(f"    {layer}" for layer in layers)
     return f"""{text.rstrip()}
 
