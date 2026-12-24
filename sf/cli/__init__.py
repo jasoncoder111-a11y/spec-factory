@@ -25,6 +25,7 @@ from sf.adapters.mock_server import PrismMock
 from sf.adapters.model_server import GateReviewer, OpenAICompatibleServer, ServerReviewModel
 from sf.adapters.release_tests import BackendReleaseTests
 from sf.adapters.replay_gates import ReplayGateTools
+from sf.adapters.stamp_project import DjangoStampProject
 from sf.adapters.store import SchemaVersionError, open_store
 from sf.adapters.tools import IssueGateTools, lint_drafts
 from sf.cli.approve import ApproveOptions, render_approve, run_approve
@@ -60,10 +61,12 @@ from sf.cli.run import (
     run_run,
     spec_excerpt,
 )
+from sf.cli.stamp import StampOptions, run_stamp
 from sf.cli.status import render_status, run_issue_detail, run_status, run_times
 from sf.cli.sync import SyncLinks, run_sync
 from sf.gate.ports import BackendProject, E2EProject, Reviewer
-from sf.production.ports import BenchSuite, CodingAgent
+from sf.production.ports import BenchSuite, CodingAgent, ModelServer
+from sf.production.stamp import StampProject
 from sf.release.ports import PythonFetcher, ReleaseTests, ReplayGates, WheelDownloader
 from sf.spec.domain import DOCUMENT_KINDS
 from sf.spec.ports import ReviewModel
@@ -158,6 +161,16 @@ def make_draft_model(config: ReviewModelConfig) -> ReviewModel:
     return make_review_model(config)
 
 
+def make_stamp_project(project: Project, app: str) -> StampProject:
+    """업무 앱을 찍을 프로젝트 조립 지점 (T-35)."""
+    return DjangoStampProject(project.root, app)
+
+
+def make_stamp_model(config: ReviewModelConfig) -> ModelServer:
+    """규칙 빈칸을 채울 모델 조립 지점 (T-35). localhost 가 아니면 ValueError (NFR-03)."""
+    return OpenAICompatibleServer(config.server, model=config.name, base_url=config.url)
+
+
 def make_wheel_downloader() -> WheelDownloader:
     """Windows wheel 내려받기 조립 지점 (T-26): 공장 파이썬의 pip download."""
     return PipWheelDownloader()
@@ -198,6 +211,8 @@ __all__ = [
     "make_replay_gates",
     "make_review_model",
     "make_run_adapters",
+    "make_stamp_model",
+    "make_stamp_project",
     "make_wheel_downloader",
 ]
 
@@ -254,12 +269,18 @@ def _parser() -> _Parser:
     status = commands.add_parser("status", parents=[in_project], help="진행 현황·이슈 상세")
     status.add_argument("issue", nargs="?", metavar="번호", help="이슈 번호 또는 작업 번호(T-xx)")
     status.add_argument("--time", action="store_true", help="이슈별 에이전트·사람 시간 표")
-    for add in (_add_build_kit, _add_evidence, _add_replay):
+    for add in (_add_stamp, _add_build_kit, _add_evidence, _add_replay):
         add(commands, in_project)
     impact = commands.add_parser("impact", parents=[in_project], help="변경 영향 범위")
     impact.add_argument("item_key", metavar="ID")
     impact.add_argument("--depth", type=_positive, help="추적 링크를 따라갈 단계 수")
     return parser
+
+
+def _add_stamp(commands: Any, in_project: _Parser) -> None:
+    stamp = commands.add_parser("stamp", parents=[in_project], help="명세에서 업무 앱 찍기")
+    stamp.add_argument("app", metavar="앱", help="backend/apps/ 아래에 둘 앱 이름 (예: safety)")
+    stamp.add_argument("--no-fill", action="store_true", help="규칙 빈칸을 모델로 채우지 않는다")
 
 
 def _add_build_kit(commands: Any, in_project: _Parser) -> None:
@@ -337,6 +358,19 @@ def _draft(args: argparse.Namespace) -> int:
         args.project,
         _env(args),
         lambda report, project, conn: run_draft(report, project, conn, options),
+    )
+
+
+def _stamp(args: argparse.Namespace) -> int:
+    options = StampOptions(
+        args.app, not args.no_fill, not args.json,
+        lambda p, app: make_stamp_project(p, app), lambda config: make_stamp_model(config),
+    )  # fmt: skip
+    return run_project_command(
+        "stamp",
+        args.project,
+        _env(args),
+        lambda report, project, conn: run_stamp(report, project, conn, options),
     )
 
 
@@ -580,6 +614,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "check": _check,
         "review": _review,
         "approve": _approve,
+        "stamp": _stamp,
         "run": _run,
         "gate": _gate,
         "bench": _bench,

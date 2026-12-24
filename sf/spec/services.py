@@ -354,6 +354,25 @@ def check_spec(
     return CheckResult(report, digest, len(docs))
 
 
+def unapproved_documents(
+    repo: SpecRepository, package_name: str, files: Mapping[str, str], names: Sequence[str]
+) -> list[str]:
+    """names 가운데 지금 내용 그대로 승인된 기록이 없는 문서 (T-35). 아무것도 쓰지 않는다."""
+    package_id = repo.find_package_id(package_name)
+    return [n for n in names if package_id is None or not _is_approved(repo, package_id, n, files)]
+
+
+def _is_approved(
+    repo: SpecRepository, package_id: str, name: str, files: Mapping[str, str]
+) -> bool:
+    if name not in files:
+        return False
+    doc = parse_document(name, files[name])
+    stored = repo.find_document_hash(package_id, doc.kind, doc.version)
+    status = repo.document_status(package_id, doc.kind, doc.version)
+    return stored == doc.content_hash and status == "approved"
+
+
 def _approved_package(repo: SpecRepository, package_name: str, parsed: Parsed) -> str:
     """문서 8종이 모두 그 버전 그대로 승인된 패키지의 id. 아니면 빠진 종류로 거부."""
     package_id = repo.find_package_id(package_name)

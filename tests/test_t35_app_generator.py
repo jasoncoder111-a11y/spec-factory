@@ -151,3 +151,14 @@ def test_slots_can_add_days_to_a_date(files: dict[str, str]) -> None:
     assert "from apps.core.dates import add_days" in files["rules.py"]
     rows = files["rules.py"].split("def course_rows")[1]
     assert "add_days(" in rows
+    # 모델이 식을 파이썬의 < 로 비교하다 막혔다 (T-35 실측)
+    assert "이름__lt=값" in rows.replace("\n    ", " ")
+
+
+def test_rule_slots_say_that_references_are_already_objects(files: dict[str, str]) -> None:
+    """모델이 받은 객체를 DB 에서 다시 찾다가 타입 검사에 막혔다 (T-35 실측)."""
+    tree = ast.parse(files["rules.py"])
+    slot = next(n for n in tree.body if getattr(n, "name", "") == "check_course_br_03")
+    assert isinstance(slot, ast.FunctionDef)
+    doc = " ".join((ast.get_docstring(slot) or "").split())
+    assert "teacher 값은 번호가 아니라 Teacher 객체다. 다시 조회하지 않는다." in doc
