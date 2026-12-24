@@ -67,7 +67,9 @@ def _default(column: Column) -> str | None:
     """생략했을 때의 값. '오늘' 처럼 계산이 필요하면 None 을 돌려준다."""
     if column.nullable:
         return "None"
-    return '""' if column.default == "빈 문자열" else None
+    if column.choices:
+        return f'"{column.default}"'
+    return {"빈 문자열": '""', "true": "True", "false": "False"}.get(column.default)
 
 
 def _can_create(entity: Entity) -> bool:
@@ -80,6 +82,8 @@ def _checks(entity: Entity) -> list[str]:
 
 def _docstring(lines: Sequence[str], indent: str = "    ") -> str:
     wrapped = [part for line in lines for part in (textwrap.wrap(line, _WRAP) or [""])]
+    while not wrapped[-1]:
+        wrapped.pop()
     if len(wrapped) == 1:
         return f'{indent}"""{wrapped[0]}"""'
     body = "\n".join(f"{indent}{part}".rstrip() for part in wrapped).lstrip()
@@ -135,7 +139,7 @@ def _create(entity: Entity) -> str:
     body = "\n".join(f"    {step}" for step in steps)
     doc = _docstring([f"{entity.create_api}: {_particle(entity.label, '을', '를')} 등록한다."])
     class_doc = _docstring([f"{entity.label}: 등록 화면에는 없고 엑셀 등이 넘기는 값."])
-    return f"""class {typed}(ImportedRecord, total=False):
+    return f"""class {typed}(ImportedCommon, total=False):
 {class_doc}
 
 {chr(10).join(fields)}
@@ -183,7 +187,7 @@ def apply_changes(record: BaseRecord, changes: dict[str, Any], message: str, br_
     save_record(record, message, br_id)
 
 
-class ImportedRecord(TypedDict, total=False):
+class ImportedCommon(TypedDict, total=False):
     """엑셀로 받은 새 행이 지키는 공통 열."""
 
     id: uuid.UUID
@@ -195,7 +199,9 @@ class ImportedRecord(TypedDict, total=False):
 def _module(title: str, imports: Sequence[tuple[str, str]], blocks: Sequence[str]) -> str:
     """쓰는 이름의 import 만 남겨 모듈을 만든다."""
     body = "\n\n".join(blocks)
-    used = [line for name, line in imports if re.search(rf"\b{re.escape(name)}\b", body)]
+    used = [
+        line for name, line in imports if not name or re.search(rf"\b{re.escape(name)}\b", body)
+    ]
     return f'"""{title}\n\n{_NOTICE}\n"""\n\n' + "\n".join(used) + f"\n\n{body}"
 
 
@@ -349,7 +355,11 @@ def _check_slots(entity: Entity) -> list[str]:
                 f"{_particle(entity.label, '을', '를')} 등록·수정하기 직전에 부른다. "
                 "이 자료에 해당하는 부분만 검사한다.",
                 f"{entity.name} 은 바꾸기 전 값, changes 는 바꿀 값(필드 이름 → 값)이다.",
-                f'어기면 BusinessRuleViolation(문구, br_id="{rule.br}") 를 낸다.',
+                f"등록이면 {entity.name}._state.adding 이 참이고 둘 다 새 값이다. 저장된 뒤의 값은",
+                f'changes.get("필드", {entity.name}.필드) 로 얻는다.',
+                "어기면 BusinessRuleViolation 을 낸다.",
+                f'문구: "{rule.message}"' if rule.message else "",
+                f'br_id: "{rule.br}"',
             ]
         )
         slots.append(
@@ -368,7 +378,7 @@ def _row_slots(entity: Entity) -> list[str]:
         ]
         lines += [f"{d.name}: {d.text}" for d in entity.derived]
         if entity.key is None:
-            lines.append("목록에 보일 순서대로 order_by 도 한다.")
+            lines += ["목록에 보일 순서대로 order_by 도 한다.", entity.order]
         slots.append(
             f"def {entity.name}_rows(today: date) -> QuerySet[{entity.model}]:\n"
             f'{_docstring(lines)}\n    raise NotImplementedError("{entity.name}_rows")\n'
@@ -384,12 +394,16 @@ def _row_slots(entity: Entity) -> list[str]:
 
 def render_rules(app: str, entities: Sequence[Entity]) -> str:
     """채울 빈칸. 자료 하나 × 규칙 하나가 함수 하나다."""
-    imports = [
-        ("date", "from datetime import date"),
-        ("Any", "from typing import Any"),
-        ("Q", "from django.db.models import Q"),
-        ("QuerySet", "from django.db.models import QuerySet"),
-        *_model_imports(app, entities),
+    tools = ("Case", "Count", "Exists", "F", "OuterRef", "Q", "QuerySet", "Subquery", "Value")
+    always = [
+        "from datetime import date, timedelta",
+        "from typing import Any",
+        *(f"from django.db.models import {name}" for name in tools),
+        "from django.db.models import BooleanField, IntegerField, When",
+        "from django.utils import timezone",
+        f"from apps.{app}.domain import BusinessRuleViolation",
+        *(line for _, line in _model_imports(app, entities)),
     ]
+    imports = [("", line) for line in always]
     blocks = [slot for e in entities for slot in (*_check_slots(e), *_row_slots(e))]
     return _module("업무 규칙 빈칸.", imports, blocks).replace(_NOTICE, "이 파일만 채운다.")

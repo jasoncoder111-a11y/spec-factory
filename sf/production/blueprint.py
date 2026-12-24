@@ -10,9 +10,10 @@ from dataclasses import dataclass
 from typing import Any
 
 DERIVED = "파생 값"
-_ENTITY_RE = re.compile(r"^### [\d.]+ \*\*ENT-\d+\*\* (.+?) \(`(\w+)`\)", re.MULTILINE)
+_ENTITY_RE = re.compile(r"^### [\d.]+ \*\*(ENT-\d+)\*\* (.+?) \(`(\w+)`\)", re.MULTILINE)
 _BR_RE = re.compile(r"BR-\d+")
-_RULE_RE = re.compile(r"^\| \*\*(BR-\d+)\*\* \|[^|]*\| ([^|]+?) \|", re.MULTILINE)
+_CHECK_RE = re.compile(r"CHECK `(\w+) >= (\w+)` \(`(\w+)`\)")
+_ORDER_RE = re.compile(r"^목록은 .+$", re.MULTILINE)
 _COLUMN_COUNT = 8
 _PAGING = {"page", "page_size"}
 _RANGE = {"_from": "__gte", "_to": "__lte"}
@@ -36,6 +37,9 @@ class Column:
     pattern: str
     target: str
     br: str
+    length: str = ""
+    choices: tuple[tuple[str, str], ...] = ()
+    check: tuple[str, str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -48,10 +52,12 @@ class Derived:
 
 @dataclass(frozen=True)
 class Rule:
-    """자료 하나에 걸리는 업무 규칙 하나."""
+    """업무 규칙 하나. 파생이면 막는 규칙이 아니라 계산하는 값이다."""
 
     br: str
     text: str
+    message: str = ""
+    derived: bool = False
 
 
 @dataclass(frozen=True)
@@ -82,6 +88,10 @@ class Entity:
     derived: tuple[Derived, ...]
     related: tuple[str, ...]
     rules: tuple[Rule, ...]
+    ent: str
+    refs: str
+    schema: str
+    order: str
 
     @property
     def key(self) -> Column | None:
@@ -124,10 +134,11 @@ def _table_names(model: ast.ClassDef) -> list[ast.Constant]:
 
 
 def _column(cells: list[str]) -> Column:
-    label, column, kind, _, null, default, constraint, note = cells
+    label, column, kind, length, null, default, constraint, note = cells
     pattern = re.search(r"형식 `([^`]+)`", constraint)
     target = re.search(r"FK → `(\w+)\.\w+`", constraint)
     br = _BR_RE.search(note)
+    check = _CHECK_RE.search(constraint)
     column = column.strip("`")
     return Column(
         label=label,
@@ -140,7 +151,21 @@ def _column(cells: list[str]) -> Column:
         pattern=pattern[1] if pattern else "",
         target=target[1] if target else "",
         br=br[0] if br else "",
+        length=length,
+        choices=_choices(column, constraint, note),
+        check=(check[1], check[2], check[3]) if check else None,
     )
+
+
+def _choices(column: str, constraint: str, note: str) -> tuple[tuple[str, str], ...]:
+    """선택지 `a`·`b` 와 설명의 표시 이름을 짝짓는다."""
+    if "선택지" not in constraint:
+        return ()
+    values = re.findall(r"`(\w+)`", constraint.split("선택지", 1)[1])
+    labels = [label.strip() for label in re.sub(r"\(.*?\)", "", note).split("·")]
+    if len(values) != len(labels):
+        raise UnsupportedSpec(f"{column}: 선택지 {len(values)}개와 표시 이름이 짝이 맞지 않음")
+    return tuple(zip(values, labels, strict=True))
 
 
 def _columns(table: str, section: str) -> tuple[Column, ...]:
@@ -157,13 +182,31 @@ def _columns(table: str, section: str) -> tuple[Column, ...]:
     return tuple(columns)
 
 
-def _sections(erd: str) -> dict[str, tuple[str, str]]:
-    """테이블 → (논리명, 엔티티 절 본문)."""
+def _rules(text: str) -> dict[str, Rule]:
+    """업무 규칙 표. 문구 열은 없어도 된다."""
+    found: dict[str, Rule] = {}
+    header: list[str] = []
+    for line in text.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if line.startswith("| BR |"):
+            header = cells
+        match = re.fullmatch(r"\*\*(BR-\d+)\*\*", cells[0])
+        if match and len(cells) > 2:
+            position = header.index("문구") if "문구" in header else -1
+            message = cells[position] if 0 <= position < len(cells) else ""
+            found[match[1]] = Rule(
+                match[1], cells[2], "" if message == "-" else message, "파생" in cells[1]
+            )
+    return found
+
+
+def _sections(erd: str) -> dict[str, tuple[str, str, str]]:
+    """테이블 → (ENT ID, 논리명, 엔티티 절 본문)."""
     found = {}
     for match in _ENTITY_RE.finditer(erd):
         rest = erd[match.end() :]
         end = re.search(r"^##", rest, re.MULTILINE)
-        found[match[2]] = (match[1], rest[: end.start()] if end else rest)
+        found[match[3]] = (match[1], match[2], rest[: end.start()] if end else rest)
     return found
 
 
@@ -245,50 +288,89 @@ def _derived(
     return tuple(computed), tuple(dict.fromkeys(related))
 
 
+def schema_models(erd: str, swagger_text: str) -> dict[str, str]:
+    """아직 모델이 없는 새 앱: 테이블 이름 → 스웨거 스키마 이름. 등록 API가 없으면 거절한다."""
+    swagger = json.loads(swagger_text)
+    operations = _operations(swagger)
+    found = {table: _schema_of(table, swagger) for table in _sections(erd)}
+    for table, schema in found.items():
+        if f"{schema}Create" not in operations:
+            raise UnsupportedSpec(f"{table}: 등록 API가 없어 코드를 찍을 수 없음")
+    return found
+
+
+def _schema_of(table: str, swagger: dict[str, Any]) -> str:
+    schemas = swagger["components"]["schemas"]
+    named = (name for name, s in schemas.items() if f"({table})" in s.get("description", ""))
+    return next(named, "")
+
+
 def read_entities(
     erd: str, swagger_text: str, rules_text: str, models: Mapping[str, str]
 ) -> tuple[Entity, ...]:
     """등록 API가 있는 자료를 ERD 순서대로 돌려준다."""
     swagger = json.loads(swagger_text)
-    schemas = swagger["components"]["schemas"]
     operations = _operations(swagger)
-    texts = dict(_RULE_RE.findall(rules_text))
+    rules = _rules(rules_text)
     entities = []
-    for table, (label, section) in _sections(erd).items():
-        schema = next(
-            (n for n, s in schemas.items() if f"({table})" in s.get("description", "")), ""
-        )
-        if f"{schema}Create" not in operations:
+    for table, (ent, label, section) in _sections(erd).items():
+        if f"{_schema_of(table, swagger)}Create" not in operations:
             continue
         if table not in models:
             raise UnsupportedSpec(f"{table}: models.py 에 모델이 없음")
-        columns = _columns(table, section)
-        path, create = operations[f"{schema}Create"]
-        derived, related = _derived(columns, schemas[schema]["properties"])
-        listing = _listing(
-            table, columns, {d.name for d in derived}, swagger["paths"][path].get("get", {})
-        )
-        create_schema = schemas[f"{schema}Create"]
-        required = set(create_schema.get("required", []))
-        own = {c.br for c in columns if c.unique}
-        refs = dict.fromkeys(_BR_RE.findall(section.split("|", 1)[0]))
-        asked = {name for name, _ in listing.conditions}
-        entities.append(
-            Entity(
-                name=_snake(schema),
-                plural=path.rsplit("/", 1)[-1].replace("-", "_"),
-                model=models[table],
-                table=table,
-                label=label,
-                columns=columns,
-                models=models,
-                create_api=create.get("operationId", ""),
-                create=tuple((n, n in required) for n in create_schema["properties"]),
-                update_api=operations.get(f"{schema}Update", ("", {}))[1].get("operationId", ""),
-                listing=listing,
-                derived=tuple(d for d in derived if d.name not in asked),
-                related=related,
-                rules=tuple(Rule(br, texts.get(br, "")) for br in refs if br not in own),
-            )
-        )
+        entities.append(_entity(table, (ent, label, section), swagger, (rules, models)))
     return tuple(entities)
+
+
+def _entity(
+    table: str,
+    source: tuple[str, str, str],
+    swagger: dict[str, Any],
+    known: tuple[dict[str, Rule], Mapping[str, str]],
+) -> Entity:
+    ent, label, section = source
+    rules, models = known
+    schemas, operations = swagger["components"]["schemas"], _operations(swagger)
+    schema = _schema_of(table, swagger)
+    columns = _columns(table, section)
+    path, create = operations[f"{schema}Create"]
+    derived, related = _derived(columns, schemas[schema]["properties"])
+    listing = _listing(
+        table, columns, {d.name for d in derived}, swagger["paths"][path].get("get", {})
+    )
+    create_schema = schemas[f"{schema}Create"]
+    required = set(create_schema.get("required", []))
+    own = {c.br for c in columns if c.unique}
+    refs = section.split("|", 1)[0]
+    asked = {name for name, _ in listing.conditions}
+    order = _ORDER_RE.search(section)
+    return Entity(
+        name=_snake(schema),
+        plural=path.rsplit("/", 1)[-1].replace("-", "_"),
+        model=models[table],
+        table=table,
+        label=label,
+        columns=columns,
+        models=models,
+        create_api=create.get("operationId", ""),
+        create=tuple((n, n in required) for n in create_schema["properties"]),
+        update_api=operations.get(f"{schema}Update", ("", {}))[1].get("operationId", ""),
+        listing=listing,
+        derived=tuple(_explained(d, rules) for d in derived if d.name not in asked),
+        related=related,
+        rules=tuple(
+            rules.get(br, Rule(br, ""))
+            for br in dict.fromkeys(_BR_RE.findall(refs))
+            if br not in own and not rules.get(br, Rule(br, "")).derived
+        ),
+        ent=ent,
+        refs=refs.strip(),
+        schema=schema,
+        order=order[0] if order else "",
+    )
+
+
+def _explained(derived: Derived, rules: Mapping[str, Rule]) -> Derived:
+    """파생 값 설명이 가리키는 파생 규칙의 본문을 덧붙인다."""
+    texts = [rules[br].text for br in _BR_RE.findall(derived.text) if br in rules]
+    return Derived(derived.name, ". ".join([derived.text, *texts]))
