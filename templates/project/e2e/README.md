@@ -9,6 +9,7 @@
 | `conftest.py` | 공장 템플릿 | 시나리오마다 새 데이터 폴더로 서버 기동, 시스템 Chrome, 127.0.0.1 밖 요청 차단, 스크린샷 |
 | `e2e_settings.py` | 공장 템플릿 | E2E 서버용 Django 설정 (임시 데이터 폴더, 바깥 소켓 연결 차단) |
 | `requirements.txt` | 공장 템플릿 | E2E 파이썬 의존성 (정확한 버전 고정) |
+| `test_common_screens.py` | 공장 템플릿 | 찍은 화면이 모두 열리고 엑셀·백업·정보가 되는지. 업무 앱을 찍기 전에는 건너뛴다 |
 | `test_scNN_<이름>.py` | 프로젝트 | 시나리오 SC-NN 하나에 파일 하나 |
 | `seed_data.py` | 프로젝트 | 준비 데이터 함수 (`servers.prepare("이름", "함수")`가 부른다) |
 | `screenshots/` | 실행 결과 | 실행마다 새로 남긴다. 저장소에 넣지 않는다 (`.gitignore`) |
