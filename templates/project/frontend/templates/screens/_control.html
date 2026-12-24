@@ -1,0 +1,12 @@
+{% with item=control.item id=prefix|add:control.item.name %}
+{% if item.kind == "long" %}<textarea id="{{ id }}" name="{{ item.name }}"{% if control.error %} aria-invalid="true"{% endif %}>
+{{ control.value }}</textarea>
+{% elif item.kind == "reference" or item.kind == "choice" or item.kind == "yes_no" %}<select id="{{ id }}" name="{{ item.name }}"{% if control.error %} aria-invalid="true"{% endif %}>
+  <option value="">{{ blank }}</option>
+  <optgroup id="{{ id }}_options" label="{{ item.label }}">
+  {% include "screens/_options.html" with options=control.options more=control.more only %}
+  </optgroup>
+</select>
+{% else %}<input id="{{ id }}" name="{{ item.name }}" value="{{ control.value }}"{% if item.kind == "date" %} type="date"{% elif item.kind == "number" %} type="number" step="1"{% else %} type="{{ text_type }}"{% endif %}{% if control.error %} aria-invalid="true"{% endif %}>
+{% endif %}
+{% endwith %}

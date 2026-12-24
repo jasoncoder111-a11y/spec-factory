@@ -23,6 +23,7 @@ from sf.production.scaffold import (
     render_queries,
     render_rules,
 )
+from sf.production.screen_files import render_screens
 
 _NOTICE = "공장이 명세에서 찍은 코드다. 고칠 일은 명세나 rules.py 에서 고친다."
 _COMMON = {"id", "row_version", "updated_at", "updated_source", "created_at", "is_deleted"}
@@ -54,6 +55,7 @@ def render_app(app: str, erd: str, swagger_text: str, rules_text: str) -> dict[s
         files["excel.py"] = render_excel(app, forms, swagger)
         files["urls.py"] = with_export_url(files["urls.py"], app)
         files["apps.py"] += _READY.format(app=app)
+    files["screens.py"] = render_screens(app, entities, swagger, [f.entity for f in forms])
     return files
 
 
@@ -449,9 +451,11 @@ def wire_settings(text: str, app: str) -> str:
 
 
 def wire_urls(text: str, app: str) -> str:
-    """config/urls.py 에 업무 API 를 붙인다."""
+    """config/urls.py 에 업무 API 와 화면을 붙인다."""
     anchor = '    path("api/v1/core/", include("apps.core.api.urls")),\n'
-    return _insert_after(text, anchor, f'    path("api/v1/", include("apps.{app}.urls")),\n')
+    api = f'    path("api/v1/", include("apps.{app}.urls")),\n'
+    screens = f'    path("", include("apps.{app}.screens")),\n'
+    return _insert_after(_insert_after(text, anchor, api), api, screens)
 
 
 def wire_contract(text: str, app: str) -> str:
@@ -462,6 +466,7 @@ def wire_contract(text: str, app: str) -> str:
         end = text.find("[importlinter:", start + 1)
         text = text[:start] + (text[end:] if end >= 0 else "")
     layers = (
+        "(screens)",
         "api | (excel)",
         "serializers",
         "crud | queries",

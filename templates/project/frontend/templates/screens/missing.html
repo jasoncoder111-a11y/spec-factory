@@ -1,0 +1,7 @@
+{% extends "screens/base.html" %}
+{% block title %}찾을 수 없습니다{% endblock %}
+{% block content %}
+<h1>찾을 수 없습니다</h1>
+<p role="alert">{{ label }} 자료가 없거나 이미 삭제했습니다.</p>
+<p class="actions"><a href="{{ list_url }}">{{ label }} 목록으로</a></p>
+{% endblock %}
