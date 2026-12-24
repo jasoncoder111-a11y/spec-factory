@@ -378,6 +378,7 @@ def _check_slots(entity: Entity, entities: Sequence[Entity]) -> list[str]:
                 "어기면 BusinessRuleViolation 을 낸다.",
                 f'문구: "{rule.message}"' if rule.message else "",
                 f'br_id: "{rule.br}"',
+                "오늘 날짜는 timezone.localdate() 로 얻는다.",
                 _DELETED_NOTE,
             ]
         )

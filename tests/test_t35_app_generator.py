@@ -129,3 +129,9 @@ def test_every_slot_names_the_deleted_flag(files: dict[str, str]) -> None:
 def test_deleted_flag_note_stays_in_the_slots(files: dict[str, str]) -> None:
     note = "모든 모델에 is_deleted 가 있다"
     assert note not in files["crud.py"] and note not in files["queries.py"]
+
+
+def test_slot_tells_how_to_get_today(files: dict[str, str]) -> None:
+    slots = files["rules.py"].split("\ndef ")[1:]
+    checks = [slot for slot in slots if slot.startswith("check_")]
+    assert checks and all("timezone.localdate()" in slot for slot in checks)
