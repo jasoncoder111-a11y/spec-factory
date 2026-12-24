@@ -35,8 +35,8 @@ datas = [
     (str(ROOT / "frontend" / "static"), "frontend/static"),
 ]
 # 오픈소스 고지 파일이 없거나 깨졌으면 빌드를 멈춘다 (A11-01). 정보 화면이 빈 목록이 되지 않게.
-# packaging/notices.json 은 프로젝트마다 다르다. 배포 의존성(base.txt)·화면 자원·글꼴·CPython 마다
-# name·version·license·text 를 적어 커밋한다 (sf build-kit 도 이 파일을 읽어 판정한다).
+# packaging/notices.json 에는 배포 의존성(base.txt)·화면 자원·글꼴·CPython 의 고지가 들어 있다.
+# 의존성을 더하거나 버전을 바꾸면 name·version·license·text 를 함께 고친다 (sf build-kit 도 읽는다).
 notices = ROOT / "packaging" / "notices.json"
 try:
     entries = json.loads(notices.read_text(encoding="utf-8"))
