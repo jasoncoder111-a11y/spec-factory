@@ -197,7 +197,7 @@ def _setting_problems(request: KitRequest) -> list[Problem]:
     found = []
     if request.python is None:
         found.append(Problem("sf.toml 에 [build] python 이 없습니다 (Windows 대상 Python x.y.z)",
-                             'sf.toml 에 [build] python = "3.15.1" 처럼 적고 커밋한 뒤 '
+                             'sf.toml 에 [build] python = "3.15.3" 처럼 적고 커밋한 뒤 '
                              "sf build-kit"))  # fmt: skip
     elif not is_exact_version(request.python):
         found.append(Problem(f"sf.toml [build] python 이 정확한 x.y.z 꼴이 아닙니다: "

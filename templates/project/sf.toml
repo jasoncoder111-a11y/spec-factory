@@ -41,5 +41,6 @@ python = "e2e/.venv/bin/python"
 
 # 빌드 묶음 (sf build-kit, T-26). Windows wheel 과 Python 설치 파일의 버전이다. 정확한 x.y.z 로 적는다.
 # 빌드 PC 에 설치할 Python 이 이것이고, wheel 은 이 버전(cp<xy>)으로 받는다 (PRD NFR-12, A-05).
+# 3.15.1 은 쓰지 않는다: 고정한 pip-licenses 6.0.2 가 이 버전을 제외한다.
 [build]
-python = "3.15.1"
+python = "3.15.3"
