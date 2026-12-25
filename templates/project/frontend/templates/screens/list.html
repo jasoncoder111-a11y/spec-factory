@@ -27,7 +27,7 @@
     <tr>
       {% for head in heads %}<th{% if head.kind %} class="{{ head.kind }}"{% endif %}>{{ head.label }}</th>
       {% endfor %}
-      {% if editable %}<th class="act">동작</th>{% endif %}
+      {% if acts %}<th class="act">동작</th>{% endif %}
     </tr>
   </thead>
   <tbody>
@@ -35,7 +35,7 @@
     <tr>
       {% for cell in row.cells %}<td{% if cell.kind %} class="{{ cell.kind }}"{% endif %}>{{ cell.text }}</td>
       {% endfor %}
-      {% if row.url %}<td class="act"><a href="{{ row.url }}" aria-label="{{ row.title }} 수정">수정</a></td>{% endif %}
+      {% if acts %}<td class="act">{% for link in row.links %}<a href="{{ link.url }}" aria-label="{{ row.title }} {{ link.label }}">{{ link.label }}</a>{% endfor %}{% if row.url %}<a href="{{ row.url }}" aria-label="{{ row.title }} 수정">수정</a>{% endif %}</td>{% endif %}
     </tr>
     {% empty %}
     <tr><td class="empty" colspan="{{ heads|length|add:1 }}">{% if filtered or invalid %}조건에 맞는 {{ label }} 자료가 없습니다.{% else %}등록한 {{ label }} 자료가 없습니다.{% endif %}</td></tr>

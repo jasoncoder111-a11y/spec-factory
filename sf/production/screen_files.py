@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from sf.production.blueprint import DERIVED, Column, Entity, UnsupportedSpec
+from sf.production.blueprint import DERIVED, Column, Entity, SheetLine, UnsupportedSpec
 from sf.production.excel_files import Form
 
 _NOTICE = "공장이 명세에서 찍은 코드다. 고칠 일은 명세에서 고친다."
@@ -151,6 +151,38 @@ def _screen(
     return f"Screen({', '.join(lines)})"
 
 
+def _sheet(entity: Entity, line: SheetLine, by_table: Mapping[str, Entity]) -> str:
+    """한 화면에 여러 행 적기. 명세의 이름을 열로 바꾸고, 정할 수 없으면 거절한다."""
+
+    def refuse(reason: str) -> UnsupportedSpec:
+        return UnsupportedSpec(f"{entity.table}: 한 번에 적기 - {reason}")
+
+    def link(label: str) -> Column:
+        found = [c for c in entity.columns if c.target and by_table[c.target].label == label]
+        if len(found) != 1:
+            raise refuse(f"{label} 을 가리키는 열이 {len(found)}개")
+        return found[0]
+
+    if not entity.update_api:
+        raise refuse("수정 API가 없음")
+    parent, item = link(line.parent), link(line.item)
+    other = [c.label for c in entity.columns if c.target and c not in (parent, item)]
+    if other or parent == item:
+        raise refuse(f"줄마다 고를 외래 키는 둘 수 없음 {', '.join(other)}")
+    ours, theirs = by_table[parent.target].columns, by_table[item.target].columns
+    shared = [(a.name, b.name) for a in ours for b in theirs if a.target and a.target == b.target]
+    if len(shared) != 1:
+        raise refuse(f"{line.parent}·{line.item} 이 함께 가리키는 자료가 {len(shared)}개")
+    made = f'path="{screen_path(entity)}", parent="{parent.name}", item="{item.name}"'
+    made += f', shared=("{shared[0][0]}", "{shared[0][1]}")'
+    if line.only:
+        flag = next((c for c in theirs if c.label == line.only and c.type == "bool"), None)
+        if flag is None:
+            raise refuse(f"{line.item} 에 예·아니오 열 {line.only} 이 없음")
+        made += f', only="{flag.name}"'
+    return f"Sheet({made})"
+
+
 def render_screens(
     app: str, entities: Sequence[Entity], swagger: Schema, forms: Sequence[Form]
 ) -> str:
@@ -166,14 +198,23 @@ def render_screens(
     screens = "".join(
         f"    {_screen(e, by_table, swagger, by_entity.get(e.table))},\n" for e in entities
     )
-    body = f"SCREENS = (\n{screens})\n\nurlpatterns = ScreenSet(SCREENS).urls()\n"
+    sheets = "".join(f"    {_sheet(e, e.sheet, by_table)},\n" for e in entities if e.sheet)
+    body = f"SCREENS = (\n{screens})\n\n"
+    if sheets:
+        body += f"SHEETS = (\n{sheets})\n\nurlpatterns = SheetSet(SCREENS, SHEETS).urls()\n"
+    else:
+        body += "urlpatterns = ScreenSet(SCREENS).urls()\n"
     sources = {
         "crud": r"\b(?:create|update)_\w+(?=[,)])",
         "models": r"(?<=model=)\w+",
         "queries": r"(?<=rows=)\w+",
         "serializers": r"\b\w+(?:Create|Update|Query)Serializer\b",
     }
-    imports = ["from apps.core.screens import Item, Screen, ScreenSet"]
+    if sheets:
+        imports = ["from apps.core.screens import Item, Screen"]
+        imports.append("from apps.core.sheets import Sheet, SheetSet")
+    else:
+        imports = ["from apps.core.screens import Item, Screen, ScreenSet"]
     imports += [
         f"from apps.{app}.{module} import {', '.join(sorted(set(re.findall(pattern, body))))}"
         for module, pattern in sources.items()
