@@ -162,3 +162,6 @@ def test_rule_slots_say_that_references_are_already_objects(files: dict[str, str
     assert isinstance(slot, ast.FunctionDef)
     doc = " ".join((ast.get_docstring(slot) or "").split())
     assert "teacher 값은 번호가 아니라 Teacher 객체다. 다시 조회하지 않는다." in doc
+    # 다른 자료로 옮기는 수정에서 옛 자료의 값을 보지 않게 한다.
+    new = 'changes.get("teacher", course.teacher)'
+    assert f"Teacher 의 열도 {new} 로 얻은 새 객체에서 읽는다." in doc

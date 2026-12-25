@@ -56,6 +56,13 @@ def test_reading_the_new_value_is_fine(read: str) -> None:
     assert _stale(NEW_DATE, f"day = {read}") == ()
 
 
+def test_preferring_the_old_value_is_found() -> None:
+    """changes 를 찾기는 하지만 옛 값이 있으면 그것을 쓴다 (첫 답 16개를 모은 실측에서 나옴)."""
+    old_first = "action.inspection or changes.get('inspection')"
+    assert _stale(NEW_DATE, f"seen = {old_first}") == (old_first,)
+    assert _stale("both = action.done_on or changes.get('inspection')", NEW_DATE) == ()
+
+
 def test_comparing_old_and_new_of_the_same_field_is_fine() -> None:
     """BR-08 처럼 '바꿀 수 없다'는 규칙은 옛 값도 봐야 한다."""
     assert _stale(NEW_DATE, "if done == action.done_on:", "    return") == ()
