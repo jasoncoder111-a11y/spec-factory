@@ -229,6 +229,35 @@ def test_command_reports_each_step_and_the_next_one(run: Run, root: Path) -> Non
     assert json.loads(saved)["name"] == SLOT
 
 
+STALE = GOOD.replace("return None", 'return print("OK", item.name)')
+
+
+class NamedSlots(Slots):
+    def models(self) -> str:
+        return "class Item:\n    name = models.CharField(max_length=9)\n"
+
+
+def test_a_suspicious_answer_is_flagged_but_does_not_fail(run: Run, root: Path) -> None:
+    code, out, _ = run(FakeProject(NamedSlots()), FakeModel(STALE))
+    assert code == 0 and f"[주의] {SLOT} — 바꿀 값을 보지 않고 옛 값을 읽습니다" in out
+    sheet = next(root.glob(".sf/runs/*/stamp/review.md"))
+    assert str(sheet.relative_to(root)) in out.rstrip().splitlines()[-1]
+    assert "`item.name`" in sheet.read_text(encoding="utf-8")
+
+
+def test_an_earlier_answer_is_reviewed_again(run: Run, root: Path) -> None:
+    """채운 뒤 다시 찍기만 해도 검토표가 나온다. 의심은 답이 바뀔 때까지 남는다."""
+    project = FakeProject(NamedSlots())
+    run(project, FakeModel(STALE))
+    _, out, _ = run(project, FakeModel())
+    assert f"[주의] {SLOT} — 바꿀 값을" in out
+
+
+def test_no_sheet_while_nothing_is_filled(run: Run, root: Path) -> None:
+    run(FakeProject(), FakeModel(), "--no-fill")
+    assert not list(root.glob(".sf/runs/*/stamp/review.md"))
+
+
 def test_unapproved_documents_are_called_out(run: Run) -> None:
     _, out, _ = run(FakeProject(), FakeModel(RIGHT))
     assert "[주의] 승인되지 않은 명세로 찍었습니다" in out and "6-erd.md" in out

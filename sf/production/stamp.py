@@ -9,6 +9,7 @@ from typing import Protocol
 
 from sf.production.ports import CheckOutcome, ModelRequestRejected, ModelServer, ModelServerDown
 from sf.production.slot_fill import NotReady, SlotResult, SlotWorkspace, fill_slots
+from sf.production.slot_review import SlotNote, review_slots
 from sf.production.slot_text import empty_slots, owes, with_stubs
 
 
@@ -34,7 +35,10 @@ class StampProject(Protocol):
 
 @dataclass(frozen=True)
 class StampOutcome:
-    """untested 는 합격 시험이 없어 맡기지 않은 빈칸, stopped 는 모델이 멈춘 까닭."""
+    """untested 는 합격 시험이 없어 맡기지 않은 빈칸, stopped 는 모델이 멈춘 까닭.
+
+    review 는 지금까지 채운 빈칸 모두(앞선 실행에서 채운 것 포함)의 검토 결과다.
+    """
 
     files: int
     results: tuple[SlotResult, ...]
@@ -42,6 +46,7 @@ class StampOutcome:
     left: tuple[str, ...]
     stopped: str | None
     checks: tuple[CheckOutcome, ...]
+    review: tuple[SlotNote, ...] = ()
 
 
 def _untested(work: SlotWorkspace, names: list[str]) -> tuple[str, ...]:
@@ -81,4 +86,5 @@ def stamp_system(
             stopped = str(exc)
     left = tuple(empty_slots(work.rules()))
     checks = () if left else project.verify(out_dir)
-    return StampOutcome(files, tuple(results), untested, left, stopped, checks)
+    review = review_slots(work.rules(), work.models())
+    return StampOutcome(files, tuple(results), untested, left, stopped, checks, review)
