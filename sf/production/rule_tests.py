@@ -2,8 +2,9 @@
 
 - 상태 규칙: 새로 등록하면 막히는 값은 수정(다른 자료로 옮기기, 되살리기)으로도 만들 수 없다.
 - 행동 규칙(등록·바꾸기를 막는 규칙): 규칙에 나오지 않는 글만 고칠 때는 막지 않는다.
+- 잠금 규칙(이미 있는 행을 고치거나 지우지 못하게 하는 규칙): 둘 다 맞지 않아 걸지 않는다.
 
-둘은 규칙 문장의 낱말로 가른다. 행동 규칙은 수정에서 다르게 판정하는 것이 맞을 수 있어
+셋은 규칙 문장의 낱말로 가른다. 행동 규칙은 수정에서 다르게 판정하는 것이 맞을 수 있어
 앞의 시험을 걸지 않는다. 규칙이 옳은지는 여전히 사람이 쓴 합격 시험이 가린다.
 """
 
@@ -18,6 +19,7 @@ from sf.production.scaffold import has_times
 
 RULE_TESTS = "tests/test_stamped_rules.py"
 _ACTION_RE = re.compile(r"등록|수정|바꾸|바꿀|바꾼|고르|고를|정하|정할|옮기|옮길|표시할|때")
+_LOCK_RE = re.compile(r"(?:고치|수정하|지우)거나|(?:고칠|수정할|지울) 수 없")
 
 _HEAD = '''"""규칙이 수정에서도 맞는지 본다. 합격 시험에서 빠뜨리기 쉬운 경우를 공장이 더한 것이다.
 
@@ -186,6 +188,8 @@ def _free_text(entity: Entity, rule: Rule) -> Column | None:
 
 
 def _test(entity: Entity, rule: Rule) -> str:
+    if _LOCK_RE.search(rule.text):
+        return ""
     names = {
         "number": rule.br.replace("-", "").lower(),
         "br": rule.br,

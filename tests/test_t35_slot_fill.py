@@ -2,10 +2,13 @@
 
 import ast
 from collections.abc import Sequence
+from dataclasses import replace
 
 import pytest
 
+from sf.production.blueprint import Derived, Entity, Listing
 from sf.production.ports import ChatMessage, ChatReply, ModelServerDown
+from sf.production.scaffold import render_rules
 from sf.production.slot_fill import MAX_TRIES, SYSTEM, CheckReport, NotReady, fill_slots
 from sf.production.slot_text import (
     answer_body,
@@ -246,3 +249,33 @@ def test_a_test_of_a_derived_or_filled_rule_still_counts_for_the_value() -> None
     assert owes(RULES, "item_rows", "test_br11_late", output)
     filled = RULES.replace('raise NotImplementedError("BR-02")', "return None")
     assert owes(filled, "item_rows", "test_br02_x", output)
+
+
+def test_a_list_without_derived_values_is_only_sorted() -> None:
+    """붙일 값이 없는데 붙이라고 시키면 모델이 쓰지 않는 값을 지어낸다 (정비 점검표 실측)."""
+    entity = Entity(
+        name="part",
+        plural="parts",
+        model="Part",
+        table="a_part",
+        label="부품",
+        columns=(),
+        models={"a_part": "Part"},
+        create_api="",
+        create=(),
+        update_api="",
+        listing=Listing(),
+        derived=(),
+        related=(),
+        rules=(),
+        ent="ENT-01",
+        refs="",
+        schema="Part",
+        order="목록은 순서가 작은 것부터 보인다.",
+    )
+    text = " ".join(render_rules("a", [entity]).split())
+    assert "목록은 순서가 작은 것부터 보인다." in text
+    assert "annotate 는 쓰지 않는다" in text and "order_by" in text
+    assert "파생 값을 annotate 로 붙인다" not in text and "add_days(날짜 식" not in text
+    valued = replace(entity, derived=(Derived("is_old", "오래됨"),))
+    assert "파생 값을 annotate 로 붙인다" in render_rules("a", [valued])
