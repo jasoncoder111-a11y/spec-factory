@@ -444,14 +444,17 @@ def _check_slots(entity: Entity, entities: Sequence[Entity]) -> list[str]:
 def _row_slots(entity: Entity, entities: Sequence[Entity]) -> list[str]:
     slots = []
     if _has_row_slot(entity, entities):
-        lines = [
-            f"{entity.label} 전체에 파생 값을 annotate 로 붙인다. 삭제 표시된 행도 남긴다.",
-            "",
-        ]
+        lines, notes = [f"{entity.label} 전체를 목록에 보일 순서대로 돌려준다."], [_DELETED_NOTE]
+        if entity.derived:
+            lines = [f"{entity.label} 전체에 파생 값을 annotate 로 붙인다."]
+            notes += _calc_notes(entities)
+        lines = [f"{lines[0]} 삭제 표시된 행도 남긴다.", ""]
         lines += [f"{d.name}: {d.text}" for d in entity.derived]
-        if entity.key is None:
+        if not entity.derived:
+            lines += ["order_by 만 한다. 붙일 값이 없으니 annotate 는 쓰지 않는다.", entity.order]
+        elif entity.key is None:
             lines += ["목록에 보일 순서대로 order_by 도 한다.", entity.order]
-        doc = _docstring([*lines, _DELETED_NOTE, *_calc_notes(entities)])
+        doc = _docstring([*lines, *notes])
         slots.append(
             f"def {entity.name}_rows(today: date) -> QuerySet[{entity.model}]:\n"
             f'{doc}\n    raise NotImplementedError("{entity.name}_rows")\n'
