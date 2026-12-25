@@ -188,10 +188,13 @@ class ScreenSet:
             # 템플릿은 함수를 만나면 부르므로 Screen 을 통째로 넘기지 않는다.
             context |= {
                 "label": screen.label,
-                "editable": screen.update is not None,
                 "list_url": reverse(f"{screen.path}-list"),
             }
         return render(request, f"screens/{name}.html", {**context, **more}, status=status)
+
+    def _links(self, screen: Screen, row: Model) -> list[dict[str, str]]:
+        """목록의 줄마다 수정 앞에 놓는 단추. 기본은 없다."""
+        return []
 
     def _missing(self, request: HttpRequest, screen: Screen) -> HttpResponse:
         return self._render(request, screen, "missing", 404)
@@ -272,6 +275,7 @@ class ScreenSet:
             table = [
                 {
                     "url": reverse(f"{screen.path}-edit", args=[row.pk]) if screen.update else "",
+                    "links": self._links(screen, row),
                     "title": title_of(row, screen.title),
                     "cells": [self._cell(item, row) for item in shown],
                 }
@@ -286,6 +290,7 @@ class ScreenSet:
                 filtered=bool(given),
                 heads=[{"label": i.label, "kind": _CELLS.get(i.kind, "")} for i in shown],
                 rows=table,
+                acts=screen.update is not None or any(row["links"] for row in table),
                 count=page["count"],
                 invalid=not valid,
                 import_url=reverse(f"{screen.path}-import") if screen.imports else "",

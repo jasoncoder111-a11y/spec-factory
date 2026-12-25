@@ -14,6 +14,10 @@ _ENTITY_RE = re.compile(r"^### [\d.]+ \*\*(ENT-\d+)\*\* (.+?) \(`(\w+)`\)", re.M
 _BR_RE = re.compile(r"BR-\d+")
 _CHECK_RE = re.compile(r"CHECK `(\w+) >= (\w+)` \(`(\w+)`\)")
 _ORDER_RE = re.compile(r"^목록은 .+$", re.MULTILINE)
+_SHEET_RE = re.compile(
+    r"한 번에 적기: (.+?) 하나에서 (.+?)[을를] 모두 펼쳐 적는다\."
+    r"(?: (.+?)[이가] 예인 것만 펼친다\.)?"
+)
 _COLUMN_COUNT = 8
 _PAGING = {"page", "page_size"}
 _RANGE = {"_from": "__gte", "_to": "__lte"}
@@ -72,6 +76,15 @@ class Listing:
 
 
 @dataclass(frozen=True)
+class SheetLine:
+    """한 화면에 여러 행 적기. 셋 다 ERD 의 논리명이고 only 는 없을 수 있다."""
+
+    parent: str
+    item: str
+    only: str = ""
+
+
+@dataclass(frozen=True)
 class Entity:
     """정형 코드를 찍을 자료 하나."""
 
@@ -93,6 +106,7 @@ class Entity:
     refs: str
     schema: str
     order: str
+    sheet: SheetLine | None = None
 
     @property
     def key(self) -> Column | None:
@@ -369,7 +383,21 @@ def _entity(
         refs=refs.strip(),
         schema=schema,
         order=order[0] if order else "",
+        sheet=_sheet_line(table, section),
     )
+
+
+def _sheet_line(table: str, section: str) -> SheetLine | None:
+    """'한 번에 적기: ...' 줄. 모양이 다르면 추측하지 않는다."""
+    line = next((x for x in section.splitlines() if x.startswith("한 번에 적기")), "")
+    if not line:
+        return None
+    match = _SHEET_RE.fullmatch(line.strip())
+    if match is None:
+        raise UnsupportedSpec(
+            f"{table}: '한 번에 적기: <자료> 하나에서 <자료>을 모두 펼쳐 적는다.' 가 아님: {line}"
+        )
+    return SheetLine(match[1], match[2], match[3] or "")
 
 
 def _explained(derived: Derived, rules: Mapping[str, Rule]) -> Derived:

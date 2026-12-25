@@ -1,0 +1,45 @@
+{% extends "screens/base.html" %}
+{% block title %}{{ heading }}{% endblock %}
+{% block content %}
+<h1>{{ heading }}</h1>
+<p>{{ title }}</p>
+{% if refused %}<p role="alert">막힌 줄이 있어 아무것도 저장하지 않았습니다. 빨간 글을 보고 고친 뒤 다시 저장하세요.</p>{% endif %}
+{% if lines %}
+<form method="post" novalidate>
+  {% csrf_token %}
+  <table>
+    <thead>
+      <tr>
+        {% for head in heads %}<th{% if head.kind %} class="{{ head.kind }}"{% endif %}>{{ head.label }}</th>
+        {% endfor %}
+        {% for item in typed %}<th>{{ item.label }}{% if item.optional %} (선택){% endif %}</th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for line in lines %}
+      <tr>
+        {% for cell in line.cells %}<td{% if cell.kind %} class="{{ cell.kind }}"{% endif %}>{{ cell.text }}</td>
+        {% endfor %}
+        {% if line.note %}<td colspan="{{ typed|length }}">{{ line.note }}</td>
+        {% else %}{% for control in line.controls %}<td>
+          {% if forloop.first %}<input type="hidden" name="{{ line.seen_name }}" value="{{ line.seen }}">{% endif %}
+          {% include "screens/_control.html" with prefix="id_" blank="고르세요" text_type="text" aria=control.item.label %}
+          {% if control.error %}<span class="error">{{ control.error }}</span>{% endif %}
+        </td>
+        {% endfor %}{% endif %}
+      </tr>
+      {% if line.error %}<tr><td class="error" colspan="{{ width }}">{{ line.error.message }}{% if line.error.br_id %} ({{ line.error.br_id }}){% endif %}</td></tr>{% endif %}
+      {% endfor %}
+    </tbody>
+  </table>
+  <p>
+    <button type="submit">모두 저장</button>
+    <a href="{{ list_url }}">목록으로</a>
+  </p>
+</form>
+{% else %}
+<p>펼칠 {{ item_label }} 자료가 없습니다.</p>
+<p class="actions"><a href="{{ list_url }}">목록으로</a></p>
+{% endif %}
+{% endblock %}
