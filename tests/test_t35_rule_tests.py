@@ -47,6 +47,25 @@ def test_an_action_rule_only_lets_other_edits_through(rule: str) -> None:
     assert names == ["test_br03_course_other_edits_are_not_refused"]
 
 
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "마감한 과정의 수강 기록은 고치거나 지울 수 없다",
+        "마감한 과정은 수정할 수 없다",
+        "마감한 과정에는 새로 등록하거나 고칠 수 없다",
+        "마감한 과정은 수정하거나 삭제 표시할 수 없다",
+    ],
+)
+def test_a_rule_that_locks_rows_gets_no_stamped_test(rule: str) -> None:
+    """잠근 행은 상관없는 글을 고쳐도 막는 것이 맞고, 새 행과 다르게 판정하는 것도 맞다."""
+    assert RULE_TESTS not in _files(rule)
+
+
+def test_an_exception_that_allows_edits_is_not_a_lock() -> None:
+    rule = "휴직한 강사의 과정은 등록할 수 없다. 강사를 바꾸지 않는 수정은 막지 않는다"
+    assert _tests(_files(rule)[RULE_TESTS]) == ["test_br03_course_other_edits_are_not_refused"]
+
+
 def test_the_edited_text_is_not_one_the_rule_speaks_of() -> None:
     """규칙이 말하는 열을 고치면 막는 것이 맞을 수 있다."""
     used = re.search(r'rules\.check_course_br_03, "(\w+)"', _files()[RULE_TESTS])
