@@ -95,11 +95,15 @@ def owes(source: str, name: str, test: str, output: str) -> bool:
     """실패한 시험이 이 빈칸의 몫인가.
 
     규칙은 시험 이름의 번호(test_br02_...), 파생 값은 실패 출력에 나온 이름으로 안다.
+    아직 빈 규칙의 시험은 그 규칙이 없어서 떨어진 것이라, 출력에 파생 값 이름이 보여도 세지 않는다.
     목록 순서는 test_<자료>s_sorted_... 시험으로 안다.
     """
     rule = re.search(r"_br_(\d+)$", name)
     if rule:
         return test.startswith(f"test_br{rule[1]}_")
+    owner = re.match(r"test_br(\d+)_", test)
+    if owner and any(slot.endswith(f"_br_{owner[1]}") for slot in empty_slots(source)):
+        return False
     if name.endswith("_condition"):
         return name.removesuffix("_condition") in output
     if "order_by" in (ast.get_docstring(_functions(source)[name]) or ""):

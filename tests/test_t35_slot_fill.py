@@ -232,3 +232,17 @@ def test_a_project_that_is_already_broken_is_not_blamed_on_the_model() -> None:
     with pytest.raises(NotReady, match=r"apps\.core\.dates"):
         fill_slots(Broken(), model, only=["check_item_br_02"])
     assert model.asked == []
+
+
+def test_a_test_of_an_empty_rule_is_not_blamed_on_a_value_it_mentions() -> None:
+    """BR-02 시험의 변수 이름이 파생 값과 같아, 맞는 답이 네 번 떨어졌다 (회의실 예약 실측)."""
+    output = "refused(ask(room, 1, is_late), 'BR-02')"
+    assert not owes(RULES, "item_rows", "test_br02_x", output)
+    assert owes(RULES, "check_item_br_02", "test_br02_x", output)
+
+
+def test_a_test_of_a_derived_or_filled_rule_still_counts_for_the_value() -> None:
+    output = "assert row['is_late'] is True"
+    assert owes(RULES, "item_rows", "test_br11_late", output)
+    filled = RULES.replace('raise NotImplementedError("BR-02")', "return None")
+    assert owes(filled, "item_rows", "test_br02_x", output)
