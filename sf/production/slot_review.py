@@ -1,7 +1,8 @@
 """채운 규칙을 사람이 견주어 볼 검토표. 시험이 놓친 잘못 가운데 글자로 알 수 있는 것을 짚는다.
 
 check_ 함수는 바꾸기 전 행(row)과 바꿀 값(changes)을 따로 받는다. 어떤 열을 changes 에서는
-한 번도 찾지 않고 row 에서만 읽으면, 그 열을 바꾸는 수정에서 옛 값으로 판정한다.
+한 번도 찾지 않고 row 에서만 읽거나 row 의 값을 먼저 고르면, 그 열을 바꾸는 수정에서
+옛 값으로 판정한다.
 짐작일 뿐이라 답을 물리지 않고 [주의] 로만 알린다. 짚지 않았다고 맞다는 뜻도 아니다.
 """
 
@@ -80,6 +81,15 @@ def _reads(node: ast.AST, row: str) -> Iterator[tuple[str, str]]:
         yield from _reads(child, row)
 
 
+def _old_first(node: ast.AST, row: str) -> str:
+    """`row.열 or changes.get("열")`. changes 를 찾아도 옛 값이 이긴다."""
+    if not (isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or)):
+        return ""
+    name = _read(node.values[0], row).removesuffix("_id")
+    later = {_looked_up(value).removesuffix("_id") for value in node.values[1:]}
+    return ast.unparse(node) if name and name in later else ""
+
+
 def _new_rows_only(statement: ast.stmt, row: str) -> bool:
     """`if not row._state.adding: return`. 이 뒤에서는 row 도 새 값이다."""
     return (
@@ -99,6 +109,7 @@ def _judge(node: ast.FunctionDef, columns: dict[str, set[str]]) -> tuple[tuple[s
     seen = {_looked_up(part).removesuffix("_id") for part in ast.walk(node)}
     block = ast.Module(body=statements, type_ignores=[])
     stale = [text for name, text in _reads(block, row.arg) if name in known and name not in seen]
+    stale += filter(None, (_old_first(part, row.arg) for part in ast.walk(block)))
     return tuple(dict.fromkeys(stale)), bool(guards)
 
 

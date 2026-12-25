@@ -382,7 +382,9 @@ def render_queries(app: str, entities: Sequence[Entity]) -> str:
 def _reference_notes(entity: Entity, entities: Sequence[Entity]) -> list[str]:
     models = {other.table: other.model for other in entities}
     return [
-        f"{c.name} 값은 번호가 아니라 {models[c.target]} 객체다. 다시 조회하지 않는다."
+        f"{c.name} 값은 번호가 아니라 {models[c.target]} 객체다. 다시 조회하지 않는다. "
+        f"{models[c.target]} 의 열도 "
+        f'changes.get("{c.name}", {entity.name}.{c.name}) 로 얻은 새 객체에서 읽는다.'
         for c in entity.columns
         if c.target in models
     ]
