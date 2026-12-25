@@ -109,7 +109,8 @@ def stamp_app(project: Path, app: str, tools: Path, runner: FolderRunner = run_i
     files = render_app(app, *((docs / name).read_text(encoding="utf-8") for name in names))
     folder = backend / "apps" / app
     (folder / "migrations").mkdir(parents=True, exist_ok=True)
-    for package in (folder, folder / "migrations"):
+    (folder / "tests").mkdir(exist_ok=True)
+    for package in (folder, folder / "migrations", folder / "tests"):
         (package / "__init__.py").touch()
     rules = folder / "rules.py"
     if rules.is_file():

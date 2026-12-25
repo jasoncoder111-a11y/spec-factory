@@ -156,13 +156,13 @@ def test_stamping_again_without_a_commit_is_fine_when_nothing_is_lost(root: Path
     DjangoStampProject(root, "courses", FakeTools()).stamp()
 
 
-@pytest.mark.parametrize("name", ["crud.py", "rules.py"])
+@pytest.mark.parametrize("name", ["crud.py", "rules.py", "tests/test_stamped_rules.py"])
 def test_uncommitted_edits_are_put_back_and_refused(root: Path, name: str) -> None:
     DjangoStampProject(root, "courses", FakeTools()).stamp()
     path = root / "backend/apps/courses" / name
     edited = path.read_text() + "\n\ndef by_hand() -> None:\n    return None\n"
     path.write_text(edited)
-    with pytest.raises(StampRefused, match=name):
+    with pytest.raises(StampRefused, match=Path(name).name):
         DjangoStampProject(root, "courses", FakeTools()).stamp()
     assert path.read_text() == edited
 
