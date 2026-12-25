@@ -30,6 +30,7 @@ from sf.cli.review import (
 from sf.production.blueprint import UnsupportedSpec
 from sf.production.ports import CheckOutcome, ModelServer
 from sf.production.slot_fill import NotReady, SlotResult
+from sf.production.slot_review import SlotNote, render_review
 from sf.production.stamp import StampOutcome, StampProject, StampRefused, stamp_system
 from sf.spec.services import unapproved_documents
 
@@ -104,7 +105,11 @@ def run_stamp(
             SqliteSpecRepository(conn), project.name, _read_docs(project), DOCS
         )
         _show(report, project, outcome, missing)
+        sheet = _save_review(out_dir, outcome.review)
         _finish(report, outcome, options, config.url)
+        if sheet is not None and report.exit_code == 0 and not outcome.left:
+            shown = _relative(project, str(sheet))
+            report.next = f"{shown} 의 규칙과 답을 견주어 보고, {report.next}"
         report.data = _data(project, outcome, options.app, config.name if options.fill else None)
 
 
@@ -119,6 +124,21 @@ def _slot_item(result: SlotResult) -> Item:
         return Item("pass", f"{result.name} — {result.tries}번째 답")
     last = " ".join(result.reasons[-1].split())[:_SHOWN_REASON] if result.reasons else ""
     return Item("waiting", f"{result.name} — 답 {result.tries}번이 모두 떨어짐", (last,))
+
+
+def _review_item(note: SlotNote) -> Item:
+    message = f"{note.name} — 바꿀 값을 보지 않고 옛 값을 읽습니다: {', '.join(note.stale)}"
+    return Item("warn", message, ("이 값을 바꾸는 수정에서도 규칙이 맞는지 시험을 더해 확인",))
+
+
+def _save_review(folder: Path, notes: tuple[SlotNote, ...]) -> Path | None:
+    """채운 빈칸이 있으면 검토표를 남긴다."""
+    if not notes:
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "review.md"
+    path.write_text(render_review(notes), encoding="utf-8")
+    return path
 
 
 def _relative(project: Project, path: str) -> str:
@@ -142,6 +162,7 @@ def _show(report: Report, project: Project, outcome: StampOutcome, missing: list
     report.items.extend(
         Item("waiting", f"{name} — 합격 시험이 없어 맡기지 않음") for name in outcome.untested
     )
+    report.items.extend(_review_item(note) for note in outcome.review if note.stale)
     if outcome.left:
         message = f"남은 빈칸 {len(outcome.left)}개. 확인 검사는 다 채운 뒤에 합니다"
         report.items.append(Item("waiting", message, (", ".join(outcome.left),)))

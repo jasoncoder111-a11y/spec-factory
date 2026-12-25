@@ -37,6 +37,11 @@ def _is_empty(node: ast.FunctionDef) -> bool:
     return isinstance(name, ast.Name) and name.id == "NotImplementedError"
 
 
+def slot_body(source: str, name: str) -> str:
+    """함수 하나의 본문. 설명은 뺀다."""
+    return textwrap.dedent(_body(source, _functions(source)[name]))
+
+
 def fill(source: str, name: str, body: str) -> str:
     """함수 하나의 본문을 바꾼다. 설명은 그대로 둔다."""
     node = _functions(source)[name]
