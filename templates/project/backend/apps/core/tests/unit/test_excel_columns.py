@@ -1,6 +1,7 @@
 """찍은 엑셀 양식이 쓰는 열과 행 쓰기. 값은 모두 지어낸 것이다."""
 
 import uuid
+from datetime import datetime, time, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
@@ -9,7 +10,7 @@ from django.test import SimpleTestCase
 from rest_framework import serializers
 
 from apps.core.domain import BusinessRuleViolation
-from apps.core.excel.columns import Reference, choice, number, refuse, text, writer, yes_no
+from apps.core.excel.columns import Reference, choice, clock, number, refuse, text, writer, yes_no
 from apps.core.models import BaseRecord
 
 
@@ -39,6 +40,17 @@ class ColumnTests(SimpleTestCase):
         for wrong in (3.5, "셋", True, "inf", "nan"):
             with self.subTest(wrong), self.assertRaises(ValueError):
                 self._read(size, wrong)
+
+    def test_clock_reads_time_cells_and_typed_times(self) -> None:
+        at = clock("시각", "at")
+        for cell in (time(9, 30), "9:30", " 09:30 ", "09:30:00"):
+            with self.subTest(cell):
+                self.assertEqual(self._read(at, cell), time(9, 30))
+        self.assertEqual([self._read(at, None), self._read(at, " ")], [None, None])
+        self.assertTrue(at.holds(cast(BaseRecord, SimpleNamespace(at=time(9, 30))), time(9, 30)))
+        for wrong in ("24:00", "아홉 시", 9, 0.5, True, datetime(2026, 1, 1, 9), timedelta(1)):
+            with self.subTest(wrong), self.assertRaisesMessage(ValueError, "시각"):
+                self._read(at, wrong)
 
     def test_choice_uses_labels_and_refuses_unknown_ones(self) -> None:
         state = choice("상태", "state", [("a", "켜짐"), ("b", "꺼짐")])

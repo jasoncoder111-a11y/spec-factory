@@ -7,6 +7,6 @@
   {% include "screens/_options.html" with options=control.options more=control.more only %}
   </optgroup>
 </select>
-{% else %}<input id="{{ id }}" name="{{ item.name }}" value="{{ control.value }}"{% if item.kind == "date" %} type="date"{% elif item.kind == "number" %} type="number" step="1"{% else %} type="{{ text_type }}"{% endif %}{% if control.error %} aria-invalid="true"{% endif %}>
+{% else %}<input id="{{ id }}" name="{{ item.name }}" value="{{ control.value }}"{% if item.kind == "date" %} type="date"{% elif item.kind == "time" %} type="time" step="any"{% elif item.kind == "number" %} type="number" step="1"{% else %} type="{{ text_type }}"{% endif %}{% if control.error %} aria-invalid="true"{% endif %}>
 {% endif %}
 {% endwith %}

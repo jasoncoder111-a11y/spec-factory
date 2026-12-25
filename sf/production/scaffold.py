@@ -30,7 +30,8 @@ _CLASSES = {
     "A-Za-z": ("영문", "A"),
 }
 _TOKEN_RE = re.compile(r"\[([^\]]+)\](?:\{(\d+)(?:,(\d+))?\})?|([\w-])")
-_PY_TYPES = {"varchar": "str", "text": "str", "date": "date", "bool": "bool", "integer": "int"}
+_PY_TYPES = {"varchar": "str", "text": "str", "date": "date", "time": "time"}
+_PY_TYPES |= {"bool": "bool", "integer": "int"}
 _WRAP = 44
 
 
@@ -100,6 +101,23 @@ _DAYS_NOTE = (
     "날짜 열에 날 수 열을 더할 때는 add_days(날짜 식, 날 수 식) 을 쓴다. "
     "식은 <, > 로 비교할 수 없다. annotate 로 이름을 붙인 뒤 이름__lt=값 처럼 비교한다."
 )
+
+_MINUTES_NOTE = (
+    "두 시각 사이의 분은 minutes_between(시작 시각 식, 끝 시각 식) 으로 얻는다. 정수 식이다. "
+    "시각 열끼리 바로 빼지 않는다."
+)
+
+
+_TIME_TOOLS = ("from datetime import time", "from apps.core.dates import minutes_between")
+
+
+def has_times(entities: Sequence[Entity]) -> bool:
+    """시각 열이 하나라도 있는가. 없으면 시각 이야기를 찍지 않는다."""
+    return any(column.type == "time" for entity in entities for column in entity.columns)
+
+
+def _calc_notes(entities: Sequence[Entity]) -> list[str]:
+    return [_DAYS_NOTE, *([_MINUTES_NOTE] if has_times(entities) else [])]
 
 
 def _docstring(lines: Sequence[str], indent: str = "    ") -> str:
@@ -238,6 +256,7 @@ def render_crud(app: str, entities: Sequence[Entity]) -> str:
         ("re", "import re"),
         ("uuid", "import uuid"),
         ("date", "from datetime import date"),
+        *([("time", "from datetime import time")] if has_times(entities) else []),
         ("Any", "from typing import Any"),
         ("Required", "from typing import Required"),
         ("TypedDict", "from typing import TypedDict"),
@@ -432,7 +451,7 @@ def _row_slots(entity: Entity, entities: Sequence[Entity]) -> list[str]:
         lines += [f"{d.name}: {d.text}" for d in entity.derived]
         if entity.key is None:
             lines += ["목록에 보일 순서대로 order_by 도 한다.", entity.order]
-        doc = _docstring([*lines, _DELETED_NOTE, _DAYS_NOTE])
+        doc = _docstring([*lines, _DELETED_NOTE, *_calc_notes(entities)])
         slots.append(
             f"def {entity.name}_rows(today: date) -> QuerySet[{entity.model}]:\n"
             f'{doc}\n    raise NotImplementedError("{entity.name}_rows")\n'
@@ -441,7 +460,7 @@ def _row_slots(entity: Entity, entities: Sequence[Entity]) -> list[str]:
         name = f"{entity.name}_{derived.name}"
         lines = [f"{entity.label} 행들(rows)에 {derived.name} 을 annotate 로 붙여 돌려준다.", ""]
         lines += [f"{derived.name}: {derived.text}", "행을 빼거나 더하지 않는다."]
-        doc = _docstring([*lines, _DELETED_NOTE, _DAYS_NOTE])
+        doc = _docstring([*lines, _DELETED_NOTE, *_calc_notes(entities)])
         rows = f"QuerySet[{entity.model}]"
         slots.append(
             f"def {name}(rows: {rows}, today: date) -> {rows}:\n"
@@ -468,6 +487,7 @@ def render_rules(app: str, entities: Sequence[Entity]) -> str:
         "from django.db.models import BooleanField, IntegerField, When",
         "from django.utils import timezone",
         "from apps.core.dates import add_days",
+        *(_TIME_TOOLS if has_times(entities) else ()),
         f"from apps.{app}.domain import BusinessRuleViolation",
         *(line for _, line in _model_imports(app, entities)),
     ]

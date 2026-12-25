@@ -14,6 +14,7 @@ from collections.abc import Sequence
 
 from sf.production.blueprint import Column, Entity, Rule
 from sf.production.fixed_rules import check_name, is_fixed_rule
+from sf.production.scaffold import has_times
 
 RULE_TESTS = "tests/test_stamped_rules.py"
 _ACTION_RE = re.compile(r"등록|수정|바꾸|바꿀|바꾼|고르|고를|정하|정할|옮기|옮길|표시할|때")
@@ -160,6 +161,20 @@ def test_{number}_{entity}_other_edits_are_not_refused() -> None:
     every_world(lambda world: other_edit(world, {model}, rules.{check}, "{column}"))
 '''
 
+_TODAY = "        if isinstance(field, models.DateField):\n"
+_TIME = """        if isinstance(field, models.TimeField):
+            return time(self.rng.randint(9, 11), self.rng.choice((0, 30)))
+"""
+
+
+def _head(app: str, models: str, entities: Sequence[Entity]) -> str:
+    """시각 열이 없으면 앞서 찍은 시험과 글자까지 같다."""
+    text = _HEAD.format(app=app, models=models)
+    if not has_times(entities):
+        return text
+    text = text.replace("import timedelta\n", "import time, timedelta\n")
+    return text.replace(_TODAY, _TIME + _TODAY)
+
 
 def _free_text(entity: Entity, rule: Rule) -> Column | None:
     """규칙에 나오지 않는 글 열."""
@@ -196,4 +211,4 @@ def render_rule_tests(app: str, entities: Sequence[Entity]) -> str:
             tests += made
     if not tests:
         return ""
-    return _HEAD.format(app=app, models=", ".join(sorted(used))) + "".join(tests)
+    return _head(app, ", ".join(sorted(used)), entities) + "".join(tests)

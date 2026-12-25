@@ -7,6 +7,7 @@
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import time
 from typing import Any
 
 from django.conf import settings
@@ -29,12 +30,19 @@ from apps.core.system_screens import ABOUT, BACKUPS, SystemScreens
 CHOICE_LIMIT = 100
 YES_NO = (("true", "예"), ("false", "아니오"))
 EMPTY = "-"
-_CELLS = {"code": "code", "date": "date", "number": "num", "yes_no": "state", "choice": "state"}
+_CELLS = {
+    "code": "code",
+    "date": "date",
+    "time": "date",
+    "number": "num",
+    "yes_no": "state",
+    "choice": "state",
+}
 
 
 @dataclass(frozen=True)
 class Item:
-    """화면의 값 하나. kind: code·text·long·number·date·yes_no·choice·reference."""
+    """화면의 값 하나. kind: code·text·long·number·date·time·yes_no·choice·reference."""
 
     name: str
     label: str
@@ -80,6 +88,13 @@ class _Refused(Exception):
 # --- 값 보이기 ---
 
 
+def _shown(value: object) -> str:
+    """시각은 초가 있을 때만 초까지 보인다. 브라우저의 시각 칸이 보내는 모양과 같다."""
+    if isinstance(value, time) and not (value.second or value.microsecond):
+        return value.strftime("%H:%M")
+    return str(value)
+
+
 def _piece(row: Model, route: str) -> str:
     """경로(facility__name)를 따라가 사람이 읽는 값을 얻는다."""
     *steps, last = route.split("__")
@@ -90,7 +105,7 @@ def _piece(row: Model, route: str) -> str:
             return ""
     shown = getattr(found, f"get_{last}_display", None)
     value = shown() if shown else getattr(found, last)
-    return "" if value is None else str(value)
+    return "" if value is None else _shown(value)
 
 
 def title_of(row: Model, title: Sequence[str]) -> str:
@@ -108,7 +123,7 @@ def _raw(item: Item, row: Model) -> str:
     value = getattr(row, f"{item.name}_id" if item.kind == "reference" else item.name)
     if value is None:
         return ""
-    return str(value).lower() if item.kind == "yes_no" else str(value)
+    return str(value).lower() if item.kind == "yes_no" else _shown(value)
 
 
 def _posted(data: QueryDict, name: str) -> str:

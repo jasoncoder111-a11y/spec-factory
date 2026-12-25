@@ -10,7 +10,8 @@ from sf.production.blueprint import DERIVED, Column, Entity, UnsupportedSpec
 from sf.production.excel_files import Form
 
 _NOTICE = "공장이 명세에서 찍은 코드다. 고칠 일은 명세에서 고친다."
-_KINDS = {"varchar": "text", "text": "long", "date": "date", "bool": "yes_no", "integer": "number"}
+_KINDS = {"varchar": "text", "text": "long", "date": "date", "time": "time"}
+_KINDS |= {"bool": "yes_no", "integer": "number"}
 _SCHEMA_KINDS = {"boolean": "yes_no", "integer": "number"}
 _ENDS = {"_from": "부터", "_to": "까지"}
 _RESERVED = {"imports", "system", "static", "api"}
@@ -62,7 +63,7 @@ def _column_item(column: Column, by_table: Mapping[str, Entity], form: bool = Tr
 
 
 def _title(entity: Entity, by_table: Mapping[str, Entity], seen: frozenset[str]) -> list[str]:
-    """다른 화면에서 이 행을 알아볼 값. 키가 있으면 키와 이름, 없으면 외래 키·날짜·선택지."""
+    """다른 화면에서 이 행을 알아볼 값. 키가 있으면 키와 이름, 없으면 외래 키·날짜·시각·선택지."""
     if entity.key:
         named = [c.name for c in entity.columns if c.type == "varchar" and _plain(c)]
         return [entity.key.name, *named[:1]]
@@ -71,7 +72,7 @@ def _title(entity: Entity, by_table: Mapping[str, Entity], seen: frozenset[str])
         if column.target and column.target not in seen:
             inner = _title(by_table[column.target], by_table, seen | {column.target})
             routes += [f"{column.name}__{route}" for route in inner]
-    for kind in ("date", "choice", "text"):
+    for kind in ("date", "time", "choice", "text"):
         routes += [c.name for c in entity.columns if _kind(c) == kind][:1]
     return routes
 
@@ -85,7 +86,8 @@ def _schema_item(name: str, label: str, schema: Schema) -> str:
     choices = tuple((value, value) for value in schema.get("enum", []))
     if choices:
         return _item(name, label, "choice", choices=choices)
-    kind = "date" if schema.get("format") == "date" else "text"
+    shape = schema.get("format")
+    kind = shape if shape in ("date", "time") else "text"
     return _item(name, label, _SCHEMA_KINDS.get(schema.get("type", ""), kind))
 
 

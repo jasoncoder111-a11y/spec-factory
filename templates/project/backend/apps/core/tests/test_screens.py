@@ -4,6 +4,7 @@
 """
 
 from collections.abc import Mapping
+from datetime import time
 from typing import Any
 
 from django.apps.registry import Apps
@@ -26,6 +27,7 @@ class FakeBox(BaseRecord):
     size = models.PositiveIntegerField(default=1)
     is_open = models.BooleanField(default=True)
     kept_on = models.DateField(null=True)
+    opens_at = models.TimeField(null=True)
     outer = models.ForeignKey("self", null=True, on_delete=models.PROTECT)
 
     class Meta:
@@ -40,6 +42,7 @@ class BoxInput(serializers.Serializer):
     size = serializers.IntegerField(max_value=9)
     is_open = serializers.BooleanField()
     kept_on = serializers.DateField(allow_null=True)
+    opens_at = serializers.TimeField(input_formats=["%H:%M", "%H:%M:%S"], allow_null=True)
     outer = serializers.PrimaryKeyRelatedField(
         queryset=FakeBox._default_manager.all(), allow_null=True
     )
@@ -80,6 +83,7 @@ BOX = Screen(
         Item("size", "크기", "number", initial="1"),
         Item("is_open", "열림", "yes_no", initial="true"),
         Item("kept_on", "보관일", "date", optional=True),
+        Item("opens_at", "여는 시각", "time", optional=True),
         Item("outer", "바깥 상자", "reference", optional=True, target="boxes"),
     ),
     derived=(),
@@ -111,6 +115,7 @@ class ScreenTests(TestCase):
 
     def _send(self, path: str, **data: str) -> Any:
         given = {"code": "가", "size": "1", "is_open": "true", "kept_on": "", "outer": ""}
+        given["opens_at"] = ""
         return self.client.post(path, {**given, **data})
 
     def _add(self, code: str, **values: Any) -> FakeBox:
@@ -145,6 +150,17 @@ class ScreenTests(TestCase):
         self.assertContains(stale, "다른 곳에서 이미 고쳤습니다", status_code=422)
         self.assertRedirects(self._send(path, row_version="2", action="delete"), "/boxes")
         self.assertContains(self.client.get(path), "이미 삭제했습니다", status_code=404)
+
+    def test_a_time_is_shown_as_the_browser_sends_it(self) -> None:
+        path = f"/boxes/{self._add('가', opens_at=time(9, 30)).pk}"
+        self.assertContains(self.client.get("/boxes"), '<td class="date">09:30</td>', html=True)
+        self.assertContains(self.client.get(path), 'value="09:30" type="time" step="any"')
+        self._send(path, row_version="1", opens_at="09:30")
+        self.assertEqual(FakeBox._default_manager.get().row_version, 1)
+        self._send(path, row_version="1", opens_at="10:05")
+        self.assertEqual(FakeBox._default_manager.get().opens_at, time(10, 5))
+        wrong = self._send(path, row_version="2", opens_at="24:00")
+        self.assertEqual(wrong.status_code, 422)
 
     def test_filters_and_pages(self) -> None:
         for code in ("가", "나", "다"):
