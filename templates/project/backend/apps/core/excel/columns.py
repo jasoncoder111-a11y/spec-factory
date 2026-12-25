@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, time
 from typing import Any
 
 from django.core.exceptions import ValidationError
@@ -37,6 +38,26 @@ def number(header: str, field: str) -> Column:
         if isinstance(cell, bool) or not value.is_integer():
             raise ValueError(f"{header} 열에는 정수를 적으세요.")
         return int(value)
+
+    return Column(header, field, from_cell=from_cell)
+
+
+def clock(header: str, field: str) -> Column:
+    """시각 열. 시각 칸과 9:30 처럼 적은 글자를 받는다."""
+
+    def from_cell(cell: object) -> time | None:
+        shown = _text(cell)
+        if not shown:
+            return None
+        if isinstance(cell, time):
+            return cell
+        # fromisoformat 은 24:00 을 말없이 00:00 으로 바꾸므로 쓰지 않는다.
+        for shape in ("%H:%M", "%H:%M:%S") if isinstance(cell, str) else ():
+            try:
+                return datetime.strptime(shown, shape).time()
+            except ValueError:
+                continue
+        raise ValueError(f"{header} 열에는 09:30 같은 시각을 적으세요.")
 
     return Column(header, field, from_cell=from_cell)
 

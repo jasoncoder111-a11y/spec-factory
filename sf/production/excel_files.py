@@ -93,7 +93,7 @@ def _column_code(form: Form, header: str, name: str, column: Column | None) -> s
         return f"Reference({made})"
     if column.choices:
         return f'choice("{header}", "{name}", {form.entity.model}.{name.capitalize()}.choices)'
-    kind = {"integer": "number", "date": "Column"}.get(column.type, "text")
+    kind = {"integer": "number", "date": "Column", "time": "clock"}.get(column.type, "text")
     return f'{kind}("{header}", "{name}")'
 
 
@@ -186,7 +186,7 @@ from rest_framework.serializers import Serializer
 
 from apps.core.api.base import BusinessAPIView, read_filters
 """
-_HELPERS = ("Reference", "choice", "number", "refuse", "text", "writer", "yes_no")
+_HELPERS = ("Reference", "choice", "clock", "number", "refuse", "text", "writer", "yes_no")
 
 
 def render_excel(app: str, forms: Sequence[Form], swagger: Mapping[str, Any]) -> str:

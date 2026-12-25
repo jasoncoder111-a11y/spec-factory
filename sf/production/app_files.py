@@ -29,7 +29,12 @@ from sf.production.screen_files import render_screens
 _NOTICE = "공장이 명세에서 찍은 코드다. 고칠 일은 명세나 rules.py 에서 고친다."
 _COMMON = {"id", "row_version", "updated_at", "updated_source", "created_at", "is_deleted"}
 _SCALARS = {"boolean": "BooleanField", "integer": "IntegerField"}
-_FORMATS = {"date": "DateField", "date-time": "DateTimeField", "uuid": "UUIDField"}
+_FORMATS = {
+    "date": "DateField",
+    "time": "TimeField",
+    "date-time": "DateTimeField",
+    "uuid": "UUIDField",
+}
 Schema = Mapping[str, Any]
 
 
@@ -117,6 +122,7 @@ def _model_field(entity: Entity, column: Column) -> str:
         options.append("unique=True")
     options += _model_default(column)
     kinds = {"varchar": "CharField", "text": "TextField", "date": "DateField"}
+    kinds |= {"time": "TimeField"}
     kinds |= {"bool": "BooleanField", "integer": "PositiveIntegerField"}
     if column.type not in kinds:
         raise UnsupportedSpec(f"{entity.table}.{column.column}: 모르는 타입 {column.type}")
@@ -219,6 +225,8 @@ def _field(schema: Schema, required: bool, target: str = "", blank: bool = False
         kind, options = "PrimaryKeyRelatedField", [f"queryset={rows}"]
     elif schema.get("format") in _FORMATS:
         kind, options = _FORMATS[schema["format"]], []
+        if kind == "TimeField":  # 기본 읽기는 24:00 을 말없이 00:00 으로 바꾼다
+            options.append('input_formats=["%H:%M", "%H:%M:%S"]')
     elif schema.get("type") in _SCALARS:
         kind, options = _SCALARS[schema["type"]], _bounds(schema)
     else:
