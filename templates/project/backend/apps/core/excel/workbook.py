@@ -142,6 +142,8 @@ def _value(form: ExcelForm, column: Column, raw: object) -> object:
         if column.from_cell:
             return column.from_cell(raw)
         return _convert(form.model._meta.get_field(column.field), raw)
+    except ValidationError as error:
+        raise ValueError(f"{column.header}: {' '.join(error.messages)}") from error
     except (TypeError, OverflowError) as error:
         raise ValueError(f"{column.header} 칸의 형식이 맞지 않습니다.") from error
 

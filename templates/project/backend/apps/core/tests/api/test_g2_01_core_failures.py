@@ -236,6 +236,15 @@ class ReadImportFailureTests(SimpleTestCase):
         sheet = read_import(_book(_meta(), [[RECORD_ID, 1, None, None]], headers), form)
         self.assertEqual(sheet.rows[0].values, {"file_name": ""})
 
+    def test_a_wrong_date_names_the_column(self) -> None:
+        """AC-16.2: 날짜가 아닌 칸은 어느 열인지 말하고, 목록 표기([...])를 보이지 않는다."""
+        form = self._form(Column("가져온 날", "created_at"))
+        headers = ("id", "row_version", "updated_at", "가져온 날")
+        sheet = read_import(_book(_meta(), [[RECORD_ID, 1, None, "내일"]], headers), form)
+        message = sheet.rows[0].values["__error__"]
+        self.assertIn("가져온 날: ", message)
+        self.assertNotIn('["', message)
+
     def test_column_bound_to_a_relation_marks_the_row_as_error(self) -> None:
         """G2-01, AC-16.2: 값을 적을 수 없는 필드(역참조)에 묶인 열은 그 행을 오류로 둔다."""
         form = self._form(Column("문제", "issues"))

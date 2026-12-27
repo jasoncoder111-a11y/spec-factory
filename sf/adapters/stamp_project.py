@@ -10,6 +10,7 @@ from pathlib import Path
 from sf.adapters.process import FolderRunner, ProcessLimitExceeded, run_in
 from sf.adapters.slot_workspace import CHECK_TIMEOUT, DjangoSlotWorkspace, ToolFailed, stamp_app
 from sf.adapters.tools import IssueGateTools
+from sf.production.excel_tests import EXCEL_TESTS
 from sf.production.ports import CheckOutcome
 from sf.production.rule_tests import RULE_TESTS
 from sf.production.slot_text import empty_slots
@@ -37,7 +38,8 @@ class DjangoStampProject:
     def stamp(self) -> int:
         self._ready()
         dirty = self._uncommitted()
-        old = [*self._folder.glob("*.py"), *self._folder.glob(RULE_TESTS)]
+        stamped = [self._folder.glob(name) for name in ("*.py", RULE_TESTS, EXCEL_TESTS)]
+        old = [path for found in stamped for path in found]
         before = {path: path.read_bytes() for path in old}
         written = stamp_app(self._root, self._app, self._tools, self._run)
         rules = self._folder / "rules.py"
