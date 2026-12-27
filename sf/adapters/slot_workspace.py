@@ -108,9 +108,9 @@ def stamp_app(project: Path, app: str, tools: Path, runner: FolderRunner = run_i
     names = ("6-erd.md", "7-swagger.json", "1-domain-definition.md")
     files = render_app(app, *((docs / name).read_text(encoding="utf-8") for name in names))
     folder = backend / "apps" / app
-    (folder / "migrations").mkdir(parents=True, exist_ok=True)
-    (folder / "tests").mkdir(exist_ok=True)
-    for package in (folder, folder / "migrations", folder / "tests"):
+    packages = {folder, folder / "migrations", folder / "tests"}
+    for package in packages | {(folder / name).parent for name in files}:
+        package.mkdir(parents=True, exist_ok=True)
         (package / "__init__.py").touch()
     rules = folder / "rules.py"
     if rules.is_file():

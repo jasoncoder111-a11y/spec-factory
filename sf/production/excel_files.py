@@ -117,7 +117,7 @@ def _form_code(form: Form) -> str:
 """
 
 
-def _resource(entity: Entity) -> str:
+def resource(entity: Entity) -> str:
     return entity.plural.replace("_", "-")
 
 
@@ -127,7 +127,7 @@ def _operation(forms: Sequence[Form], swagger: Mapping[str, Any]) -> Mapping[str
     if not found:
         raise UnsupportedSpec(f"엑셀 양식이 있는데 스웨거에 {_EXPORT_PATH} 이 없음")
     named = [p["schema"].get("enum", []) for p in found["parameters"] if p["name"] == "resource"]
-    wanted = [_resource(form.entity) for form in forms]
+    wanted = [resource(form.entity) for form in forms]
     if named != [wanted]:
         raise UnsupportedSpec(f"내보내기 자원이 다름: 스웨거 {named}, 양식 {wanted}")
     return found
@@ -139,7 +139,7 @@ def _view_code(forms: Sequence[Form], operation: Mapping[str, Any]) -> str:
         entity = form.entity
         rows = f"lambda filters: list_{entity.plural}(filters, include_deleted=True)"
         lines.append(
-            f'    "{_resource(entity)}": '
+            f'    "{resource(entity)}": '
             f"({entity.name.upper()}_FORM, {entity.schema}QuerySerializer, {rows}),"
         )
     listed = "\n".join(lines)

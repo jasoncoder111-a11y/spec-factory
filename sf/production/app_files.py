@@ -17,6 +17,7 @@ from sf.production.blueprint import (
     schema_models,
 )
 from sf.production.excel_files import read_forms, render_excel, with_export_url
+from sf.production.excel_tests import EXCEL_TESTS, render_excel_tests
 from sf.production.rule_tests import RULE_TESTS, render_rule_tests
 from sf.production.scaffold import (
     render_crud,
@@ -64,6 +65,9 @@ def render_app(app: str, erd: str, swagger_text: str, rules_text: str) -> dict[s
     rule_tests = render_rule_tests(app, entities)
     if rule_tests:
         files[RULE_TESTS] = rule_tests
+    excel_tests = render_excel_tests(app, forms, entities)
+    if excel_tests:
+        files[EXCEL_TESTS] = excel_tests
     files["screens.py"] = render_screens(app, entities, swagger, forms)
     return files
 

@@ -41,7 +41,7 @@ def _particle(word: str, with_final: str, without: str) -> str:
     return word + (with_final if 0 <= code < 11172 and code % 28 else without)
 
 
-def _tokens(pattern: str) -> list[tuple[str, str, str, str]] | None:
+def pattern_tokens(pattern: str) -> list[tuple[str, str, str, str]] | None:
     body = pattern.removeprefix("^").removesuffix("$")
     tokens = [m.groups(default="") for m in _TOKEN_RE.finditer(body)]
     whole = "".join(m[0] for m in _TOKEN_RE.finditer(body)) == body
@@ -51,7 +51,7 @@ def _tokens(pattern: str) -> list[tuple[str, str, str, str]] | None:
 
 def format_message(label: str, pattern: str) -> str:
     """형식 정규식을 사람이 읽는 문구로 바꾼다."""
-    tokens = _tokens(pattern)
+    tokens = pattern_tokens(pattern)
     if not tokens:
         return f"{label}의 형식이 올바르지 않습니다."
     if len(tokens) == 1 and not tokens[0][3]:
